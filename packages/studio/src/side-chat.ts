@@ -10,8 +10,7 @@ import {
   type SideTurn,
 } from '#shared';
 import type { Store } from '#store';
-import { attachmentSizes } from './attachments.ts';
-import type { AttachmentSize } from './prompt-budget.ts';
+import type { StoredAttachment } from './attachments.ts';
 import { agentOf, earlierQuestion } from './questions.ts';
 import { TurnsInFlight } from './turns.ts';
 
@@ -37,7 +36,7 @@ export class SideChats {
   private readonly store: Store;
   private readonly hooks: SideChatHooks;
   private readonly answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn) => Promise<SideReply>;
-  private readonly assertFits: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly AttachmentSize[]) => void;
+  private readonly prepare: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly StoredAttachment[]) => void;
   private readonly turns: TurnsInFlight<SideTurn>;
   /** Questions whose reply is on its way. */
   private readonly answering = new Set<string>();
@@ -47,13 +46,16 @@ export class SideChats {
     hooks: SideChatHooks;
     /** One model call of the chat's role over the chat's messages, the question last. */
     answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn) => Promise<SideReply>;
-    /** Refuses a question (with what is attached to it) that call could not hold. */
-    assertFits: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly AttachmentSize[]) => void;
+    /**
+     * Gets the role's session ready for that call (as the call would first), then refuses a question (with what is
+     * attached to it) the call could not hold. Run before the question is stored.
+     */
+    prepare: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly StoredAttachment[]) => void;
   }) {
     this.store = deps.store;
     this.hooks = deps.hooks;
     this.answer = deps.answer;
-    this.assertFits = deps.assertFits;
+    this.prepare = deps.prepare;
     this.turns = new TurnsInFlight((projectId, turn, state) => this.hooks.onSideTurn?.(projectId, turn, state));
   }
 
@@ -92,8 +94,10 @@ export class SideChats {
     const initiative = this.store.getInitiative(initiativeId);
     assert(initiative, 'INITIATIVE_NOT_FOUND', `Initiative ${initiativeId} not found`);
 
-    const before = this.store.sideChats.messages(sideChatId);
-    const earlier = earlierQuestion(before, { ...input, targets: role && [role] });
+    // Pasted texts are not read here; a question that is sent back is, with its own.
+    const before = this.store.sideChats.messages(sideChatId, { pastedText: false });
+    const listed = earlierQuestion(before, { ...input, targets: role && [role] });
+    const earlier = listed && this.store.attachments.fill([listed])[0]!;
     const answered = earlier && before.find((m) => m.meta.replyTo === earlier.id);
     if (earlier && answered) return { sideChat: found, userMessage: earlier, reply: answered, failed: null };
     assert(!earlier || !this.answering.has(earlier.id), 'MESSAGE_IN_PROGRESS', 'This message is being answered');
@@ -110,7 +114,7 @@ export class SideChats {
     const authorId = agentOf(answers);
     // Uploads a new question takes must be there and free; a refusal below leaves them so, to be sent again.
     const attached = earlier ? (earlier.attachments ?? []) : this.store.attachments.assertClaimable(input.attachments ?? []);
-    this.assertFits(initiative, found, answers, input.text.trim(), attachmentSizes(this.store, attached));
+    this.prepare(initiative, found, answers, input.text.trim(), attached);
     // No await between the checks above and this: two requests cannot both pass them.
     this.turns.take(projectId, sideChatId, [authorId]);
     let userMessage = earlier;

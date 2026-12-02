@@ -40,8 +40,8 @@ import {
 } from '#shared';
 import { BlueprintWriter, type SaveBlueprintInput } from '#blueprint';
 import { estimateTokens, modelContextWindow, type ContextEngine } from '#context';
-import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
-import type { Store } from '#store';
+import type { ModelInput, RuntimeAttachment, RuntimeRegistry, RuntimeToolSpec, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
+import type { AgentSessionRow, Store } from '#store';
 import { z } from 'zod';
 import {
   ARCHITECTURE_DRAFT_PROMPT,
@@ -52,8 +52,8 @@ import {
   SECOND_OPINION_PROMPT,
 } from './prompts.ts';
 import { attachmentReference } from '#shared/attachment-text';
-import { attachmentLoader, attachmentSizes } from './attachments.ts';
-import { assemblePrompt, assertQuestionFits, promptBudget, type AttachmentSize, type Prompt } from './prompt-budget.ts';
+import { attachmentLoader, type StoredAttachment } from './attachments.ts';
+import { assemblePrompt, assertQuestionFits, promptBudget, type Prompt } from './prompt-budget.ts';
 import { ROLE_NAMES, agentOf, earlierQuestion, readTargets, unseenBy, type StudioRole } from './questions.ts';
 import { SideChats, type SideChatHooks, type SideReply } from './side-chat.ts';
 import { TurnsInFlight } from './turns.ts';
@@ -332,7 +332,10 @@ export class StudioService {
       store: this.store,
       hooks: this.hooks,
       answer: (initiative, chat, question, turn) => this.answerSideChat(initiative, chat, question, turn),
-      assertFits: (initiative, chat, role, text, attachments) => this.assertFits(initiative, role, sideSession(chat.id, role), text, attachments, false),
+      prepare: (initiative, chat, role, text, attachments) => {
+        const load = attachmentLoader(this.store);
+        this.prepareTurn(initiative, role, sideSession(chat.id, role), text, attachments.map(load));
+      },
     });
   }
 
@@ -435,18 +438,21 @@ export class StudioService {
     const project = this.store.getProject(initiative.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
 
-    const thread = this.store.listStudioMessages(initiative.id);
-    const earlier = earlierQuestion(thread, input);
+    // Pasted texts are not read here; a message that is sent back is, with its own.
+    const thread = this.store.listStudioMessages(initiative.id, { pastedText: false });
+    const listed = earlierQuestion(thread, input);
+    const earlier = listed && this.store.attachments.fill([listed])[0]!;
     // Explicit targets, else @mentions, else the current phase's lead.
     const targets = readTargets(earlier) ?? [...new Set(input.targets?.length ? input.targets : this.parseMentions(input.text, PHASE_LEAD[initiative.phase]))];
     assert(!earlier || !this.answering.has(earlier.id), 'MESSAGE_IN_PROGRESS', 'This message is being answered');
     const answered = new Map(earlier ? thread.filter((m) => m.meta.replyTo === earlier.id).map((m) => [m.authorId, m]) : []);
     const taken = new Set(targets.map(agentOf).filter((authorId) => !answered.has(authorId)));
     // Uploads a new message takes must be there and free; a refusal below leaves them so, to be sent again.
-    const attached = earlier ? (earlier.attachments ?? []) : this.store.attachments.assertClaimable(input.attachments ?? []);
-    const sizes = attachmentSizes(this.store, attached);
+    const attached: readonly StoredAttachment[] = earlier ? (earlier.attachments ?? []) : this.store.attachments.assertClaimable(input.attachments ?? []);
+    const load = attachmentLoader(this.store);
+    const given = attached.map(load);
     for (const role of targets) {
-      if (taken.has(agentOf(role))) this.assertFits(initiative, role, threadSession(initiative.id, role), input.text.trim(), sizes, true);
+      if (taken.has(agentOf(role))) this.prepareTurn(initiative, role, threadSession(initiative.id, role), input.text.trim(), given);
     }
     this.turns.take(project.id, initiative.id, taken);
     const replies: StudioMessage[] = [];
@@ -541,18 +547,59 @@ export class StudioService {
     return this.context.buildEpochContext(sessionId, { excludeCategories: ['system', 'conversation'] }).text;
   }
 
-  /** Refuses a message this role's call could not hold, before anything is stored (and without creating its session). */
-  private assertFits(initiative: Initiative, role: StudioRole, scope: SessionScope, text: string, attachments: readonly AttachmentSize[], resumes: boolean): void {
-    const { provider, model } = this.resolveRole(initiative.projectId, role);
-    const session = this.store.findSession(initiative.projectId, scope.scopeType, scope.scopeId, scope.agentRole);
-    const resumed = resumes && this.runtime.tierOf(provider) === 'managed_cli' && Boolean(session?.externalSessionId);
-    const { systemPrompt } = this.roleSystemPrompt(initiative, role, session && !resumed ? this.carriedOver(session.id) : '');
-    assertQuestionFits(text, promptBudget(modelContextWindow(model), systemPrompt), attachments);
+  /** The context window of the model a call uses: as the runtime resolves it, else guessed from the model's name. */
+  private windowOf(provider: ProviderKind, model: string): number {
+    return this.runtime.contextWindowOf?.(provider, model) ?? modelContextWindow(model);
+  }
+
+  /** How the model a call uses takes attachments, where that is known before the call. */
+  private modelInputOf(provider: ProviderKind, model: string): ModelInput | null {
+    return this.runtime.modelInputOf?.(provider, model) ?? null;
+  }
+
+  /** A role's session as its next call uses it (made if there is none), with its model and window up to date. */
+  private ensureRoleSession(project: Project, role: StudioRole, scope: SessionScope): AgentSessionRow {
+    const { provider, model } = this.resolveRole(project.id, role);
+    return this.context.ensureSession({
+      projectId: project.id,
+      ...scope,
+      provider,
+      model,
+      tier: this.runtime.tierOf(provider),
+      handoffThreshold: project.settings.handoffThreshold,
+      modelWindow: this.windowOf(provider, model),
+    });
+  }
+
+  /**
+   * Gets a role's session ready for the call that will answer a message, and refuses a message that call could not
+   * hold. Run before the message is stored and its uploads claimed. A session that is due for handoff rotation is
+   * rotated now, as the call would do first (`runRoleTurn` does not rotate again); a role without a session yet gets
+   * none here. The check is against the prompt of a fresh session, with what the session carried over: that prompt is
+   * the larger one, and a resumed CLI session can fall back to a fresh one.
+   */
+  private prepareTurn(initiative: Initiative, role: StudioRole, scope: SessionScope, text: string, attachments: readonly RuntimeAttachment[]): void {
+    const project = this.store.getProject(initiative.projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${initiative.projectId} not found`);
+    const { provider, model } = this.resolveRole(project.id, role);
+    const found = this.store.findSession(project.id, scope.scopeType, scope.scopeId, scope.agentRole);
+    let carriedOver = '';
+    if (found) {
+      const session = this.ensureRoleSession(project, role, scope);
+      if (this.context.shouldAutoRotate(session.id)) {
+        this.context.rotateHandoff(session.id);
+        this.hooks.onContextUpdated?.(project.id, session.id);
+      }
+      carriedOver = this.carriedOver(session.id);
+    }
+    const { systemPrompt } = this.roleSystemPrompt(initiative, role, carriedOver);
+    assertQuestionFits(text, promptBudget(this.windowOf(provider, model), systemPrompt), attachments, this.modelInputOf(provider, model));
   }
 
   /**
    * One conversational call of a role: its prompt over the initiative and the Blueprint, with its own session,
-   * context accounting and observability. The messages and what it may do are the caller's.
+   * context accounting and observability. The messages and what it may do are the caller's. The caller has run
+   * `prepareTurn` for this role and message first (which rotates a session that is due), so nothing is rotated here.
    */
   private async runRoleTurn(input: {
     project: Project;
@@ -574,27 +621,16 @@ export class StudioService {
     const projectId = project.id;
     const { provider, model } = this.resolveRole(projectId, role);
     const tier = this.runtime.tierOf(provider);
-
-    let session = this.context.ensureSession({
-      projectId,
-      ...input.session,
-      provider,
-      model,
-      tier,
-      handoffThreshold: project.settings.handoffThreshold,
-    });
-
-    // Proactive "Compile, Don't Compact" rotation before window gets bloated
-    if (this.context.shouldAutoRotate(session.id)) {
-      this.context.rotateHandoff(session.id);
-      session = this.store.getSession(session.id)!;
-      this.hooks.onContextUpdated?.(projectId, session.id);
-    }
+    // Rotated, when it was due, by `prepareTurn` ("Compile, Don't Compact").
+    const session = this.ensureRoleSession(project, role, input.session);
     // Tier 2: resume the CLI's own session if we have one (cleared by every handoff rotation).
     const resumeExternal = input.resumePrompt && tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
     // Otherwise feed the epoch's compiled handoff brief + working/pruned items (conversation comes from history).
     const { systemPrompt, memoryDoc } = this.roleSystemPrompt(initiative, role, resumeExternal ? '' : this.carriedOver(session.id));
-    const budget = promptBudget(session.modelWindow, systemPrompt);
+    const budget = promptBudget(this.windowOf(provider, model), systemPrompt);
+    const modelInput = this.modelInputOf(provider, model);
+    // Each attachment of the question is read at most once, for the fresh and the resumed prompt alike.
+    const load = attachmentLoader(this.store);
 
     const contextQuery: RuntimeToolSpec = {
       name: 'context_query',
@@ -628,12 +664,12 @@ export class StudioService {
         provider,
         model,
         systemPrompt,
-        messages: assemblePrompt(input.prompt, budget, attachmentLoader(this.store)),
+        messages: assemblePrompt(input.prompt, budget, load, modelInput),
         cwd: project.repoPath,
         // Studio specialists discuss; they never mutate the founder's checkout.
         permissionPolicy: 'read_only',
         externalSessionId: resumeExternal,
-        resumeMessages: resumeExternal && input.resumePrompt ? assemblePrompt(input.resumePrompt(session.id), budget, attachmentLoader(this.store)) : undefined,
+        resumeMessages: resumeExternal && input.resumePrompt ? assemblePrompt(input.resumePrompt(session.id), budget, load, modelInput) : undefined,
         mcpServerUrl: mcp?.url,
         mcpBearerToken: mcp?.token,
         apiKeys: this.getApiKeys(),
@@ -689,7 +725,7 @@ export class StudioService {
   ): Promise<StudioMessage> {
     const project = this.store.getProject(projectId)!;
     const { authorId } = turn;
-    const thread = this.store.listStudioMessages(initiative.id);
+    const thread = this.store.listStudioMessages(initiative.id, { pastedText: false });
     const carried = this.carryForward(initiative, thread);
     const { result, sessionId } = await this.runRoleTurn({
       project,
@@ -784,14 +820,14 @@ export class StudioService {
     const { role } = chat;
     const project = this.store.getProject(chat.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${chat.projectId} not found`);
-    const carried = this.carryForward(initiative, this.store.listStudioMessages(initiative.id));
+    const carried = this.carryForward(initiative, this.store.listStudioMessages(initiative.id, { pastedText: false }));
     const { result, sessionId } = await this.runRoleTurn({
       project,
       initiative,
       role,
       session: sideSession(chat.id, role),
       prompt: {
-        threads: [carried.messages.slice(-MAX_HISTORY_MESSAGES), this.store.sideChats.messages(chat.id)],
+        threads: [carried.messages.slice(-MAX_HISTORY_MESSAGES), this.store.sideChats.messages(chat.id, { pastedText: false })],
         question,
         omitted: beyond(carried.messages, MAX_HISTORY_MESSAGES),
       },
@@ -837,7 +873,7 @@ export class StudioService {
   /** Messages from the Scope phase (or with no phase: pre-pipeline data), i.e. the discovery transcript. */
   private discoveryMessages(initiativeId: string): StudioMessage[] {
     return this.store
-      .listStudioMessages(initiativeId)
+      .listStudioMessages(initiativeId, { pastedText: false })
       .filter((m) => m.meta.phase === undefined || m.meta.phase === 'scope');
   }
 
@@ -870,6 +906,7 @@ export class StudioService {
       model: input.model,
       tier,
       handoffThreshold: project.settings.handoffThreshold,
+      modelWindow: this.windowOf(input.provider, input.model),
     });
     if (this.context.shouldAutoRotate(session.id)) {
       this.context.rotateHandoff(session.id);

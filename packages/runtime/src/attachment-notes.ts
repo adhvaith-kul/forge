@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { formatBytes } from '#shared/attachment-text';
 import type { RuntimeAttachment } from './types.ts';
 
@@ -13,4 +14,19 @@ export const attachmentNotes = {
   /** A PDF, where only text and images are given. */
   pdfUnreadable: (a: Extract<RuntimeAttachment, { kind: 'file' }>) =>
     `[PDF "${a.name}" (${formatBytes(a.sizeBytes)}) was attached, but this model is given only text and images. Tell the user if it matters.]`,
+  /** An image over `ATTACHMENT_LIMITS.maxModelImageBytes`. */
+  imageTooLarge: (name: string, sizeBytes: number) =>
+    `[Image "${name}" (${formatBytes(sizeBytes)}) is too large to send to the model. Tell the user if it matters.]`,
+  /** An attachment whose bytes are gone. */
+  unavailable: (name: string) => `[Attachment "${name}" is no longer available.]`,
 } as const;
+
+/** The `file:` URI an attachment is linked by (ACP resource links and embedded resources). */
+export function attachmentUri(path: string): string {
+  return pathToFileURL(path).href;
+}
+
+/** What a resource link is counted as: its name and its uri. */
+export function resourceLinkText(link: { name: string; uri: string }): string {
+  return `${link.name} ${link.uri}`;
+}
