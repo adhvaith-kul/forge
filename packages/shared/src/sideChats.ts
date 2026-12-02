@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { StudioMessage, Turn } from './types.ts';
+import { MessageAttachmentIdsSchema } from './attachments.ts';
 
 // ---------------------------------------------------------------------------
 // Side chats: asking one Studio role something without adding to the main thread
@@ -47,11 +48,14 @@ export const SideChatPatchSchema = z.object({ title: z.string().trim().min(1).ma
  */
 export const SideMessageInputSchema = z
   .object({
-    text: z.string().trim().min(1).max(20_000),
+    text: z.string().trim().max(20_000),
     role: SideChatRoleSchema.optional(),
     clientId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+    /** Ids from `POST /api/attachments`. A message has text, attachments, or both. */
+    attachments: MessageAttachmentIdsSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((m) => m.text !== '' || (m.attachments?.length ?? 0) > 0, { message: 'Write a message or attach something', path: ['text'] });
 export type SideMessageInput = z.infer<typeof SideMessageInputSchema>;
 
 /** The message is stored; `failed` says why there is no reply. Repeating the request gives the missing reply. */
