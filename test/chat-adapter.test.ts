@@ -266,3 +266,15 @@ test('a message of attachments only has them and an empty text (for which Messag
   const [unsent] = threadMessages(view({ outgoing: [entry('c1', { text: '', attachments: [pasted] })] }));
   assert.deepEqual([textOf(unsent!), unsent!.attachments], ['', [pasted]]);
 });
+
+test('an attachment whose bytes are gone says so in its name, and has no url or text, so it opens nothing', () => {
+  // A pasted text whose bytes are gone has no text.
+  const { text: _text, ...rest } = pasted;
+  const gone = { ...rest, unavailable: true as const };
+  const m = storedMessage(stored('m1', 1, { authorKind: 'human', attachments: [{ ...image, unavailable: true }, gone] }));
+  assert.deepEqual(m.attachments, [
+    { id: image.id, kind: image.kind, name: `${image.name} (no longer available)`, mimeType: image.mimeType, sizeBytes: image.sizeBytes },
+    { id: pasted.id, kind: pasted.kind, name: 'Pasted text (no longer available)', mimeType: pasted.mimeType, sizeBytes: pasted.sizeBytes, lineCount: pasted.lineCount },
+  ]);
+  for (const a of m.attachments!) assert.equal('url' in a || 'text' in a, false);
+});

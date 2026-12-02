@@ -4,14 +4,24 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/app.css';
 import { App } from './App.tsx';
+import { openAttachmentSources, type AttachmentSources } from './shell/attachmentSources.ts';
 import { composerAttachments } from './shell/composerAttachments.ts';
 import { composerDrafts } from './shell/composerDrafts.ts';
 import { outgoing } from './shell/outgoing.ts';
 
+/** Where files that are not uploaded yet keep their bytes; none where the browser has no IndexedDB. */
+function attachmentSources(): AttachmentSources | undefined {
+  try {
+    return typeof indexedDB === 'undefined' ? undefined : openAttachmentSources(indexedDB);
+  } catch {
+    return undefined;
+  }
+}
+
 try {
   composerDrafts.persist(localStorage);
   // Before the outgoing messages: one that is on its way takes its attachments out of the box.
-  composerAttachments.persist(localStorage);
+  composerAttachments.persist(localStorage, attachmentSources());
   outgoing.persist(localStorage);
 } catch {
   // storage blocked: drafts, attachments and outgoing messages live in memory only
