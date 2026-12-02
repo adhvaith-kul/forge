@@ -135,8 +135,8 @@ export const PastedTextUploadSchema = z
 
 /**
  * `POST /api/attachments/keep`: the uploads a browser's drafts and unsent messages still hold. Each one that exists and
- * no message has taken is kept for another `unclaimedTtlMs`. Answer: `{ kept: string[] }` (those ids; the others are
- * gone or belong to a message).
+ * no message has taken is kept for another `unclaimedTtlMs`. Answer: `{ kept: string[]; claimed: string[] }`: the ids
+ * kept, and those a stored message holds; any other id is gone from the server.
  */
 export const KeepAttachmentsSchema = z
   .object({ ids: z.array(AttachmentIdSchema).max(ATTACHMENT_LIMITS.maxKeepIds) })
