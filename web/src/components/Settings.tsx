@@ -210,7 +210,7 @@ function Preview() {
 
 // ------------------------------------------------------------------------------------------------ defaults
 
-const PROVIDERS: DefaultsProvider[] = ['chatgpt', 'claude-cli', 'openrouter'];
+const PROVIDERS: DefaultsProvider[] = ['chatgpt', 'claude-cli', 'openrouter', 'gemini'];
 
 function DefaultsTab() {
   const settings = useStore(s => s.settings);

@@ -24,8 +24,8 @@ export function Sidebar({ onNewProject, onProviders, onProjectSettings, onQuickS
   // A4 (explicit rule): the Settings entry flags accounts only while a provider used by the open group (or any provider,
   // with no group open) reports not ready.
   const used = groupView ? new Set(groupView.participants.filter(p => p.active).map(p => p.provider)) : null;
-  // OpenRouter is optional: with no group open it never needs attention (only when a participant uses it).
-  const notReady = providers.filter(p => !p.ready && (used ? used.has(p.provider) : p.provider !== 'fake' && p.provider !== 'openrouter')).length;
+  // OpenRouter and Gemini are optional: with no group open they never need attention (only when a participant uses them).
+  const notReady = providers.filter(p => !p.ready && (used ? used.has(p.provider) : p.provider !== 'fake' && p.provider !== 'openrouter' && p.provider !== 'gemini')).length;
 
   return (
     <nav className={`sidebar${open ? ' open' : ''}`} aria-label="Project">

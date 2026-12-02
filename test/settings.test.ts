@@ -60,7 +60,7 @@ test('discussion defaults fill new groups only; explicit values win; existing gr
   const before = (await api(`/projects/${p.id}/groups`, { method: 'POST', body: { name: 'Before', participants } })).body.group;
   assert.deepEqual([before.defaultMode, before.autoLimit, before.settleCeiling], ['manual', 4, 12]);
 
-  for (const bad of [{ autoLimit: 51 }, { settleCeiling: 0 }, { mode: 'debate' }, { template: 'team' }, { models: { gemini: { model: 'x' } } },
+  for (const bad of [{ autoLimit: 51 }, { settleCeiling: 0 }, { mode: 'debate' }, { template: 'team' }, { models: { bedrock: { model: 'x' } } },
     { models: { chatgpt: { model: 'gpt x' } } }, { models: { chatgpt: { model: 'gpt-6', effort: 'huge' } } }]) {
     assert.equal((await api('/settings/defaults/discussions', { method: 'PATCH', body: bad })).status, 400, JSON.stringify(bad));
   }

@@ -18,7 +18,7 @@ export const MERGE_STATUS: Record<MergeStatus, { label: string; kind: StatusKind
   superseded: { label: 'Replaced by a newer output', kind: 'neutral' },
   reverted: { label: 'Reverted', kind: 'neutral' },
 };
-const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter' };
+const REVIEWER_LABEL: Record<ReviewerKind, string> = { gpt: 'GPT', claude: 'Claude', openrouter: 'OpenRouter', gemini: 'Gemini' };
 const REVIEW_STATUS: Record<string, string> = { approved: 'approved', changes: 'requested changes', failed: 'failed', running: 'reviewing', skipped: 'skipped' };
 const CHECKS_LABEL: Record<string, string> = {
   passed: 'passed', failed: 'failed', not_configured: 'no check commands configured', running: 'running', cancelled: 'not run', same_tree: 'same tree as the reviewed output (already passed)',
@@ -204,9 +204,9 @@ export function MergeFeed() {
 
 // ------------------------------------------------------------------ settings: reviews and merging
 
-const KINDS: ReviewerKind[] = ['gpt', 'claude', 'openrouter'];
+const KINDS: ReviewerKind[] = ['gpt', 'claude', 'openrouter', 'gemini'];
 const KIND_HINT: Record<ReviewerKind, string> = {
-  gpt: 'Codex on your ChatGPT plan', claude: 'Claude Code on your Claude plan', openrouter: 'Your OpenRouter key and credits',
+  gpt: 'Codex on your ChatGPT plan', claude: 'Claude Code on your Claude plan', openrouter: 'Your OpenRouter key and credits', gemini: 'Your Google Gemini API key',
 };
 const REVIEW_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const lines = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean);
@@ -221,7 +221,7 @@ export interface OrchForm {
   writerOn: boolean; writerModel: string; writerEffort: string; docsGlobs: string;
 }
 export function toOrchForm(x: Omit<OrchSettings, 'notes'>): OrchForm {
-  const on = { gpt: false, claude: false, openrouter: false }, model = { gpt: '', claude: '', openrouter: '' }, effort = { gpt: '', claude: '', openrouter: '' };
+  const on = { gpt: false, claude: false, openrouter: false, gemini: false }, model = { gpt: '', claude: '', openrouter: '', gemini: '' }, effort = { gpt: '', claude: '', openrouter: '', gemini: '' };
   for (const r of x.reviewers) { on[r.kind] = true; model[r.kind] = r.model; effort[r.kind] = r.effort ?? ''; }
   return { on, model, effort, policy: x.mergePolicy, globs: x.protectedGlobs.join('\n'), checks: x.checkCommands.join('\n'),
     domains: x.allowedDomains.join('\n'), readable: (x.readablePaths ?? []).join('\n'), turnsOn: x.workerMaxTurns !== null, turns: x.workerMaxTurns ?? 40,
@@ -257,10 +257,11 @@ export function fromOrchForm(f: OrchForm): Omit<OrchSettings, 'notes'> {
 
 /** Model lists for the reviewer pickers (the providers' own catalogs). */
 function useReviewerModels() {
-  const [models, setModels] = useState<Record<'gpt' | 'claude', ModelInfo[]>>({ gpt: [], claude: [] });
+  const [models, setModels] = useState<Record<'gpt' | 'claude' | 'gemini', ModelInfo[]>>({ gpt: [], claude: [], gemini: [] });
   useEffect(() => {
     void api.models('chatgpt').then(c => setModels(m => ({ ...m, gpt: c.models }))).catch(() => {});
     void api.models('claude-cli').then(c => setModels(m => ({ ...m, claude: c.models }))).catch(() => {});
+    void api.models('gemini').then(c => setModels(m => ({ ...m, gemini: c.models }))).catch(() => {});
   }, []);
   return models;
 }
@@ -272,9 +273,9 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
   const { on, model, effort } = form;
   // Effort options for a model, from its harness's own report: GPT reviewers run in Codex (`model/list` reports the
   // default and supported values); Claude Code reports supported values but no default. Nothing is assumed.
-  const effortOptions = (k: 'gpt' | 'claude', modelId: string) => {
+  const effortOptions = (k: 'gpt' | 'claude' | 'gemini', modelId: string) => {
     const info = models[k].find(m => m.id === modelId);
-    const def = k === 'gpt' ? info?.codexDefaultEffort ?? null : null;
+    const def = k === 'gpt' ? info?.codexDefaultEffort ?? null : info?.defaultEffort ?? null;
     const reported = k === 'gpt' ? info?.codexEfforts : info?.efforts;
     const values = reported?.length ? reported : REVIEW_EFFORTS;
     return [
@@ -282,7 +283,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
       ...values.map(x => ({ value: x, label: EFFORT_LABEL[x] ?? x })),
     ];
   };
-  const modelOptions = (k: 'gpt' | 'claude', current = model[k]) => [
+  const modelOptions = (k: 'gpt' | 'claude' | 'gemini', current = model[k]) => [
     { value: '', label: 'Choose a model' },
     ...models[k].map(m => ({ value: m.id, label: m.displayName, secondary: m.id })),
     ...(current && !models[k].some(m => m.id === current) ? [{ value: current, label: current, secondary: 'current' }] : []),
@@ -302,7 +303,7 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
                   : <Select label={`${REVIEWER_LABEL[k]} reviewer model`} value={model[k]} onChange={v => set({ model: { ...model, [k]: v } })} options={modelOptions(k)} showSecondary mono />}
                 {k !== 'openrouter' && (
                   <Select label={`${REVIEWER_LABEL[k]} reviewer effort`} value={effort[k]} onChange={v => set({ effort: { ...effort, [k]: v } })}
-                    options={effortOptions(k as 'gpt' | 'claude', model[k])} />
+                    options={effortOptions(k as 'gpt' | 'claude' | 'gemini', model[k])} />
                 )}
               </div>
             )}

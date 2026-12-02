@@ -173,7 +173,7 @@ export const REASON_LABEL: Record<string, string> = {
  * The provider's name everywhere in the app: "Claude", "ChatGPT", "OpenRouter". "Claude Code" is used only where the CLI
  * program itself is meant (e.g. "Claude Code login"), never as the provider's name.
  */
-const PROVIDER_LABEL: Record<string, string> = { 'claude-cli': 'Claude', chatgpt: 'ChatGPT', openrouter: 'OpenRouter', fake: 'Fake (testing)' };
+const PROVIDER_LABEL: Record<string, string> = { 'claude-cli': 'Claude', chatgpt: 'ChatGPT', openrouter: 'OpenRouter', gemini: 'Gemini', fake: 'Fake (testing)' };
 export function providerLabel(p: string) { return PROVIDER_LABEL[p] ?? p; }
 
 /** ChatGPT's raw `planType` (Codex account/rateLimits/read) → display name; a value not in the table is shown as reported. */

@@ -775,7 +775,7 @@ export function sessionKey(discussionId: string, participantId: string, fingerpr
   return `${discussionId}:${participantId}:${fingerprint}`;
 }
 
-function providerLabel(p: ProviderId) { return p === 'claude-cli' ? 'Claude' : p === 'chatgpt' ? 'ChatGPT' : p === 'openrouter' ? 'OpenRouter' : p; }
+function providerLabel(p: ProviderId) { return p === 'claude-cli' ? 'Claude' : p === 'chatgpt' ? 'ChatGPT' : p === 'openrouter' ? 'OpenRouter' : p === 'gemini' ? 'Gemini' : p; }
 
 function mergeUsage(a: Run['usage'], b: NonNullable<Run['usage']>): NonNullable<Run['usage']> {
   const out: Record<string, number> = { ...(a ?? {}) } as Record<string, number>;

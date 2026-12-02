@@ -12,6 +12,7 @@ export interface SystemInfo { version: string; dataDir: string; dbFile: string; 
 export function registerSettingsRoutes(r: Router, deps: {
   settings: AppSettings; bus: EventBus; db: Db; dataDir: string; version: string; notice: () => string;
   openrouterReady: () => Promise<boolean>;
+  geminiReady?: () => Promise<boolean>;
   /** Opens a folder in Finder. Only ever called with the data folder (or its backups folder). */
   revealPath: (dir: string) => Promise<void>;
 }) {
@@ -26,7 +27,7 @@ export function registerSettingsRoutes(r: Router, deps: {
   r.patch('/settings/appearance', ({ body }) => wrap(() => { const a = settings.updateAppearance(body); changed('appearance'); return a; }));
   r.patch('/settings/defaults/discussions', ({ body }) => wrap(() => { const d = settings.updateDiscussions(body); changed('defaults'); return d; }));
   r.patch('/settings/defaults/work', ({ body }) => wrap(async () => {
-    const w = settings.updateWork(body, { openrouterReady: await deps.openrouterReady() });
+    const w = settings.updateWork(body, { openrouterReady: await deps.openrouterReady(), geminiReady: deps.geminiReady ? await deps.geminiReady() : false });
     changed('defaults');
     return w;
   }));

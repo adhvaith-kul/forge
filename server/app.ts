@@ -35,6 +35,9 @@ import { UsageService, type UsageSources, type OpenRouterUsage } from './usage/s
 import { CodexLimits, readClaudeLimits, claudeUsageDir } from './usage/limits.ts';
 import { OpenRouterAdapter } from './providers/openrouter/adapter.ts';
 import { registerOpenRouterRoutes } from './http/api-openrouter.ts';
+import { GeminiAccount } from './providers/gemini/account.ts';
+import { GeminiAdapter } from './providers/gemini/adapter.ts';
+import { registerGeminiRoutes } from './http/api-gemini.ts';
 import type { ProviderAdapter } from './providers/types.ts';
 import { loadSkills, skillTools, explicitSkills, skillContent, type Skill } from './skills/loader.ts';
 import { registerSourceRoutes, discussionRepoHooks } from './http/api-sources.ts';
@@ -79,6 +82,8 @@ export interface AppOptions {
   gh?: GitHub;
   /** OpenRouter account for the key/account routes (tests; created automatically with the real providers). */
   openrouter?: OpenRouterAccount;
+  /** Gemini account for the key/account routes (tests; created automatically with the real providers). */
+  gemini?: GeminiAccount;
   /** Orchestrator binaries (tests point these at fake CLIs run through node). */
   /** Codex `model/list` source (tests; with real providers it is read from codex app-server). */
   codexModelList?: () => Promise<unknown>;
@@ -120,6 +125,7 @@ export async function createApp(opts: AppOptions = {}) {
 
   let siwc: SiwcAuth | undefined;
   let openrouter = opts.openrouter;
+  let gemini = opts.gemini;
   let providers = opts.providers;
   let realProviders = false;
   if (!providers) {
@@ -136,9 +142,10 @@ export async function createApp(opts: AppOptions = {}) {
         return s && s.fingerprint === fp ? s.providerSessionId ?? undefined : undefined;
       },
     });
-    // Optional: reports not-ready until the owner adds an OpenRouter API key, so it never runs by itself.
+    // Optional: reports not-ready until the owner adds an OpenRouter or Gemini API key, so they never run by themselves.
     openrouter ??= new OpenRouterAccount({ secrets });
-    providers = [chatgpt, claude, new OpenRouterAdapter({ account: openrouter })];
+    gemini ??= new GeminiAccount({ secrets });
+    providers = [chatgpt, claude, new OpenRouterAdapter({ account: openrouter }), new GeminiAdapter({ account: gemini })];
     realProviders = true;
   }
 
@@ -373,6 +380,7 @@ export async function createApp(opts: AppOptions = {}) {
     changed: (projectId, groupId) => { bus.emit({ type: 'room.updated', projectId, groupId }); },
   });
   const openrouterReady = async () => { const p = providers.find(x => x.id === 'openrouter'); return p ? (await p.status()).ready : false; };
+  const geminiReady = async () => { const p = providers.find(x => x.id === 'gemini'); return p ? (await p.status()).ready : false; };
   const router = buildApi({
     store, engine, providers, decorateModels: catalog => modelEfforts.decorate(catalog),
     groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; },
@@ -381,14 +389,18 @@ export async function createApp(opts: AppOptions = {}) {
       const { ctoModel, ctoEffort, ...orch } = appSettings.work();
       const { ctoModel: _m, ctoEffort: _e, ...builtIn } = DEFAULT_WORK;
       const notes: string[] = [];
-      const ready = await openrouterReady();
+      const [orReady, gemReady] = await Promise.all([openrouterReady(), geminiReady()]);
       let reviewers = orch.reviewers;
-      if (!ready && reviewers.some(r => r.kind === 'openrouter')) {
+      if (!orReady && reviewers.some(r => r.kind === 'openrouter')) {
         reviewers = reviewers.filter(r => r.kind !== 'openrouter');
         notes.push('The default OpenRouter reviewer was not added because no OpenRouter key is set.');
       }
+      if (!gemReady && reviewers.some(r => r.kind === 'gemini')) {
+        reviewers = reviewers.filter(r => r.kind !== 'gemini');
+        notes.push('The default Gemini reviewer was not added because no Gemini API key is set.');
+      }
       const next = { ...orch, reviewers };
-      if (JSON.stringify(next) !== JSON.stringify(builtIn)) orchSettings.update(projectId, next, { openrouterReady: ready });
+      if (JSON.stringify(next) !== JSON.stringify(builtIn)) orchSettings.update(projectId, next, { openrouterReady: orReady, geminiReady: gemReady });
       if (ctoModel !== DEFAULT_WORK.ctoModel || ctoEffort !== DEFAULT_WORK.ctoEffort) ctoMemory.patchState(projectId, { model: ctoModel, effort: ctoEffort });
       return notes;
     },
@@ -429,13 +441,14 @@ export async function createApp(opts: AppOptions = {}) {
           },
         } });
       registerCtoRoutes(r, { store, bus, cto: ctoService, memory: ctoMemory });
-      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady });
+      registerWorkerRoutes(r, { store, bus, tickets, controller: ticketController, settings: orchSettings, merger: mergeExecutor, dataDir: config.dataDir, openrouterReady, geminiReady });
       registerSettingsRoutes(r, {
-        settings: appSettings, bus, db, dataDir: config.dataDir, openrouterReady, revealPath: opts.revealPath ?? openInFinder,
+        settings: appSettings, bus, db, dataDir: config.dataDir, openrouterReady, geminiReady, revealPath: opts.revealPath ?? openInFinder,
         version: (JSON.parse(readText(path.join(ROOT, 'package.json')) || '{}') as { version?: string }).version ?? 'unknown',
         notice: () => [readText(path.join(ROOT, 'NOTICE')), readText(path.join(ROOT, 'licenses', 'OFL-1.1.txt'))].filter(Boolean).join('\n\n'),
       });
       if (openrouter) registerOpenRouterRoutes(r, { account: openrouter, changed: () => bus.emit({ type: 'provider.status', provider: 'openrouter', detail: 'key-changed' }) });
+      if (gemini) registerGeminiRoutes(r, { account: gemini, changed: () => bus.emit({ type: 'provider.status', provider: 'gemini', detail: 'key-changed' }) });
       registerSourceRoutes(r, { store, sources, repos, gh, changed: projectId => bus.emit({ type: 'sources.updated', projectId }) });
       r.get('/skills', () => ({ skills: skills.map(({ body: _b, dir: _d, ...rest }) => rest) }));
       r.post('/skills/reload', () => { const res = reloadSkills(); return { count: res.skills.length, warnings: res.warnings }; });

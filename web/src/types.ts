@@ -1,7 +1,7 @@
 // Mirrors of the server's JSON shapes (server/core/store.ts, server/providers/types.ts).
 export type Mode = 'manual' | 'auto' | 'settle';
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
+export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'gemini' | 'fake';
 
 export interface Project {
   id: string; name: string; description: string; instructions: string; createdAt: string;
@@ -367,7 +367,7 @@ export interface MergeBase { branch: string; clonePath: string; tip: string; syn
 export interface MergesView { merges: MergeCard[]; base: MergeBase | null }
 
 // ---------- orchestrator settings (server/orchestrator/settings.ts) ----------
-export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
+export type ReviewerKind = 'gpt' | 'claude' | 'openrouter' | 'gemini';
 /** Reviewers added by an explicit review rule (server/orchestrator/reviewRules.ts). */
 export type ReviewRole = 'designer' | 'security';
 export const REVIEW_ROLE_LABEL: Record<ReviewRole, string> = { designer: 'Designer', security: 'Security' };
@@ -447,7 +447,7 @@ export interface CtoView {
 }
 
 // ---------- settings (server/core/appSettings.ts, http/api-settings.ts) ----------
-export type DefaultsProvider = 'chatgpt' | 'claude-cli' | 'openrouter';
+export type DefaultsProvider = 'chatgpt' | 'claude-cli' | 'openrouter' | 'gemini';
 export interface DiscussionDefaults {
   template: 'product' | 'critical' | 'blank'; mode: Mode; autoLimit: number; settleCeiling: number; maxToolRounds: number;
   models: Partial<Record<DefaultsProvider, { model: string; effort: Effort | null }>>;

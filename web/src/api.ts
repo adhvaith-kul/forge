@@ -42,6 +42,9 @@ export const api = {
   removeOpenRouterKey: () => call('DELETE', '/providers/openrouter/key'),
   setOpenRouterManagementKey: (key: string) => call('PUT', '/providers/openrouter/management-key', { key }),
   removeOpenRouterManagementKey: () => call('DELETE', '/providers/openrouter/management-key'),
+  geminiAccount: () => call<{ hasKey: boolean }>('GET', '/providers/gemini/account'),
+  setGeminiKey: (apiKey: string) => call<{ ok: true; modelCount: number }>('PUT', '/providers/gemini/key', { apiKey }),
+  removeGeminiKey: () => call('DELETE', '/providers/gemini/key'),
 
   settings: () => call<AppSettingsView>('GET', '/settings'),
   updateAppearance: (b: Partial<Appearance>) => call<Appearance>('PATCH', '/settings/appearance', b),

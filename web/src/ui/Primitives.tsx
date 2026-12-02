@@ -74,8 +74,8 @@ export function Meter({ value, tone = 'accent', size = 'md', label, className }:
   );
 }
 
-/** Chart series order: 1 Claude, 2 ChatGPT, 3 OpenRouter, 4 fake (colours from the palette, never the rank). */
-export const SERIES = ['claude-cli', 'chatgpt', 'openrouter', 'fake'] as const;
+/** Chart series order: 1 Claude, 2 ChatGPT, 3 OpenRouter, 4 Gemini, 5 fake (colours from the palette, never the rank). */
+export const SERIES = ['claude-cli', 'chatgpt', 'openrouter', 'gemini', 'fake'] as const;
 /** The provider's series colour as a small swatch (legends, table rows, chart tooltips). */
 export function SeriesSwatch({ provider }: { provider: string }) {
   const i = SERIES.indexOf(provider as typeof SERIES[number]);

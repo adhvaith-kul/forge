@@ -34,7 +34,7 @@ export interface CtoActions {
   usage(): Record<string, unknown>;
   /** The owner's reviews-and-merging settings for the project, rendered. */
   projectSettings(projectId: string): string;
-  requestReview(projectId: string, ticketId: string, r: { kind: 'gpt' | 'claude' | 'openrouter'; model: string; effort?: string }): Promise<string>;
+  requestReview(projectId: string, ticketId: string, r: { kind: 'gpt' | 'claude' | 'openrouter' | 'gemini'; model: string; effort?: string }): Promise<string>;
   resumeTicket(projectId: string, ticketId: string): string;
   branchStatus(projectId: string, branch?: string): Promise<string>;
   /** Merges a ready_to_merge ticket (O4); a refusal comes back as text with its code and reasons. */
@@ -254,17 +254,17 @@ export function ctoTools(deps: { roadmap: Roadmap; tickets: Tickets; agents: Age
     {
       act: true,
       spec: { name: 'review_request', description: 'Run an extra review of a ticket\'s latest output now. Any model may review; a reviewer from another provider than the author usually catches more. Advisory: the owner\'s selected reviewers decide each output; this verdict comes back to you as an event.',
-        parameters: obj({ ticket_id: S('Ticket id'), harness: { type: 'string', enum: ['claude_code', 'codex', 'openrouter'] }, model: S('Reviewer model id'), effort: S('Optional effort') }, ['ticket_id', 'harness', 'model']) },
+        parameters: obj({ ticket_id: S('Ticket id'), harness: { type: 'string', enum: ['claude_code', 'codex', 'openrouter', 'gemini'] }, model: S('Reviewer model id'), effort: S('Optional effort') }, ['ticket_id', 'harness', 'model']) },
       async run(a, c) {
         const t = ownTicket(c.projectId, a.ticket_id);
-        if (!['claude_code', 'codex', 'openrouter'].includes(a.harness)) throw new Error('harness must be claude_code, codex or openrouter.');
+        if (!['claude_code', 'codex', 'openrouter', 'gemini'].includes(a.harness)) throw new Error('harness must be claude_code, codex, openrouter or gemini.');
         const model = str(a.model, 'model', 200);
         const attempt = tickets.attempts(t.id).at(-1);
         const author = attempt?.workerNodeId ? agents.node(attempt.workerNodeId) : undefined;
         if (!author) throw new Error(`Ticket ${t.id} has no worker output to review yet.`);
         const effort = optStr(a.effort, 'effort', 20);
         const rr = memory.requestReview(c.projectId, { ticketId: t.id, harness: a.harness, model, effort, turnId: c.turnId });
-        const kind = a.harness === 'claude_code' ? 'claude' : a.harness === 'codex' ? 'gpt' : 'openrouter';
+        const kind = a.harness === 'claude_code' ? 'claude' : a.harness === 'codex' ? 'gpt' : a.harness === 'gemini' ? 'gemini' : 'openrouter';
         const reviewId = await actions.requestReview(c.projectId, t.id, { kind, model, ...(effort ? { effort } : {}) });
         memory.db.prepare("UPDATE cto_review_requests SET status='running' WHERE id=?").run(rr.id);
         actions.changed(c.projectId, 'tickets');

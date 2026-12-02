@@ -43,7 +43,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
 // ------------------------------------------------------------------------------------------------ defaults
 
 export const TEMPLATES = ['product', 'critical', 'blank'] as const;
-export const MODEL_PROVIDERS = ['chatgpt', 'claude-cli', 'openrouter'] as const;
+export const MODEL_PROVIDERS = ['chatgpt', 'claude-cli', 'openrouter', 'gemini'] as const;
 export const PARTICIPANT_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export interface ModelChoice { model: string; effort: string | null }
 export interface DiscussionDefaults {
@@ -134,7 +134,7 @@ export function applyDiscussionPatch(before: DiscussionDefaults, patch: Record<s
   return d;
 }
 
-export function applyWorkPatch(before: WorkDefaults, patch: Record<string, unknown>, ctx: { openrouterReady: boolean }): WorkDefaults {
+export function applyWorkPatch(before: WorkDefaults, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; geminiReady?: boolean }): WorkDefaults {
   const { ctoModel, ctoEffort, ...orch } = patch;
   try {
     if ((ctoModel !== undefined && typeof ctoModel !== 'string') || (ctoEffort !== undefined && typeof ctoEffort !== 'string')) throw new CtoError('ctoModel and ctoEffort must be strings.');
@@ -183,7 +183,7 @@ export class AppSettings {
     if (!isObj(patch)) throw new AppSettingsError('Send the settings to change as an object.');
     return tx(this.db, () => { const b = this.discussions(); const a = applyDiscussionPatch(b, patch); this.write('defaults.discussions', b, a); return a; });
   }
-  updateWork(patch: unknown, ctx: { openrouterReady: boolean }): WorkDefaults {
+  updateWork(patch: unknown, ctx: { openrouterReady: boolean; geminiReady?: boolean }): WorkDefaults {
     if (!isObj(patch)) throw new AppSettingsError('Send the settings to change as an object.');
     return tx(this.db, () => { const b = this.work(); const a = applyWorkPatch(b, patch, ctx); this.write('defaults.work', b, a); return a; });
   }

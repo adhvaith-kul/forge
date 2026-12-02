@@ -64,13 +64,14 @@ export class WorkUsage {
     for (const p of new Set(rows.map(r => r.provider))) this.onRecorded(p);
   }
 
-  /** An OpenRouter reviewer's turn (no agent process): the adapter's reported usage and model. */
-  recordReview(o: { projectId: string; reviewId: string; model: string; usage: UsageMeasured; at?: string }) {
+  /** A provider reviewer's turn (OpenRouter or Gemini, no agent process): the adapter's reported usage and model. */
+  recordReview(o: { projectId: string; reviewId: string; provider?: 'openrouter' | 'gemini'; model: string; usage: UsageMeasured; at?: string }) {
     const u = o.usage;
-    this.write([{ projectId: o.projectId, reviewId: o.reviewId, provider: 'openrouter', model: o.model, role: 'reviewer',
+    const provider = o.provider ?? 'openrouter';
+    this.write([{ projectId: o.projectId, reviewId: o.reviewId, provider, model: o.model, role: 'reviewer',
       input: num(u.inputTokens), cached: num(u.cachedInputTokens), output: num(u.outputTokens), reasoning: num(u.reasoningTokens),
       costUsd: num(u.costUsd), createdAt: o.at ?? nowIso() }]);
-    this.onRecorded('openrouter');
+    this.onRecorded(provider);
   }
 
   private cursor(): number { return (this.db.prepare('SELECT seq FROM work_usage_cursor WHERE id = 1').get() as Row | undefined)?.seq ?? 0; }

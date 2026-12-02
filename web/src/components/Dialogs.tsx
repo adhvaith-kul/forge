@@ -332,6 +332,7 @@ export function AccountsPanel() {
                 setPolling(true);
               })}>{polling ? 'Waiting for sign-in…' : 'Sign in with ChatGPT'}</Button>)}
             {p.provider === 'openrouter' && <OpenRouterSettings />}
+            {p.provider === 'gemini' && <GeminiSettings />}
           </li>
         ))}
         {providers.length === 0 && <li className="hint">No providers are configured on the server.</li>}
@@ -370,8 +371,31 @@ function OpenRouterSettings() {
   );
 }
 
-function KeyForm({ label, placeholder, has, error, summary, onSave, onRemove, hint }: {
-  label: string; placeholder: string; has: boolean; error?: string | null; summary: React.ReactNode | null;
+/** Optional Gemini API key. Sent to the server once and never shown back; the server validates it with Google's Gemini API. */
+function GeminiSettings() {
+  const [account, setAccount] = useState<{ hasKey: boolean } | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const load = async () => {
+    try { setAccount(await api.geminiAccount()); }
+    catch (e) { if (e instanceof ApiError && e.status === 404) setUnavailable(true); else toast((e as Error).message); }
+  };
+  useEffect(() => { void load(); }, []);
+  if (unavailable || !account) return null;
+  const changed = async () => { await load(); await refreshProviders(); void loadUsage(); };
+  return (
+    <section className="or-settings" aria-label="Gemini key">
+      <p className="hint">Optional, pay-as-you-go or free tier. Used only by participants and reviewers you set to Gemini.</p>
+      <KeyForm providerName="Gemini" label="API key" placeholder="AIza…" has={account.hasKey}
+        summary={<span>Google AI Studio API key</span>}
+        onSave={async v => { const res = await api.setGeminiKey(v); await changed(); toast(`Gemini key saved (${res.modelCount} models available)`, 'info'); }}
+        onRemove={async () => { await api.removeGeminiKey(); await changed(); toast('Gemini key removed', 'info'); }}
+        hint="Create one at aistudio.google.com/apikey." />
+    </section>
+  );
+}
+
+function KeyForm({ providerName = 'OpenRouter', label, placeholder, has, error, summary, onSave, onRemove, hint }: {
+  providerName?: string; label: string; placeholder: string; has: boolean; error?: string | null; summary: React.ReactNode | null;
   onSave: (v: string) => Promise<void>; onRemove: () => Promise<void>; hint: string;
 }) {
   const [editing, setEditing] = useState(false);
@@ -386,8 +410,8 @@ function KeyForm({ label, placeholder, has, error, summary, onSave, onRemove, hi
     finally { setBusy(false); }
   };
   const remove = async () => {
-    if (!await confirmAction({ title: `Remove the OpenRouter ${label.toLowerCase().replace(' (optional)', '')}?`, confirmLabel: 'Remove', danger: true,
-      body: 'It is deleted from this Mac\'s Keychain. Participants set to OpenRouter stop working until you add a key again.' })) return;
+    if (!await confirmAction({ title: `Remove the ${providerName} ${label.toLowerCase().replace(' (optional)', '')}?`, confirmLabel: 'Remove', danger: true,
+      body: `It is deleted from this Mac's Keychain. Participants set to ${providerName} stop working until you add a key again.` })) return;
     setBusy(true);
     try { await onRemove(); } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
   };

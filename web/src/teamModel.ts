@@ -252,14 +252,14 @@ export function chartMove(layout: ChartLayout, ids: { cto: string; done: string 
  * The chart's lanes, in a fixed order: one row per role across every ticket column, so boxes line up. Review lanes are
  * keyed by the explicit rule role (designer, security), else the reviewer kind (gpt, claude, openrouter), else harness.
  */
-export type LaneKey = 'qa' | 'worker' | 'review:gpt' | 'review:claude' | 'review:openrouter' | 'review:designer' | 'review:security' | 'writer';
-export const LANE_ORDER: LaneKey[] = ['qa', 'worker', 'review:gpt', 'review:claude', 'review:openrouter', 'review:designer', 'review:security', 'writer'];
+export type LaneKey = 'qa' | 'worker' | 'review:gpt' | 'review:claude' | 'review:openrouter' | 'review:gemini' | 'review:designer' | 'review:security' | 'writer';
+export const LANE_ORDER: LaneKey[] = ['qa', 'worker', 'review:gpt', 'review:claude', 'review:openrouter', 'review:gemini', 'review:designer', 'review:security', 'writer'];
 /** Lane labels (pinned on the left of each row). */
 export const LANE_LABEL: Record<LaneKey, string> = {
-  qa: 'QA', worker: 'Worker', 'review:gpt': 'Review', 'review:claude': 'Review', 'review:openrouter': 'Review',
+  qa: 'QA', worker: 'Worker', 'review:gpt': 'Review', 'review:claude': 'Review', 'review:openrouter': 'Review', 'review:gemini': 'Review',
   'review:designer': 'Design review', 'review:security': 'Security review', writer: 'Writer',
 };
-const GENERAL_REVIEW: LaneKey[] = ['review:gpt', 'review:claude', 'review:openrouter'];
+const GENERAL_REVIEW: LaneKey[] = ['review:gpt', 'review:claude', 'review:openrouter', 'review:gemini'];
 /**
  * Lane labels for a layout: general review lanes read "Review"; when more than one is shown (the owner selected several
  * reviewers), each is told apart by the model its agents report — data from the owner's settings, never a provider name.
@@ -275,7 +275,7 @@ export function laneLabels(layout: LaneLayout): string[] {
 }
 /** The role on a box (its lane in a word). */
 const BOX_ROLE: Record<LaneKey, string> = {
-  qa: 'QA', worker: 'Worker', 'review:gpt': 'Reviewer', 'review:claude': 'Reviewer', 'review:openrouter': 'Reviewer',
+  qa: 'QA', worker: 'Worker', 'review:gpt': 'Reviewer', 'review:claude': 'Reviewer', 'review:openrouter': 'Reviewer', 'review:gemini': 'Reviewer',
   'review:designer': 'Designer', 'review:security': 'Security', writer: 'Writer',
 };
 
@@ -285,7 +285,7 @@ export function laneOf(n: AgentNode): LaneKey | null {
   if (n.kind === 'worker') return n.role === 'qa' ? 'qa' : n.role === 'writer' ? 'writer' : 'worker';
   if (n.role === 'designer' || n.role === 'security') return `review:${n.role}`;
   const kind = n.review?.reviewer ?? (n.harness === 'codex' ? 'gpt' : 'claude');
-  return kind === 'gpt' || kind === 'claude' || kind === 'openrouter' ? `review:${kind}` : 'review:claude';
+  return kind === 'gpt' || kind === 'claude' || kind === 'openrouter' || kind === 'gemini' ? `review:${kind}` : 'review:claude';
 }
 
 /** The selection key of a chart box (also the Team pane's selection): the CTO, a ticket, or an agent's node id. */

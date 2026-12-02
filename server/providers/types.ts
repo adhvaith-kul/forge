@@ -1,7 +1,7 @@
 // Provider-neutral contract shared by every model adapter.
 // Adapters must never substitute models or fall back to another billing path.
 
-export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'fake';
+export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'gemini' | 'fake';
 
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -126,7 +126,7 @@ export class ModelMismatchError extends Error {
 export const BILLING_ENV_VARS = [
   'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_BEDROCK',
   'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'OPENAI_API_KEY', 'OPENAI_BASE_URL',
-  'CODEX_API_KEY', 'OPENROUTER_API_KEY',
+  'CODEX_API_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY',
 ];
 
 export function scrubbedEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {

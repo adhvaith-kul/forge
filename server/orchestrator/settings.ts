@@ -6,8 +6,8 @@ import { DEFAULT_PROTECTED_GLOBS, type MergePolicy } from './mergePolicy.ts';
 import { isCreditModel } from '../providers/claude-cli/models.ts';
 import { DEFAULT_READABLE_PATHS, readablePathProblem } from './sandbox.ts';
 
-export type ReviewerKind = 'gpt' | 'claude' | 'openrouter';
-/** One selected reviewer. `gpt` runs on Codex (ChatGPT plan), `claude` on Claude Code, `openrouter` on the owner's OpenRouter key. */
+export type ReviewerKind = 'gpt' | 'claude' | 'openrouter' | 'gemini';
+/** One selected reviewer. `gpt` runs on Codex (ChatGPT plan), `claude` on Claude Code, `openrouter` on OpenRouter, `gemini` on Gemini API. */
 export interface ReviewerSetting { kind: ReviewerKind; model: string; effort?: string }
 
 export interface OrchSettings {
@@ -105,8 +105,8 @@ export class OrchSettingsStore {
       .map((r: any) => ({ seq: r.seq, before: json(r.before, DEFAULT_SETTINGS), after: json(r.after, DEFAULT_SETTINGS), at: r.at }));
   }
 
-  /** Validates and applies a partial update. `openrouterReady` says whether the owner's OpenRouter key is set. */
-  update(projectId: string, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; dataDir?: string }): OrchSettings {
+  /** Validates and applies a partial update. `openrouterReady` / `geminiReady` say whether those keys are set. */
+  update(projectId: string, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; geminiReady?: boolean; dataDir?: string }): OrchSettings {
     return tx(this.db, () => {
       const before = this.get(projectId);
       const after = applyOrchPatch(before, patch, ctx);
@@ -120,7 +120,7 @@ export class OrchSettingsStore {
 }
 
 /** Validates a partial update against `before` and returns the result (pure; throws SettingsError). */
-export function applyOrchPatch(before: OrchSettings, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; dataDir?: string }): OrchSettings {
+export function applyOrchPatch(before: OrchSettings, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; geminiReady?: boolean; dataDir?: string }): OrchSettings {
   const known = ['reviewers', 'mergePolicy', 'protectedGlobs', 'checkCommands', 'workerMaxTurns', 'allowedDomains', 'readablePaths', 'designer', 'specialists'];
   for (const k of Object.keys(patch)) if (!known.includes(k)) throw new SettingsError(`Unknown setting "${k}".`);
   const after: OrchSettings = { ...before };
@@ -173,7 +173,7 @@ function effortOrNull(v: unknown, who: string): string | null {
 }
 
 /** Validates a partial update of the specialists (each section is merged into the current one). */
-function applySpecialists(before: Specialists, patch: unknown, ctx: { openrouterReady: boolean }): Specialists {
+function applySpecialists(before: Specialists, patch: unknown, ctx: { openrouterReady: boolean; geminiReady?: boolean }): Specialists {
   const p = obj(patch, 'specialists');
   onlyKeys(p, ['qa', 'security', 'writer'], 'specialists');
   const out: Specialists = { qa: { ...before.qa }, security: { ...before.security }, writer: { ...before.writer } };
@@ -217,17 +217,18 @@ function stringList(v: unknown, name: string, max: number, ok: (s: string) => bo
   return [...new Set(out)];
 }
 
-function validateReviewers(v: unknown, ctx: { openrouterReady: boolean }): ReviewerSetting[] {
+function validateReviewers(v: unknown, ctx: { openrouterReady: boolean; geminiReady?: boolean }): ReviewerSetting[] {
   if (!Array.isArray(v)) throw new SettingsError('reviewers must be a list.');
   const out: ReviewerSetting[] = [];
   for (const r of v as Record<string, unknown>[]) {
     if (!r || typeof r !== 'object') throw new SettingsError('Each reviewer is an object with kind and model.');
     const kind = r.kind;
-    if (kind !== 'gpt' && kind !== 'claude' && kind !== 'openrouter') throw new SettingsError('Reviewer kind must be gpt, claude or openrouter.');
+    if (kind !== 'gpt' && kind !== 'claude' && kind !== 'openrouter' && kind !== 'gemini') throw new SettingsError('Reviewer kind must be gpt, claude, openrouter or gemini.');
     if (out.some(x => x.kind === kind)) throw new SettingsError(`Only one ${kind} reviewer can be selected.`);
     if (typeof r.model !== 'string' || !MODEL_ID.test(r.model)) throw new SettingsError(`The ${kind} reviewer needs an explicit model id.`);
     if (kind === 'claude' && isCreditModel(r.model)) throw new SettingsError(`Model ${r.model} may bill usage credits; it cannot review.`);
     if (kind === 'openrouter' && !ctx.openrouterReady) throw new SettingsError('Add your OpenRouter key before selecting an OpenRouter reviewer.', 409);
+    if (kind === 'gemini' && ctx.geminiReady === false) throw new SettingsError('Add your Gemini API key before selecting a Gemini reviewer.', 409);
     if (kind === 'openrouter' && !r.model.includes('/')) throw new SettingsError('OpenRouter model ids look like "provider/model".');
     if (r.effort !== undefined && (typeof r.effort !== 'string' || !EFFORTS.includes(r.effort))) throw new SettingsError(`effort must be one of ${EFFORTS.join(', ')}.`);
     if (kind === 'openrouter' && r.effort !== undefined) throw new SettingsError('OpenRouter reviewers take no effort setting.');
