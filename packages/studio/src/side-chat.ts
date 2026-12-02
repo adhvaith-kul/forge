@@ -10,6 +10,8 @@ import {
   type SideTurn,
 } from '#shared';
 import type { Store } from '#store';
+import { attachmentSizes } from './attachments.ts';
+import type { AttachmentSize } from './prompt-budget.ts';
 import { agentOf, earlierQuestion } from './questions.ts';
 import { TurnsInFlight } from './turns.ts';
 
@@ -20,6 +22,9 @@ export interface SideChatHooks {
   onSideDelta?: (projectId: string, turn: SideTurn, delta: string) => void;
   onSideTool?: (projectId: string, turn: SideTurn, phase: 'start' | 'end', name: string) => void;
 }
+
+/** A question to a side chat. `attachments`: uploads sent with it, in order. */
+type SideQuestion = { sideChatId: string; text: string; role?: SideChatRole; clientId?: string; attachments?: string[] };
 
 /** What a role answered, ready to be stored. */
 export type SideReply = Pick<SideChatMessage, 'authorName' | 'provider' | 'model' | 'text' | 'meta'>;
@@ -32,7 +37,7 @@ export class SideChats {
   private readonly store: Store;
   private readonly hooks: SideChatHooks;
   private readonly answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn) => Promise<SideReply>;
-  private readonly assertFits: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string) => void;
+  private readonly assertFits: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly AttachmentSize[]) => void;
   private readonly turns: TurnsInFlight<SideTurn>;
   /** Questions whose reply is on its way. */
   private readonly answering = new Set<string>();
@@ -42,8 +47,8 @@ export class SideChats {
     hooks: SideChatHooks;
     /** One model call of the chat's role over the chat's messages, the question last. */
     answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn) => Promise<SideReply>;
-    /** Refuses a question that call could not hold. */
-    assertFits: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string) => void;
+    /** Refuses a question (with what is attached to it) that call could not hold. */
+    assertFits: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly AttachmentSize[]) => void;
   }) {
     this.store = deps.store;
     this.hooks = deps.hooks;
@@ -80,7 +85,7 @@ export class SideChats {
    * Stores the question once (`clientId`) and asks the role. A failed reply keeps the question, to be asked again: the
    * same text for the same role.
    */
-  async send(input: { sideChatId: string; text: string; role?: SideChatRole; clientId?: string }): Promise<SideMessageResult> {
+  async send(input: SideQuestion): Promise<SideMessageResult> {
     const { sideChatId, role } = input;
     const found = this.require(sideChatId);
     const { initiativeId, projectId } = found;
@@ -103,7 +108,9 @@ export class SideChats {
     // The first question decides who answers; a later one for another role is refused when it is stored.
     const answers = before.length === 0 ? (role ?? found.role) : found.role;
     const authorId = agentOf(answers);
-    this.assertFits(initiative, found, answers, input.text.trim());
+    // Uploads a new question takes must be there and free; a refusal below leaves them so, to be sent again.
+    const attached = earlier ? (earlier.attachments ?? []) : this.store.attachments.assertClaimable(input.attachments ?? []);
+    this.assertFits(initiative, found, answers, input.text.trim(), attachmentSizes(this.store, attached));
     // No await between the checks above and this: two requests cannot both pass them.
     this.turns.take(projectId, sideChatId, [authorId]);
     let userMessage = earlier;
@@ -134,7 +141,7 @@ export class SideChats {
     }
   }
 
-  private storeQuestion(input: { sideChatId: string; text: string; role?: SideChatRole; clientId?: string }, answers: SideChatRole): SideChatMessage {
+  private storeQuestion(input: SideQuestion, answers: SideChatRole): SideChatMessage {
     const message = this.store.sideChats.append(input.sideChatId, {
       authorId: 'human:local',
       authorKind: 'human',
@@ -142,6 +149,7 @@ export class SideChats {
       text: input.text.trim(),
       role: input.role,
       meta: { targets: [answers], ...(input.clientId === undefined ? {} : { clientId: input.clientId }) },
+      attachmentIds: input.attachments ?? [],
     });
     this.hooks.onSideMessage?.(message.projectId, message);
     return message;
