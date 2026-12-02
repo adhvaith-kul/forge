@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { Initiative, MessageAttachment, SideChat, StudioMessage, Turn } from '#shared';
 import { SILENT, announceReply, createAnnouncer } from '../apps/web/src/shell/announcements.ts';
 import { createCallSeqs } from '../apps/web/src/shell/callSeqs.ts';
-import { ATTACHMENTS_PREFIX, createComposerAttachments } from '../apps/web/src/shell/composerAttachments.ts';
+import { ATTACHMENTS_PREFIX, attachmentKey, createComposerAttachments } from '../apps/web/src/shell/composerAttachments.ts';
 import { DRAFT_PREFIX, OLD_DRAFTS_KEY, createComposerDrafts, parseDraft, type SavedDraft } from '../apps/web/src/shell/composerDrafts.ts';
 import { OLD_OUTGOING_KEY, OUTGOING_PREFIX, createOutgoing, parseEntry, parseOldOutgoing, type OutgoingEntry } from '../apps/web/src/shell/outgoing.ts';
 import { createStudioRequests } from '../apps/web/src/shell/studioRequests.ts';
@@ -39,6 +39,8 @@ function browser({ processes = false } = {}) {
   /** Uploads in flight, and the ids the server was asked to delete, in every window. */
   const uploads: FakeUpload[] = [];
   const discarded: string[] = [];
+  /** Every write to storage, in order. */
+  const calls: string[] = [];
 
   function open(): Win {
     const view = processes ? new Map(items) : items;
@@ -55,6 +57,7 @@ function browser({ processes = false } = {}) {
     const outgoing = createOutgoing(drafts, attachments);
     const self: Win = { drafts, outgoing, attachments, threads: createUnsentThreads(drafts, outgoing, () => 'now', attachments) };
     const write = (k: string, v: string | null) => {
+      calls.push(`${v === null ? 'remove' : 'set'} ${k}`);
       if (blocked) throw new Error('QuotaExceededError');
       if (v === null && !view.has(k)) return;
       for (const at of new Set([items, view])) {
@@ -96,6 +99,7 @@ function browser({ processes = false } = {}) {
     items,
     uploads,
     discarded,
+    calls,
     open,
     /** The window is closed: nothing reaches it any more. */
     close: (w: Win) => void windows.splice(windows.findIndex((x) => x.self === w), 1),
@@ -1241,7 +1245,7 @@ test('a message of attachments only is sent, saved and read back; one with nothi
   assert.deepEqual(entry.attachments, [file(1), file(2)]);
   assert.equal(entry.text, '');
   assert.deepEqual(attached(w), [], 'the box is empty: the message has them now');
-  assert.equal(b.items.has(`${ATTACHMENTS_PREFIX}i1`), false);
+  assert.equal([...b.items.keys()].some((k) => k.startsWith(ATTACHMENTS_PREFIX)), false);
   assert.deepEqual(b.discarded, [], 'sending deletes nothing');
   assert.deepEqual(b.savedOutgoing(), [entry]);
   assert.deepEqual(b.open().outgoing.get(), [entry], 'also after a reload');
@@ -1400,4 +1404,71 @@ test('the attachments of a side chat deleted elsewhere move with its text; delet
   await w.threads.discard('sdc_2', async () => undefined);
   assert.deepEqual(b.discarded.sort(), [uuid(3), uuid(4)]);
   assert.deepEqual(attached(w, 'sdc_2'), []);
+});
+
+test('sending stores the message with its attachments before they leave the box', () => {
+  const b = browser();
+  const w = b.open();
+  type(w, 'with files');
+  attach(w, 'i1', file(1), file(2));
+  const before = b.calls.length;
+  const entry = w.outgoing.send('i1', 't')!;
+  const calls = b.calls.slice(before);
+  const stored = calls.findIndex((c) => c.startsWith(`set ${OUTGOING_PREFIX}`));
+  const removed = [uuid(1), uuid(2)].map((id) => calls.indexOf(`remove ${attachmentKey('i1', id)}`));
+  assert.ok(stored >= 0 && removed.every((i) => i > stored), calls.join('\n'));
+  assert.deepEqual(entry.attachments, [file(1), file(2)]);
+  assert.deepEqual(attached(w), []);
+
+  // The same when a side chat that is gone keeps them in its main thread.
+  const home = { projectId: 'p1', initiativeId: 'i1' };
+  w.attachments.restore('sdc_1', [file(3)], home);
+  write(w, 'sdc_1', 'kept');
+  const then = b.calls.length;
+  load(w, 'p1', ['i1']);
+  const orphan = b.calls.slice(then);
+  const kept = orphan.findIndex((c) => c.startsWith(`set ${OUTGOING_PREFIX}`));
+  assert.ok(kept >= 0 && orphan.indexOf(`remove ${attachmentKey('sdc_1', uuid(3))}`) > kept, orphan.join('\n'));
+});
+
+test('more attachments than a message takes, after windows attached at once, are not sent', () => {
+  const b = browser();
+  const [w, other] = [b.open(), b.open()];
+  type(w, 'many');
+  attach(w, 'i1', ...Array.from({ length: 6 }, (_, i) => file(i + 1)));
+  attach(other, 'i1', ...Array.from({ length: 5 }, (_, i) => file(i + 11)));
+  b.settle();
+  assert.equal(attached(w).length, 11);
+  assert.equal(w.outgoing.send('i1', 't'), null);
+  assert.deepEqual([w.drafts.get('i1').text, attached(w).length, w.outgoing.get()], ['many', 11, []], 'the box keeps everything');
+  w.attachments.remove('i1', uuid(1));
+  assert.equal(w.outgoing.send('i1', 't')!.attachments!.length, 10);
+});
+
+test('a box of attachments only in a side chat deleted elsewhere is gone with it, or kept in the main thread when attached here', async () => {
+  const b = browser();
+  const home = { projectId: 'p1', initiativeId: 'i1' };
+  const w = b.open();
+  w.attachments.addPastedText('sdc_1', 'z'.repeat(3000), home);
+  await b.uploads[0]!.done(file(1, { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', lineCount: 1 }));
+  assert.equal(w.drafts.details('sdc_1').home, undefined, 'no draft says where it belongs');
+  load(w, 'p1', ['i1']);
+  const [moved] = w.outgoing.get();
+  assert.deepEqual([moved!.threadId, moved!.text, moved!.gone, moved!.attachments!.map((a) => a.id)], ['i1', '', true, [uuid(1)]]);
+  assert.deepEqual([attached(w, 'sdc_1'), b.discarded], [[], []]);
+  assert.equal([...b.items.keys()].some((k) => k.startsWith(ATTACHMENTS_PREFIX)), false);
+
+  // Attached in another window: here it is gone with its chat, and nothing is deleted on the server.
+  const there = b.open();
+  there.attachments.addFiles('sdc_2', [{ name: 'a.md', type: 'text/markdown', size: 3 } as File], home);
+  await b.uploads[1]!.done(file(2));
+  const here = b.open();
+  assert.deepEqual(attached(here, 'sdc_2'), [uuid(2)]);
+  load(here, 'p1', ['i1']);
+  assert.deepEqual([attached(here, 'sdc_2'), here.outgoing.get().length, b.discarded], [[], 1, []]);
+  assert.equal(b.items.has(attachmentKey('sdc_2', uuid(2))), false);
+  // A box whose thread is there stays.
+  here.attachments.restore('sdc_3', [file(3)], home);
+  load(here, 'p1', ['i1'], [['sdc_3', 'i1']]);
+  assert.deepEqual(attached(here, 'sdc_3'), [uuid(3)]);
 });
