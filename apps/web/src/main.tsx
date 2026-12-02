@@ -4,6 +4,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles/app.css';
 import { App } from './App.tsx';
+import { api } from './api.ts';
+import { createAttachmentKeeper } from './shell/attachmentKeeper.ts';
 import { openAttachmentSources, type AttachmentSources } from './shell/attachmentSources.ts';
 import { composerAttachments } from './shell/composerAttachments.ts';
 import { composerDrafts } from './shell/composerDrafts.ts';
@@ -26,6 +28,14 @@ try {
 } catch {
   // storage blocked: drafts, attachments and outgoing messages live in memory only
 }
+
+// What this browser holds is kept on the server: now, and once a day while the page is open.
+createAttachmentKeeper({
+  keep: (ids) => api.keepAttachments(ids),
+  held: () => [...composerAttachments.heldIds(), ...outgoing.heldIds()],
+  gone: (ids) => composerAttachments.markGone(ids),
+  every: (run, ms) => void setInterval(run, ms),
+}).start();
 
 // The app's other windows in this browser: drafts as they are typed there, attachments as they are uploaded there,
 // messages as they are sent.

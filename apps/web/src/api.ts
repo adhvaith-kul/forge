@@ -289,6 +289,8 @@ export const api = {
   uploadAttachment: (item: AttachmentUpload, signal: AbortSignal, onProgress: (progress: number) => void) => uploadAttachment(item, signal, onProgress),
   /** Deletes an upload no message holds (409 `ATTACHMENT_IN_USE` once one does, 404 when it is unknown). */
   discardAttachment: (id: string) => request<unknown>(`/api/attachments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Keeps uploads no message took a while longer (`KeepAttachmentsSchema`): answers `{ kept, claimed }`; any other id is gone. */
+  keepAttachments: (ids: readonly string[]) => request<unknown>('/api/attachments/keep', { method: 'POST', body: JSON.stringify({ ids }) }),
   /**
    * Direct plan edits (phase, UI flag, Verification, brief / draft fields). Brief and draft patches are shallow-merged.
    * `planRevision` is the plan they were made on; the server refuses (409 `PLAN_CHANGED`) when it is another one now.
