@@ -11,6 +11,7 @@ import {
 } from '#shared';
 import type { Store } from '#store';
 import type { StoredAttachment } from './attachments.ts';
+import type { RoleCall } from './role-call.ts';
 import { agentOf, earlierQuestion } from './questions.ts';
 import { TurnsInFlight } from './turns.ts';
 
@@ -35,8 +36,8 @@ export type SideReply = Pick<SideChatMessage, 'authorName' | 'provider' | 'model
 export class SideChats {
   private readonly store: Store;
   private readonly hooks: SideChatHooks;
-  private readonly answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn) => Promise<SideReply>;
-  private readonly prepare: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly StoredAttachment[]) => void;
+  private readonly answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn, call: RoleCall) => Promise<SideReply>;
+  private readonly prepare: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly StoredAttachment[]) => RoleCall;
   private readonly turns: TurnsInFlight<SideTurn>;
   /** Questions whose reply is on its way. */
   private readonly answering = new Set<string>();
@@ -44,13 +45,14 @@ export class SideChats {
   constructor(deps: {
     store: Store;
     hooks: SideChatHooks;
-    /** One model call of the chat's role over the chat's messages, the question last. */
-    answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn) => Promise<SideReply>;
+    /** One model call of the chat's role over the chat's messages, the question last, with the model `prepare` checked. */
+    answer: (initiative: Initiative, chat: SideChat, question: SideChatMessage, turn: SideTurn, call: RoleCall) => Promise<SideReply>;
     /**
      * Gets the role's session ready for that call (as the call would first), then refuses a question (with what is
-     * attached to it) the call could not hold. Run before the question is stored.
+     * attached to it) the call could not hold. Run once the role's author is taken, before the question is stored.
+     * Returns the model it checked against, which the call uses.
      */
-    prepare: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly StoredAttachment[]) => void;
+    prepare: (initiative: Initiative, chat: SideChat, role: SideChatRole, text: string, attachments: readonly StoredAttachment[]) => RoleCall;
   }) {
     this.store = deps.store;
     this.hooks = deps.hooks;
@@ -114,18 +116,19 @@ export class SideChats {
     const authorId = agentOf(answers);
     // Uploads a new question takes must be there and free; a refusal below leaves them so, to be sent again.
     const attached = earlier ? (earlier.attachments ?? []) : this.store.attachments.assertClaimable(input.attachments ?? []);
-    this.prepare(initiative, found, answers, input.text.trim(), attached);
-    // No await between the checks above and this: two requests cannot both pass them.
+    // Taken before the session is changed or the question checked: a request refused as busy has changed nothing. No
+    // await between the checks above and this: two requests cannot both pass them.
     this.turns.take(projectId, sideChatId, [authorId]);
     let userMessage = earlier;
     try {
+      const call = this.prepare(initiative, found, answers, input.text.trim(), attached);
       userMessage ??= this.storeQuestion(input, answers);
       const question = userMessage;
       this.answering.add(question.id);
       const chat = this.require(sideChatId);
       try {
         const reply = await this.turns.answer(sideChatId, { initiativeId, sideChatId, authorId, kind: 'chat' }, async (turn) => {
-          const given = await this.answer(initiative, chat, question, turn);
+          const given = await this.answer(initiative, chat, question, turn, call);
           const stored = this.store.sideChats.append(sideChatId, {
             ...given,
             authorId,

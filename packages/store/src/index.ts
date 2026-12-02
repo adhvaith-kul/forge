@@ -4,6 +4,7 @@ export {
   ATTACHMENT_ERRORS,
   AttachmentStore,
   FOLDER_ID_SETTING,
+  FOLDER_LOCK,
   FOLDER_MARKER,
   STRAY_FILE_AGE_MS,
   sanitizeAttachmentName,

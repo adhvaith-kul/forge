@@ -25,7 +25,7 @@ import {
   type StudioMessage,
   type StudioMessageResult,
 } from '#shared';
-import { FOLDER_MARKER, STRAY_FILE_AGE_MS, Store, openDatabase, sanitizeAttachmentName } from '#store';
+import { FOLDER_LOCK, FOLDER_MARKER, STRAY_FILE_AGE_MS, Store, openDatabase, sanitizeAttachmentName } from '#store';
 import { createApp, defaultAttachmentsDir } from '../apps/server/src/app.ts';
 import { contentDisposition } from '../apps/server/src/attachment-routes.ts';
 import type { StoredAttachment } from '../packages/studio/src/attachments.ts';
@@ -67,7 +67,7 @@ test('store: an upload is written as a private file, read back, and claimed by a
     assert.deepEqual(a, { id: a.id, kind: 'image', name: 'a.png', mimeType: 'image/png', sizeBytes: PNG.length, url: `/api/attachments/${a.id}` });
     assert.deepEqual({ text: c.text, lineCount: c.lineCount }, { text: 'one\ntwo\n', lineCount: 2 });
     assert.equal(fs.statSync(path.join(files, a.id)).mode & 0o777, 0o600);
-    assert.deepEqual(fs.readdirSync(files).sort(), [FOLDER_MARKER, a.id, b.id, c.id].sort(), 'no .part file is left');
+    assert.deepEqual(fs.readdirSync(files).sort(), [FOLDER_LOCK, FOLDER_MARKER, a.id, b.id, c.id].sort(), 'no .part file is left');
     const record = store.attachments.get(a.id)!;
     assert.equal(record.messageId, null);
     assert.match(record.sha256, /^[0-9a-f]{64}$/);
@@ -115,8 +115,10 @@ test('store: the sweep keeps young uploads and attachments of existing messages,
     fs.utimesSync(stray, old, old);
     fs.utimesSync(oldPart, old, old);
 
-    assert.deepEqual(store.attachments.sweep(now), { rows: 0, files: 2 }, 'only the stray files over an hour old');
+    assert.deepEqual(store.attachments.sweep(now), { rows: 0, files: 1 }, 'only the .part file over an hour old');
+    assert.ok(!fs.existsSync(oldPart));
     assert.ok(fs.existsSync(youngPart), 'an upload still being written is kept');
+    assert.ok(fs.existsSync(stray), 'a complete file without a row is never removed: another database may name it');
 
     store.sideChats.delete(chat.id);
     assert.deepEqual(store.attachments.sweep(now), { rows: 1, files: 1 }, 'the deleted message’s attachment');
@@ -345,7 +347,7 @@ test('HTTP: an upload from another origin is refused like every other API call',
       body: JSON.stringify({ kind: 'pasted-text', text: 'x' }),
     });
     assert.equal(pasted.status, 403);
-    assert.deepEqual(fs.readdirSync(store.attachments.dir!), [FOLDER_MARKER], 'nothing was stored');
+    assert.deepEqual(fs.readdirSync(store.attachments.dir!).sort(), [FOLDER_LOCK, FOLDER_MARKER].sort(), 'nothing was stored');
     const own = await upload('a.png', PNG, { Origin: 'http://localhost' });
     assert.equal(own.status, 201);
   } finally {
