@@ -1,8 +1,8 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/chat/ChatComposer.tsx
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ChatComposer, attachmentBlockReason } from '@chassis/chat';
+import { ChatComposer } from '@chassis/chat';
 import { ATTACHMENT_ACCEPT, type Project } from '#shared';
-import { composerAttachments } from '../../shell/composerAttachments.ts';
+import { attachmentSendBlock, composerAttachments } from '../../shell/composerAttachments.ts';
 import {
   EMPTY_COMPOSER,
   MAX_DRAFTS,
@@ -74,8 +74,11 @@ export function MessageBox({
   const attachmentNotice = useSyncExternalStore(composerAttachments.subscribe, () => composerAttachments.notice(threadId));
   /** Why the uploaded attachments would not survive this window. */
   const filesKeptHere = useSyncExternalStore(composerAttachments.subscribe, () => composerAttachments.keptHere(threadId));
-  /** Why nothing can be sent now: a reply on its way, a full list, then attachments still uploading or failed. */
-  const wait = running ? 'Wait for the current reply' : full ? 'Too many unsent messages: send or discard one first' : attachmentBlockReason(attachments);
+  /**
+   * Why nothing can be sent now: a reply on its way, a full list, then more attachments than a message takes (windows
+   * that attached at once), or attachments still uploading or failed.
+   */
+  const wait = running ? 'Wait for the current reply' : full ? 'Too many unsent messages: send or discard one first' : attachmentSendBlock(attachments);
   const boxRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const seenFocus = useRef(focusSeq);
@@ -167,8 +170,8 @@ export function MessageBox({
         }
         // The message box shows the thread's attachments; the thread around it takes drops (see `AttachmentDropZone`).
         attachments={attachments}
-        onAddFiles={(files) => composerAttachments.addFiles(threadId, files)}
-        onAddPastedText={(pasted) => composerAttachments.addPastedText(threadId, pasted)}
+        onAddFiles={(files) => composerAttachments.addFiles(threadId, files, home)}
+        onAddPastedText={(pasted) => composerAttachments.addPastedText(threadId, pasted, home)}
         onRemoveAttachment={(id) => composerAttachments.remove(threadId, id)}
         onRetryAttachment={(id) => composerAttachments.retry(threadId, id)}
         attachmentNotice={attachmentNotice}

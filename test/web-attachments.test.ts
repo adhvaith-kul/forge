@@ -3,7 +3,16 @@ import test from 'node:test';
 import type { ComposerAttachment } from '@chassis/chat/attachments';
 import { ATTACHMENT_LIMITS, type MessageAttachment } from '#shared';
 import { ApiError, uploadAttachment, uploadBody, type UploadRequest } from '../apps/web/src/api.ts';
-import { ATTACHMENTS_PREFIX, createComposerAttachments, parseStoredAttachments } from '../apps/web/src/shell/composerAttachments.ts';
+import {
+  ATTACHMENTS_PREFIX,
+  OLD_ATTACHMENTS_PREFIX,
+  attachmentKey,
+  attachmentKeyParts,
+  attachmentSendBlock,
+  createComposerAttachments,
+  parseStoredAttachment,
+  parseStoredAttachments,
+} from '../apps/web/src/shell/composerAttachments.ts';
 import { parseAttachment } from '../apps/web/src/shell/messageAttachments.ts';
 
 // ---------------------------------------------------------------------------
@@ -40,8 +49,13 @@ function browser() {
   const edited: string[] = [];
   const windows: Array<ReturnType<typeof createComposerAttachments>> = [];
   let events: Array<() => void> = [];
-  let blocked = false;
+  /** Which writes storage refuses (a quota). */
+  let blocked: (key: string) => boolean = () => false;
   let urls = 0;
+  /** One clock for every window; it does not move by itself. */
+  let clock = 1_000;
+  /** Every storage call, in order. */
+  const calls: string[] = [];
 
   function open() {
     const self = createComposerAttachments({
@@ -53,9 +67,11 @@ function browser() {
       discard: async (id) => void discarded.push(id),
       urls: { create: () => `blob:preview-${++urls}`, revoke: (url) => void revoked.push(url) },
       edited: (threadId) => void edited.push(threadId),
+      now: () => clock,
     });
     const write = (k: string, v: string | null) => {
-      if (blocked) throw new Error('QuotaExceededError');
+      calls.push(`${v === null ? 'remove' : 'set'} ${k}`);
+      if (blocked(k)) throw new Error('QuotaExceededError');
       if (v === null) items.delete(k);
       else items.set(k, v);
       for (const w of windows) if (w !== self) events.push(() => w.follow(k, v));
@@ -78,16 +94,28 @@ function browser() {
     discarded,
     revoked,
     edited,
+    calls,
     open,
+    /** Moves the clock on. */
+    later: (ms = 1) => void (clock += ms),
     settle: () => {
       const now = events;
       events = [];
       for (const deliver of now) deliver();
     },
-    block: (on: boolean) => {
-      blocked = on;
+    /** `true`: every write is refused; a function: the writes of the keys it names. */
+    block: (on: boolean | ((key: string) => boolean)) => {
+      blocked = typeof on === 'function' ? on : () => on;
     },
-    stored: (threadId: string): unknown => JSON.parse(items.get(`${ATTACHMENTS_PREFIX}${threadId}`) ?? 'null'),
+    /** The thread's stored attachments, in their order; null when there are none. */
+    stored: (threadId: string): MessageAttachment[] | null => {
+      const records = [...items]
+        .map(([k, v]) => [attachmentKeyParts(k), v] as const)
+        .filter(([parts]) => parts?.threadId === threadId)
+        .map(([parts, v]) => parseStoredAttachment(v, parts!.id)!)
+        .sort((x, y) => x.at - y.at || (x.attachment.id < y.attachment.id ? -1 : 1));
+      return records.length === 0 ? null : records.map((r) => r.attachment);
+    },
   };
 }
 
@@ -250,7 +278,7 @@ test('what is uploaded survives a reload; what is not is in its window only', as
   assert.deepEqual(reloaded.get('t1')[0], { ...served(1), status: 'ready', progress: 1 });
 });
 
-test('stored attachments are read only when they are exactly that', () => {
+test('attachments as an earlier build stored them are read only when they are exactly that', () => {
   const good = served(1);
   const pasted = served(2, { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', text: 'a', lineCount: 1 });
   assert.deepEqual(parseAttachment(good), good);
@@ -277,8 +305,8 @@ test('stored attachments are read only when they are exactly that', () => {
   assert.deepEqual(parseStoredAttachments(raw), [good, pasted]);
   for (const junk of ['{', 'null', '{"a":1}', '"x"']) assert.deepEqual(parseStoredAttachments(junk), []);
   const b = browser();
-  b.items.set(`${ATTACHMENTS_PREFIX}t1`, raw);
-  b.items.set(`${ATTACHMENTS_PREFIX}t2`, '{');
+  b.items.set(`${OLD_ATTACHMENTS_PREFIX}t1`, raw);
+  b.items.set(`${OLD_ATTACHMENTS_PREFIX}t2`, '{');
   b.items.set('al.draft.v2:t1:x', 'not ours');
   const w = b.open();
   assert.deepEqual(
@@ -286,6 +314,98 @@ test('stored attachments are read only when they are exactly that', () => {
     [uuid(1), uuid(2)],
   );
   assert.deepEqual(w.threads(), ['t1']);
+  // Stored in this build's way, in their order; the lists are gone.
+  assert.deepEqual(b.stored('t1'), [good, pasted]);
+  assert.deepEqual([b.items.has(`${OLD_ATTACHMENTS_PREFIX}t1`), b.items.has(`${OLD_ATTACHMENTS_PREFIX}t2`), b.items.has('al.draft.v2:t1:x')], [false, false, true]);
+  assert.deepEqual(
+    b.open().get('t1').map((i) => i.id),
+    [uuid(1), uuid(2)],
+    'also after a reload',
+  );
+});
+
+test('an earlier build’s list stays until each of its attachments is stored, and keeps only what is not', () => {
+  const b = browser();
+  const old = `${OLD_ATTACHMENTS_PREFIX}t1`;
+  b.items.set(old, JSON.stringify([served(1), served(2), served(3)]));
+  // No room for the second one.
+  b.block((key) => key === attachmentKey('t1', uuid(2)));
+  const w = b.open();
+  assert.deepEqual(
+    w.get('t1').map((i) => i.id),
+    [uuid(1), uuid(2), uuid(3)],
+    'all of them are in the box',
+  );
+  assert.deepEqual(b.stored('t1'), [served(1), served(3)]);
+  assert.equal(JSON.parse(b.items.get(old)!).length, 3, 'the list is kept');
+  assert.equal(w.keptHere('t1'), null, 'a reload still has them');
+  const reloaded = b.open();
+  assert.deepEqual(
+    reloaded.get('t1').map((i) => i.id),
+    [uuid(1), uuid(2), uuid(3)],
+  );
+  // Removed meanwhile: the list no longer has it either, so a reload does not bring it back.
+  w.remove('t1', uuid(1));
+  assert.deepEqual(JSON.parse(b.items.get(old)!), [served(2)]);
+  assert.deepEqual(
+    b.open().get('t1').map((i) => i.id),
+    [uuid(2), uuid(3)],
+  );
+  // Room again: it is stored, and the list goes.
+  b.block(false);
+  w.restore('t2', [served(4)]);
+  assert.deepEqual(b.stored('t1'), [served(2), served(3)]);
+  assert.equal(b.items.has(old), false);
+});
+
+test('a stored attachment is read only when it is exactly that, under its own key', () => {
+  const home = { projectId: 'p1', initiativeId: 'i1' };
+  const good = { attachment: served(1), at: 5, home };
+  const raw = (v: unknown) => JSON.stringify(v);
+  assert.deepEqual(parseStoredAttachment(raw(good), uuid(1)), good);
+  assert.deepEqual(parseStoredAttachment(raw({ attachment: served(1), at: 5 }), uuid(1)), { attachment: served(1), at: 5 });
+  assert.equal(parseStoredAttachment(raw(good), uuid(2)), null, 'another attachment than its key names');
+  const { at: _at, ...noTime } = good;
+  const { attachment: _a, ...noAttachment } = good;
+  for (const bad of [
+    null,
+    '{',
+    'null',
+    '"x"',
+    raw([good]),
+    raw(noTime),
+    raw(noAttachment),
+    raw({ ...good, extra: 1 }),
+    raw({ ...good, at: '5' }),
+    raw({ ...good, at: null }),
+    raw({ ...good, home: 'p1' }),
+    raw({ ...good, home: { projectId: 'p1' } }),
+    raw({ ...good, home: null }),
+    raw({ ...good, attachment: { ...served(1), status: 'ready' } }),
+    raw({ ...good, attachment: [served(1)] }),
+  ]) {
+    assert.equal(parseStoredAttachment(bad, uuid(1)), null, String(bad));
+  }
+  assert.deepEqual(attachmentKeyParts(attachmentKey('sdc:1', uuid(1))), { threadId: 'sdc:1', id: uuid(1) });
+  for (const key of [ATTACHMENTS_PREFIX, `${ATTACHMENTS_PREFIX}t1`, `${ATTACHMENTS_PREFIX}:x`, `${ATTACHMENTS_PREFIX}t1:`, `${OLD_ATTACHMENTS_PREFIX}t1`, 'al.draft.v2:t1:x']) {
+    assert.equal(attachmentKeyParts(key), null, key);
+  }
+  // What is not exactly one is not in the box, and does not hide the others.
+  const b = browser();
+  b.items.set(attachmentKey('t1', uuid(2)), raw({ attachment: served(2), at: 1 }));
+  b.items.set(attachmentKey('t1', uuid(1)), raw(good));
+  b.items.set(attachmentKey('t1', uuid(3)), raw({ attachment: served(4), at: 2 }));
+  b.items.set(attachmentKey('t1', uuid(5)), '{');
+  const w = b.open();
+  assert.deepEqual(
+    w.get('t1').map((i) => i.id),
+    [uuid(2), uuid(1)],
+    'in the order they became ready',
+  );
+  assert.deepEqual(w.home('t1'), home, 'where the thread belongs, from the one that says');
+  w.follow(attachmentKey('t1', uuid(6)), raw({ attachment: served(7), at: 9 }));
+  w.follow(attachmentKey('t1', uuid(6)), 'junk');
+  assert.equal(w.get('t1').length, 2);
 });
 
 test('windows follow each other’s attachments; what a window is uploading stays there', async () => {
@@ -319,9 +439,93 @@ test('windows follow each other’s attachments; what a window is uploading stay
   b.settle();
   assert.deepEqual([a.get('t1'), b.discarded], [[], [uuid(1)]]);
   // Its own write coming back changes nothing.
+  a.follow(attachmentKey('t1', uuid(2)), null);
   a.follow(`${ATTACHMENTS_PREFIX}t1`, null);
   a.follow('al.draft.v2:t1:x', '[]');
   assert.deepEqual(a.get('t1'), []);
+});
+
+test('windows that attach at once keep each other’s attachments, in one order', async () => {
+  const b = browser();
+  const a = b.open();
+  const other = b.open();
+  a.addFiles('t1', [fileLike('a.md', 'text/markdown')]);
+  other.addFiles('t1', [fileLike('b.md', 'text/markdown')]);
+  await b.uploads[0]!.done(served(1));
+  b.later();
+  await b.uploads[1]!.done(served(2));
+  // Neither has heard of the other yet.
+  assert.deepEqual([a.get('t1').map((i) => i.id), other.get('t1').map((i) => i.id)], [[uuid(1)], [uuid(2)]]);
+  b.settle();
+  for (const w of [a, other]) assert.deepEqual(w.get('t1').map((i) => i.id), [uuid(1), uuid(2)]);
+  assert.deepEqual(b.stored('t1'), [served(1), served(2)]);
+  // Ready at the same moment: by id.
+  const c = b.open();
+  const d = b.open();
+  c.restore('t2', [served(4)]);
+  d.restore('t2', [served(3)]);
+  b.settle();
+  for (const w of [c, d]) assert.deepEqual(w.get('t2').map((i) => i.id), [uuid(3), uuid(4)]);
+  assert.deepEqual(b.stored('t2'), [served(3), served(4)]);
+  assert.deepEqual(b.revoked, [], 'nothing of the other one is released');
+});
+
+test('a remove in one window while another adds: the add stays, the removed one is gone in both', async () => {
+  const b = browser();
+  const a = b.open();
+  a.restore('t1', [served(1), served(2)]);
+  const other = b.open();
+  a.remove('t1', uuid(1));
+  b.later();
+  other.addFiles('t1', [fileLike('c.md', 'text/markdown')]);
+  await b.uploads[0]!.done(served(3));
+  b.settle();
+  for (const w of [a, other]) assert.deepEqual(w.get('t1').map((i) => i.id), [uuid(2), uuid(3)]);
+  assert.deepEqual(b.stored('t1'), [served(2), served(3)]);
+  assert.deepEqual(b.discarded, [uuid(1)], 'deleted on the server once');
+});
+
+test('more than a message takes, after windows attached at once: all are shown, and sending says how many to remove', async () => {
+  const b = browser();
+  const a = b.open();
+  const other = b.open();
+  a.restore('t1', Array.from({ length: 6 }, (_, i) => served(i + 1)));
+  other.restore('t1', Array.from({ length: 6 }, (_, i) => served(i + 11)));
+  b.settle();
+  for (const w of [a, other]) {
+    assert.equal(w.get('t1').length, 12);
+    assert.equal(attachmentSendBlock(w.get('t1')), 'At most 10 attachments per message. Remove 2.');
+  }
+  a.addFiles('t1', [fileLike('more.md', 'text/markdown')]);
+  a.addPastedText('t1', 'more');
+  assert.equal(a.get('t1').length, 12, 'nothing more is attached');
+  assert.match(a.notice('t1')!, /at most 10 files per message/);
+  a.remove('t1', uuid(1));
+  assert.equal(attachmentSendBlock(a.get('t1')), 'At most 10 attachments per message. Remove 1.');
+  a.remove('t1', uuid(2));
+  assert.equal(attachmentSendBlock(a.get('t1')), null);
+  // Uploading or failed: as before.
+  a.remove('t1', uuid(3));
+  a.addFiles('t1', [fileLike('x.md', 'text/markdown')]);
+  assert.equal(attachmentSendBlock(a.get('t1')), 'Uploading attachments…');
+});
+
+test('a thread’s attachments say where it belongs, to every window', async () => {
+  const b = browser();
+  const a = b.open();
+  const other = b.open();
+  const home = { projectId: 'p1', initiativeId: 'i1' };
+  a.addFiles('sdc_1', [fileLike('a.md', 'text/markdown')], home);
+  assert.deepEqual(a.home('sdc_1'), home);
+  await b.uploads[0]!.done(served(1));
+  assert.deepEqual(JSON.parse(b.items.get(attachmentKey('sdc_1', uuid(1)))!).home, home);
+  b.settle();
+  assert.deepEqual(other.home('sdc_1'), home);
+  assert.deepEqual(b.open().home('sdc_1'), home, 'also after a reload');
+  a.addPastedText('sdc_2', 'text', { projectId: 'p1', initiativeId: 'i2' });
+  a.restore('sdc_3', [served(3)], { projectId: 'p2', initiativeId: 'j1' });
+  assert.deepEqual([a.home('sdc_2'), a.home('sdc_3'), a.home('none')], [{ projectId: 'p1', initiativeId: 'i2' }, { projectId: 'p2', initiativeId: 'j1' }, undefined]);
+  assert.deepEqual(JSON.parse(b.items.get(attachmentKey('sdc_3', uuid(3)))!).home, { projectId: 'p2', initiativeId: 'j1' });
 });
 
 test('take empties the box without deleting anything; restore puts the attachments back', async () => {
@@ -344,6 +548,13 @@ test('take empties the box without deleting anything; restore puts the attachmen
   );
   assert.deepEqual(b.stored('t1'), taken);
   assert.deepEqual(b.edited, ['t1'], 'putting a message back is not an edit');
+  // Put back in their order, whatever their ids; take removes their records only.
+  const before = b.calls.length;
+  w.take('t1');
+  assert.deepEqual(b.calls.slice(before), [`remove ${attachmentKey('t1', uuid(1))}`, `remove ${attachmentKey('t1', uuid(2))}`]);
+  w.restore('t1', [served(9), served(8), served(7)]);
+  assert.deepEqual(w.get('t1').map((i) => i.id), [uuid(9), uuid(8), uuid(7)]);
+  assert.deepEqual(b.open().get('t1').map((i) => i.id), [uuid(9), uuid(8), uuid(7)]);
 });
 
 test('where storage cannot take them they stay in the window, and say so until it can', async () => {
