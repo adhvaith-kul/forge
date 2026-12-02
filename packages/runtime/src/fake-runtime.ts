@@ -282,6 +282,7 @@ export function describeAttachments(attachments: readonly RuntimeAttachment[]): 
   const label = (a: RuntimeAttachment) => {
     if (a.kind === 'image') return 'image';
     if (a.kind === 'file') return 'PDF';
+    if (a.kind === 'note') return 'not given';
     const lines = countLines(a.text);
     return `text, ${lines} ${lines === 1 ? 'line' : 'lines'}`;
   };

@@ -43,7 +43,25 @@ export function sanitizeAttachmentName(raw: string, maxChars: number = ATTACHMEN
 export const ATTACHMENT_ERRORS = {
   gone: 'An attachment is no longer on the server. Remove it and attach it again.',
   inUse: 'An attachment already belongs to another message. Attach the file again.',
+  folderMismatch: 'The attachments folder belongs to another database. Move it or set attachmentsDir.',
 } as const;
+
+/** The file in an attachments folder that names the database it belongs to (its `attachments_folder_id`). */
+export const FOLDER_MARKER = '.database-id';
+/** The `settings` key of the id this database writes into its attachments folder's marker. */
+export const FOLDER_ID_SETTING = 'attachments_folder_id';
+
+/**
+ * Whether this database may write to and clean its attachments folder. `owned`: the folder's marker holds this
+ * database's id (or the folder was empty and was adopted). `foreign`: the marker is missing from a folder that has
+ * files, or holds another id: uploads are refused and no stray file is removed; existing attachments are still read.
+ */
+export type FolderOwnership = 'owned' | 'foreign';
+
+/** How a message's attachments are listed. `pastedText: false` leaves out pasted texts' bodies (nothing is read). */
+export interface FillOptions {
+  pastedText?: boolean;
+}
 
 /**
  * Uploaded files, images and pasted texts (`attachments`). The bytes are files in one directory, named by the id; a
@@ -53,19 +71,59 @@ export class AttachmentStore {
   private readonly db: Db;
   /** Where the bytes are; absent for a store that only reads (then nothing can be uploaded). */
   readonly dir: string | undefined;
+  /** Whether `dir` is this database's (see `FolderOwnership`); `owned` without a `dir`. */
+  readonly folder: FolderOwnership;
 
   constructor(db: Db, dir?: string) {
     this.db = db;
     this.dir = dir;
+    this.folder = 'owned';
     if (dir !== undefined) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       fs.chmodSync(dir, 0o700);
+      this.folder = this.claimFolder(dir);
+      if (this.folder === 'foreign') console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderMismatch}`);
     }
+  }
+
+  /** This database's folder id, made on first use. */
+  private folderId(): string {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(FOLDER_ID_SETTING) as Row | undefined;
+    const stored = row ? (JSON.parse(row.value) as unknown) : undefined;
+    if (typeof stored === 'string' && stored.length > 0) return stored;
+    const id = crypto.randomUUID();
+    this.db
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+      .run(FOLDER_ID_SETTING, JSON.stringify(id), nowIso());
+    return id;
+  }
+
+  /** Adopts an empty folder (writes the marker); otherwise the folder is this database's only if its marker says so. */
+  private claimFolder(dir: string): FolderOwnership {
+    const id = this.folderId();
+    const marker = path.join(dir, FOLDER_MARKER);
+    let found: string;
+    try {
+      found = fs.readFileSync(marker, 'utf8').trim();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      if (fs.readdirSync(dir).length > 0) return 'foreign';
+      fs.writeFileSync(marker, `${id}\n`, { mode: 0o600, flag: 'wx' });
+      return 'owned';
+    }
+    return found === id ? 'owned' : 'foreign';
   }
 
   private requireDir(): string {
     assert(this.dir !== undefined, 'ATTACHMENTS_UNAVAILABLE', 'Attachments cannot be stored on this server.');
     return this.dir;
+  }
+
+  /** The directory uploads are written to: only a folder this database owns. */
+  private writableDir(): string {
+    const dir = this.requireDir();
+    assert(this.folder === 'owned', 'ATTACHMENTS_FOLDER_MISMATCH', ATTACHMENT_ERRORS.folderMismatch);
+    return dir;
   }
 
   /** The stored bytes of an attachment. */
@@ -75,7 +133,7 @@ export class AttachmentStore {
 
   /** Stores the bytes, then the row: a row always has its whole file. */
   create(input: { kind: AttachmentKind; name: string; mimeType: string; bytes: Uint8Array; lineCount?: number | null }): MessageAttachment {
-    const dir = this.requireDir();
+    const dir = this.writableDir();
     assert(input.name.length > 0, 'ATTACHMENT_NAME', 'This file has no name. Rename it and attach it again.');
     const id = crypto.randomUUID();
     const part = path.join(dir, `${id}.part`);
@@ -126,8 +184,11 @@ export class AttachmentStore {
     return row ? mapRow(row) : undefined;
   }
 
-  /** As messages carry it. A pasted text comes with its text. */
-  toMessageAttachment(record: AttachmentRecord): MessageAttachment {
+  /**
+   * As messages carry it. A pasted text comes with its text unless `pastedText` is false. An attachment whose file is
+   * missing or not `sizeBytes` long is `unavailable`, and a pasted text then has no text.
+   */
+  toMessageAttachment(record: AttachmentRecord, { pastedText = true }: FillOptions = {}): MessageAttachment {
     const attachment: MessageAttachment = {
       id: record.id,
       kind: record.kind,
@@ -137,33 +198,54 @@ export class AttachmentStore {
       url: `/api/attachments/${record.id}`,
     };
     if (record.kind === 'pasted-text') {
-      attachment.text = this.readText(record.id);
       attachment.lineCount = record.lineCount ?? 0;
+      if (pastedText) {
+        const bytes = this.readIntact(record.id, record.sizeBytes);
+        if (bytes === null) attachment.unavailable = true;
+        else attachment.text = bytes.toString('utf8');
+        return attachment;
+      }
     }
+    if (!this.isIntact(record.id, record.sizeBytes)) attachment.unavailable = true;
     return attachment;
   }
 
-  /** The stored bytes as UTF-8 text; '' when the file is gone. */
-  readText(id: string): string {
+  /** Whether an attachment's file is there and `sizeBytes` long. False on a store without a directory. */
+  isIntact(id: string, sizeBytes: number): boolean {
+    if (this.dir === undefined) return false;
     try {
-      return fs.readFileSync(this.pathOf(id), 'utf8');
+      const stat = fs.statSync(this.pathOf(id));
+      return stat.isFile() && stat.size === sizeBytes;
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '';
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
       throw err;
     }
   }
 
-  readBytes(id: string): Buffer {
-    return fs.readFileSync(this.pathOf(id));
+  /** An attachment's bytes; null when the file is missing or not `sizeBytes` long (or the store has no directory). */
+  readIntact(id: string, sizeBytes: number): Buffer | null {
+    if (this.dir === undefined) return null;
+    let bytes: Buffer;
+    try {
+      bytes = fs.readFileSync(this.pathOf(id));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
+    return bytes.length === sizeBytes ? bytes : null;
   }
 
-  /** Refuses ids that are not uploads a new message can take: unknown (`ATTACHMENT_GONE`) or taken (`ATTACHMENT_IN_USE`). */
+  /**
+   * Refuses ids that are not uploads a new message can take: unknown, or without their whole file (`ATTACHMENT_GONE`),
+   * or taken (`ATTACHMENT_IN_USE`).
+   */
   assertClaimable(ids: readonly string[]): AttachmentRecord[] {
     const records = this.many(ids);
     for (const id of ids) {
       const record = records.get(id);
       assert(record, 'ATTACHMENT_GONE', ATTACHMENT_ERRORS.gone);
       assert(record.messageId === null, 'ATTACHMENT_IN_USE', ATTACHMENT_ERRORS.inUse);
+      assert(this.isIntact(record.id, record.sizeBytes), 'ATTACHMENT_GONE', ATTACHMENT_ERRORS.gone);
     }
     return ids.map((id) => records.get(id)!);
   }
@@ -186,7 +268,7 @@ export class AttachmentStore {
   }
 
   /** The attachments of these messages, each message's in order; a message without any is not in the map. */
-  forMessages(messageIds: readonly string[]): Map<string, MessageAttachment[]> {
+  forMessages(messageIds: readonly string[], options: FillOptions = {}): Map<string, MessageAttachment[]> {
     const byMessage = new Map<string, MessageAttachment[]>();
     if (messageIds.length === 0) return byMessage;
     const rows = this.db
@@ -195,15 +277,15 @@ export class AttachmentStore {
     for (const row of rows) {
       const record = mapRow(row);
       const list = byMessage.get(record.messageId!) ?? [];
-      list.push(this.toMessageAttachment(record));
+      list.push(this.toMessageAttachment(record, options));
       byMessage.set(record.messageId!, list);
     }
     return byMessage;
   }
 
   /** Messages with their attachments filled in (the property stays absent on those without). */
-  fill<M extends { id: string; attachments?: MessageAttachment[] }>(messages: M[]): M[] {
-    const byMessage = this.forMessages(messages.map((m) => m.id));
+  fill<M extends { id: string; attachments?: MessageAttachment[] }>(messages: M[], options: FillOptions = {}): M[] {
+    const byMessage = this.forMessages(messages.map((m) => m.id), options);
     if (byMessage.size === 0) return messages;
     return messages.map((m) => {
       const attachments = byMessage.get(m.id);
@@ -226,7 +308,8 @@ export class AttachmentStore {
 
   /**
    * Keeps an attachment only while it is unclaimed and younger than `unclaimedTtlMs`, or its message exists. Removes
-   * the files no row names whose last change is over an hour old (uploads cut short). Returns what it removed.
+   * the files no row names whose last change is over an hour old (uploads cut short), but never the folder's marker,
+   * and nothing a row does not name from a folder this database does not own. Returns what it removed.
    */
   sweep(now: number = Date.now()): { rows: number; files: number } {
     const cutoff = new Date(now - ATTACHMENT_LIMITS.unclaimedTtlMs).toISOString();
@@ -253,9 +336,10 @@ export class AttachmentStore {
       fs.rmSync(path.join(this.dir, id), { force: true });
       files += 1;
     }
+    if (this.folder !== 'owned') return { rows: removed.length, files };
     const known = this.db.prepare('SELECT 1 FROM attachments WHERE id = ?');
     for (const entry of fs.readdirSync(this.dir, { withFileTypes: true })) {
-      if (!entry.isFile() || known.get(entry.name) !== undefined) continue;
+      if (!entry.isFile() || entry.name === FOLDER_MARKER || known.get(entry.name) !== undefined) continue;
       const file = path.join(this.dir, entry.name);
       let mtimeMs: number;
       try {

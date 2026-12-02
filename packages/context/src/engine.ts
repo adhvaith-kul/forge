@@ -66,22 +66,26 @@ export class ContextEngine {
     model: string;
     tier: RuntimeTier;
     handoffThreshold?: number;
+    /** The model's context window as the runtime resolves it; by default guessed from the model's name (`modelContextWindow`). */
+    modelWindow?: number;
   }): AgentSessionRow {
+    const { modelWindow = modelContextWindow(input.model), ...rest } = input;
     const existing = this.store.findSession(input.projectId, input.scopeType, input.scopeId, input.agentRole);
     if (existing) {
-      if (existing.provider !== input.provider || existing.model !== input.model || existing.tier !== input.tier) {
+      const changed = existing.provider !== input.provider || existing.model !== input.model || existing.tier !== input.tier;
+      if (changed || (input.modelWindow !== undefined && existing.modelWindow !== input.modelWindow)) {
         return this.store.updateSession(existing.id, {
           provider: input.provider,
           model: input.model,
           tier: input.tier,
-          modelWindow: modelContextWindow(input.model),
+          modelWindow,
         })!;
       }
       return existing;
     }
     return this.store.createSession({
-      ...input,
-      modelWindow: modelContextWindow(input.model),
+      ...rest,
+      modelWindow,
       handoffThreshold: input.handoffThreshold ?? LIMITS.DEFAULT_HANDOFF_RATIO,
     });
   }
