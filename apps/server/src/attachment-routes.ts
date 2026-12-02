@@ -6,6 +6,7 @@ import { bodyLimit } from 'hono/body-limit';
 import {
   ATTACHMENT_LIMITS,
   InvariantError,
+  KeepAttachmentsSchema,
   PastedTextUploadSchema,
   assert,
   attachmentTypeOf,
@@ -154,6 +155,12 @@ export function mountAttachmentRoutes(app: Hono, { store, limits }: { store: Sto
       return c.json(attachment, 201);
     },
   );
+
+  // The uploads a browser's drafts and unsent messages still hold: kept for another `unclaimedTtlMs` (see the schema).
+  app.post('/api/attachments/keep', async (c) => {
+    const { ids } = KeepAttachmentsSchema.parse(await optionalJson(c));
+    return c.json(store.attachments.keep(ids, Date.now()));
+  });
 
   // Hono answers HEAD with this handler (its body dropped): HEAD only looks at the file, GET opens it once and sends
   // what it opened. A file that is missing, or not the size its row says, is not found.

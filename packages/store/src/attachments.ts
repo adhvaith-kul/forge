@@ -6,8 +6,11 @@ import { nowIso, tx, type Db } from './db.ts';
 
 type Row = Record<string, any>;
 
-/** A file in the attachments directory that no row names is removed once it is this old (an upload cut short). */
+/** An upload's `<id>.part` file is removed once it is this old (an upload cut short). No other file a row does not name is. */
 export const STRAY_FILE_AGE_MS = 60 * 60 * 1000;
+
+/** The name of an upload's file while it is being written: `<uuid>.part`. */
+const PART_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.part$/;
 
 /** An attachment's row. */
 export interface AttachmentRecord {
@@ -22,6 +25,8 @@ export interface AttachmentRecord {
   messageId: string | null;
   position: number | null;
   claimedAt: string | null;
+  /** When a browser last said it still holds this upload (`keep`); null if never. */
+  keptAt: string | null;
 }
 
 /**
@@ -44,12 +49,53 @@ export const ATTACHMENT_ERRORS = {
   gone: 'An attachment is no longer on the server. Remove it and attach it again.',
   inUse: 'An attachment already belongs to another message. Attach the file again.',
   folderMismatch: 'The attachments folder belongs to another database. Move it or set attachmentsDir.',
+  folderBusy: 'Another Assembly Line server is using the attachments folder. Stop it, or set attachmentsDir.',
 } as const;
 
 /** The file in an attachments folder that names the database it belongs to (its `attachments_folder_id`). */
 export const FOLDER_MARKER = '.database-id';
 /** The `settings` key of the id this database writes into its attachments folder's marker. */
 export const FOLDER_ID_SETTING = 'attachments_folder_id';
+/**
+ * The file in an attachments folder that names the server using it: `{ pid, startedAt }`. It is made only where none is
+ * (a hard link of a complete file, so it is never read half written), and removed by `release()`. One whose process is
+ * gone is replaced.
+ */
+export const FOLDER_LOCK = '.lock';
+
+/** The holder of a folder's lock. */
+interface LockHolder {
+  pid: number;
+  startedAt: string;
+}
+
+function parseLock(text: string): LockHolder | null {
+  try {
+    const value = JSON.parse(text) as Partial<LockHolder>;
+    if (typeof value.pid !== 'number' || !Number.isSafeInteger(value.pid) || value.pid <= 0) return null;
+    return { pid: value.pid, startedAt: String(value.startedAt) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a process with this id exists (`kill(pid, 0)`; EPERM: it exists, under another user). Its start time is not
+ * compared: a new process that was given a dead server's id keeps the folder read-only, which deletes nothing.
+ */
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/** Files of the folder's own bookkeeping, which do not make it a folder with attachments in it. */
+function isBookkeeping(name: string): boolean {
+  return name === FOLDER_LOCK || name.startsWith(`${FOLDER_LOCK}.`);
+}
 
 /**
  * Whether this database may write to and clean its attachments folder. `owned`: the folder's marker holds this
@@ -73,17 +119,91 @@ export class AttachmentStore {
   readonly dir: string | undefined;
   /** Whether `dir` is this database's (see `FolderOwnership`); `owned` without a `dir`. */
   readonly folder: FolderOwnership;
+  /**
+   * Another running server holds the folder's lock (`FOLDER_LOCK`): this store uses it read-only. Uploads are refused,
+   * and nothing is deleted from it, nor any row by the sweep; attachments are still read.
+   */
+  readonly busy: boolean;
+  /** What this store wrote into the folder's lock, while it holds it. */
+  private lock: string | null = null;
 
   constructor(db: Db, dir?: string) {
     this.db = db;
     this.dir = dir;
     this.folder = 'owned';
+    this.busy = false;
     if (dir !== undefined) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       fs.chmodSync(dir, 0o700);
+      this.busy = !this.takeLock(dir);
       this.folder = this.claimFolder(dir);
       if (this.folder === 'foreign') console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderMismatch}`);
+      if (this.busy) console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderBusy}`);
     }
+  }
+
+  /**
+   * Takes the folder's lock; false when a running process holds it. A lock whose process is gone is moved aside under
+   * a name of this store's own and deleted, then the lock is made anew: of two servers replacing one, only one moves
+   * it, and one that moved a lock made meanwhile puts it back.
+   */
+  private takeLock(dir: string): boolean {
+    const lock = path.join(dir, FOLDER_LOCK);
+    const mine = `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() } satisfies LockHolder)}\n`;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const draft = path.join(dir, `${FOLDER_LOCK}.${crypto.randomUUID()}`);
+      fs.writeFileSync(draft, mine, { mode: 0o600, flag: 'wx' });
+      try {
+        fs.linkSync(draft, lock);
+        this.lock = mine;
+        return true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      } finally {
+        fs.rmSync(draft, { force: true });
+      }
+      let held: string;
+      try {
+        held = fs.readFileSync(lock, 'utf8');
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw err;
+      }
+      const holder = parseLock(held);
+      if (holder !== null && processExists(holder.pid)) return false;
+      const aside = path.join(dir, `${FOLDER_LOCK}.${crypto.randomUUID()}`);
+      try {
+        fs.renameSync(lock, aside);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw err;
+      }
+      const moved = fs.readFileSync(aside, 'utf8');
+      if (moved !== held) {
+        // Another server's lock, made since it was read: it goes back.
+        try {
+          fs.linkSync(aside, lock);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+        }
+        fs.rmSync(aside, { force: true });
+        return false;
+      }
+      fs.rmSync(aside, { force: true });
+    }
+    return false;
+  }
+
+  /** Gives up the folder's lock (when the server stops). Only the lock this store made is removed. */
+  release(): void {
+    if (this.lock === null || this.dir === undefined) return;
+    const lock = path.join(this.dir, FOLDER_LOCK);
+    try {
+      if (fs.readFileSync(lock, 'utf8') === this.lock) fs.rmSync(lock, { force: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    this.lock = null;
   }
 
   /** This database's folder id, made on first use. */
@@ -107,7 +227,8 @@ export class AttachmentStore {
       found = fs.readFileSync(marker, 'utf8').trim();
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      if (fs.readdirSync(dir).length > 0) return 'foreign';
+      // A folder in use by another server is not adopted: it is written to by that server only.
+      if (this.busy || fs.readdirSync(dir).some((name) => !isBookkeeping(name))) return 'foreign';
       fs.writeFileSync(marker, `${id}\n`, { mode: 0o600, flag: 'wx' });
       return 'owned';
     }
@@ -119,10 +240,11 @@ export class AttachmentStore {
     return this.dir;
   }
 
-  /** The directory uploads are written to: only a folder this database owns. */
+  /** The directory uploads are written to and deleted from: only a folder this database owns, and no other server uses. */
   private writableDir(): string {
     const dir = this.requireDir();
     assert(this.folder === 'owned', 'ATTACHMENTS_FOLDER_MISMATCH', ATTACHMENT_ERRORS.folderMismatch);
+    assert(!this.busy, 'ATTACHMENTS_FOLDER_BUSY', ATTACHMENT_ERRORS.folderBusy);
     return dir;
   }
 
@@ -164,6 +286,7 @@ export class AttachmentStore {
       messageId: null,
       position: null,
       claimedAt: null,
+      keptAt: null,
     };
     try {
       this.db
@@ -261,6 +384,37 @@ export class AttachmentStore {
     });
   }
 
+  /**
+   * What a browser's drafts and unsent messages still hold (`POST /api/attachments/keep`), in one transaction. Each id
+   * that is unclaimed and has its whole file is kept: its lifetime counts from `now` (see `sweep`). `kept`: those ids;
+   * `claimed`: the ids a stored message holds. Any other id is gone. Each list is in the order asked, without repeats.
+   */
+  keep(ids: readonly string[], now: number = Date.now()): { kept: string[]; claimed: string[] } {
+    const unique = [...new Set(ids)];
+    return tx(this.db, () => {
+      const records = this.many(unique);
+      const keptAt = new Date(now).toISOString();
+      const update = this.db.prepare('UPDATE attachments SET kept_at = ? WHERE id = ? AND message_id IS NULL');
+      const stored = this.db.prepare(
+        `SELECT EXISTS (SELECT 1 FROM studio_messages WHERE id = ?1) OR EXISTS (SELECT 1 FROM side_chat_messages WHERE id = ?1) AS held`,
+      );
+      const kept: string[] = [];
+      const claimed: string[] = [];
+      for (const id of unique) {
+        const record = records.get(id);
+        if (!record) continue;
+        if (record.messageId !== null) {
+          if (Number((stored.get(record.messageId) as Row).held) === 1) claimed.push(id);
+          continue;
+        }
+        if (!this.isIntact(id, record.sizeBytes)) continue;
+        update.run(keptAt, id);
+        kept.push(id);
+      }
+      return { kept, claimed };
+    });
+  }
+
   private many(ids: readonly string[]): Map<string, AttachmentRecord> {
     if (ids.length === 0) return new Map();
     const rows = this.db.prepare('SELECT * FROM attachments WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)) as Row[];
@@ -293,8 +447,9 @@ export class AttachmentStore {
     });
   }
 
-  /** Deletes an upload no message has: the row, then its file. */
+  /** Deletes an upload no message has: the row, then its file. Refused where the folder is not writable (`writableDir`). */
   delete(id: string): 'deleted' | 'in-use' | 'missing' {
+    this.writableDir();
     const outcome = tx(this.db, () => {
       const record = this.get(id);
       if (!record) return 'missing' as const;
@@ -307,39 +462,41 @@ export class AttachmentStore {
   }
 
   /**
-   * Keeps an attachment only while it is unclaimed and younger than `unclaimedTtlMs`, or its message exists. Removes
-   * the files no row names whose last change is over an hour old (uploads cut short), but never the folder's marker,
-   * and nothing a row does not name from a folder this database does not own. Returns what it removed.
+   * Removes the rows of attachments that are unclaimed and expired (uploaded or last kept, whichever is later, over
+   * `unclaimedTtlMs` before `now`), and of those whose message is gone. Their files are removed only from a folder
+   * this database owns (its marker matches); from another, no file is ever removed. There, `<uuid>.part` files over an
+   * hour old are removed too (uploads cut short): never a complete file without a row, which may be a restored or newer
+   * database's. A busy folder (`busy`) is not swept at all. Returns what it removed.
+   *
+   * Known limitation: an older copy of this database restored in its place has the same marker. It removes the files of
+   * uploads that are unclaimed and expired in its own rows, though the newer database may have had a message claim
+   * them since. Without a registry the databases share, that cannot be told apart.
    */
   sweep(now: number = Date.now()): { rows: number; files: number } {
+    if (this.busy) return { rows: 0, files: 0 };
     const cutoff = new Date(now - ATTACHMENT_LIMITS.unclaimedTtlMs).toISOString();
     const removed = tx(this.db, () => {
       const rows = this.db
         .prepare(
           `SELECT id FROM attachments
-           WHERE NOT (
-             (message_id IS NULL AND created_at > ?)
-             OR (message_id IS NOT NULL AND (
-               EXISTS (SELECT 1 FROM studio_messages m WHERE m.id = attachments.message_id)
-               OR EXISTS (SELECT 1 FROM side_chat_messages s WHERE s.id = attachments.message_id)
-             ))
-           )`,
+           WHERE (message_id IS NULL AND MAX(created_at, COALESCE(kept_at, created_at)) < ?)
+             OR (message_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM studio_messages m WHERE m.id = attachments.message_id)
+               AND NOT EXISTS (SELECT 1 FROM side_chat_messages s WHERE s.id = attachments.message_id))`,
         )
         .all(cutoff) as Row[];
       const del = this.db.prepare('DELETE FROM attachments WHERE id = ?');
       for (const r of rows) del.run(r.id);
       return rows.map((r) => r.id as string);
     });
-    if (this.dir === undefined) return { rows: removed.length, files: 0 };
+    if (this.dir === undefined || this.folder !== 'owned') return { rows: removed.length, files: 0 };
     let files = 0;
     for (const id of removed) {
       fs.rmSync(path.join(this.dir, id), { force: true });
       files += 1;
     }
-    if (this.folder !== 'owned') return { rows: removed.length, files };
-    const known = this.db.prepare('SELECT 1 FROM attachments WHERE id = ?');
     for (const entry of fs.readdirSync(this.dir, { withFileTypes: true })) {
-      if (!entry.isFile() || entry.name === FOLDER_MARKER || known.get(entry.name) !== undefined) continue;
+      if (!entry.isFile() || !PART_FILE.test(entry.name)) continue;
       const file = path.join(this.dir, entry.name);
       let mtimeMs: number;
       try {
@@ -369,5 +526,6 @@ function mapRow(r: Row): AttachmentRecord {
     messageId: r.message_id ?? null,
     position: r.position === null ? null : Number(r.position),
     claimedAt: r.claimed_at ?? null,
+    keptAt: r.kept_at ?? null,
   };
 }
