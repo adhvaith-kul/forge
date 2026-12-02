@@ -868,29 +868,50 @@ test('S10 lock: a second server sees the folder as busy: it refuses uploads, cla
 });
 
 const LOCK_FIXTURE = fileURLToPath(new URL('./fixtures/attachment-folder-lock.ts', import.meta.url));
+const APP_FIXTURE = fileURLToPath(new URL('./fixtures/attachment-app.ts', import.meta.url));
 
-/** A server's attachments store in its own process (fixtures/attachment-folder-lock.ts). */
-function lockProcess(dbPath: string, folder: string) {
-  const child = spawn(process.execPath, [LOCK_FIXTURE, dbPath, folder], { stdio: ['pipe', 'pipe', 'pipe'] });
+/**
+ * A fixture in its own process. Its own lines start with `@` (`next` gives them, without it); its other stdout lines
+ * are kept in `logs`, its stderr in `stderr()`.
+ */
+function fixtureProcess(fixture: string, args: string[]) {
+  const child = spawn(process.execPath, [fixture, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += String(chunk)));
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  let exitCode: number | null = null;
+  const exited = new Promise<void>((resolve) =>
+    child.once('exit', (code) => {
+      exitCode = code;
+      resolve();
+    }),
+  );
+  const logs: string[] = [];
   const lines = readline.createInterface({ input: child.stdout });
   const queued: string[] = [];
   const waiting: Array<(line: string) => void> = [];
-  lines.on('line', (line) => (waiting.length > 0 ? waiting.shift()!(line) : queued.push(line)));
-  const nextLine = () =>
+  lines.on('line', (line) => {
+    if (!line.startsWith('@')) return void logs.push(line);
+    const own = line.slice(1);
+    if (waiting.length > 0) waiting.shift()!(own);
+    else queued.push(own);
+  });
+  const next = () =>
     new Promise<string>((resolve, reject) => {
       if (queued.length > 0) return resolve(queued.shift()!);
       waiting.push(resolve);
-      void exited.then(() => reject(new Error(`The lock process exited: ${stderr}`)));
+      void exited.then(() => reject(new Error(`The process exited: ${stderr}`)));
     });
-  const ready = nextLine().then((line) => assert.equal(line, 'ready'));
+  const ready = next().then((line) => assert.equal(line, 'ready'));
   return {
     ready,
-    /** Opens the store; what it found. */
+    next,
+    logs,
+    stderr: () => stderr,
+    exitCode: () => exitCode,
+    send: (line: string) => void child.stdin.write(`${line}\n`),
+    /** Opens the store or starts the app; what it found. */
     async open(): Promise<{ busy: boolean; folder: string }> {
-      const answer = nextLine();
+      const answer = next();
       child.stdin.write('go\n');
       return JSON.parse(await answer) as { busy: boolean; folder: string };
     },
@@ -900,10 +921,20 @@ function lockProcess(dbPath: string, folder: string) {
       await exited;
     },
     async kill(): Promise<void> {
-      child.kill('SIGKILL');
+      if (exitCode === null && child.signalCode === null) child.kill('SIGKILL');
       await exited;
     },
   };
+}
+
+/** A server's attachments store in its own process (fixtures/attachment-folder-lock.ts). */
+function lockProcess(dbPath: string, folder: string, retryMs?: number) {
+  return fixtureProcess(LOCK_FIXTURE, retryMs === undefined ? [dbPath, folder] : [dbPath, folder, String(retryMs)]);
+}
+
+/** A whole server in its own process (fixtures/attachment-app.ts). */
+function appProcess(dbPath: string, retryMs?: number) {
+  return fixtureProcess(APP_FIXTURE, retryMs === undefined ? [dbPath] : [dbPath, String(retryMs)]);
 }
 
 test('S10 lock: the folder lock is held by a process; another is read-only until it ends, however it ends', async () => {
@@ -977,6 +1008,315 @@ test('S10 lock: of servers that first start together on a new database, exactly 
   } finally {
     await Promise.all(children.map((c) => c.kill()));
     console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S12: the folder always has one owner, and only while it holds the lock
+// ---------------------------------------------------------------------------
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Resolves once `ready()` holds; fails after `timeoutMs`. */
+async function until(ready: () => boolean, timeoutMs: number, what: string): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!ready()) {
+    assert.ok(Date.now() < end, `timed out waiting until ${what}`);
+    await sleep(25);
+  }
+}
+
+const BUSY_LOG = 'Another Assembly Line server is using the attachments folder';
+const OWNER_LOG = "this server now holds the folder's lock";
+
+/** What a request answered: its status and error code. */
+async function answer(res: Response): Promise<[number, string | undefined]> {
+  return [res.status, ((await res.json()) as { code?: string }).code];
+}
+
+test('S12 handover: once A is disposed and B has the folder, A refuses every write and still reads; B uploads', async () => {
+  const data = tempDir('al-att-handover-');
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const a = createApp({ dbPath });
+    addInitiative(a, data);
+    const id = await uploadTo(a);
+    await a.dispose();
+    const b = createApp({ dbPath });
+    try {
+      assert.equal(b.store.attachments.busy, false, 'B holds the lock');
+      assert.equal(a.store.attachments.busy, true, 'A does not');
+
+      const form = new FormData();
+      form.append('file', new File([PNG], 'late.png'));
+      assert.deepEqual(await answer(await a.app.request('/api/attachments', { method: 'POST', body: form })), [503, 'ATTACHMENTS_FOLDER_BUSY'], 'an upload');
+      const json = (url: string, body: unknown) =>
+        a.app.request(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      assert.deepEqual(await answer(await json('/api/attachments', { kind: 'pasted-text', text: 'x' })), [503, 'ATTACHMENTS_FOLDER_BUSY'], 'a pasted text');
+      assert.deepEqual(await answer(await json('/api/attachments/keep', { ids: [id] })), [503, 'ATTACHMENTS_FOLDER_BUSY'], 'a keep');
+      assert.deepEqual(await answer(await a.app.request(`/api/attachments/${id}`, { method: 'DELETE' })), [503, 'ATTACHMENTS_FOLDER_BUSY'], 'a removal');
+      const [initiative] = a.store.listProjects().flatMap((p) => a.store.listInitiatives(p.id));
+      const claim = await json(`/api/initiatives/${initiative!.id}/messages`, { text: 'see this', targets: ['pm'], attachments: [id] });
+      assert.deepEqual(await answer(claim), [503, 'ATTACHMENTS_FOLDER_BUSY'], 'a claim');
+      assert.throws(
+        () => a.store.attachments.create({ kind: 'file', name: 'x.txt', mimeType: 'text/plain', bytes: utf8('x') }),
+        (err: Error & { code?: string }) => err.code === 'ATTACHMENTS_FOLDER_BUSY',
+        'a write through the store itself',
+      );
+      assert.deepEqual(a.store.attachments.sweep(Date.now() + ATTACHMENT_LIMITS.unclaimedTtlMs * 2), { rows: 0, files: 0 }, 'a sweep');
+      assert.ok(b.store.attachments.get(id), 'the row is still there');
+      assert.equal(b.store.attachments.get(id)!.messageId, null, 'and not claimed');
+      assert.equal((await a.app.request(`/api/attachments/${id}`)).status, 200, 'A still reads');
+
+      await uploadTo(b, 'b.png');
+    } finally {
+      await b.dispose();
+    }
+  } finally {
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S12 handover: an upload under way when dispose() starts finishes before the lock is given up; new ones are refused', async () => {
+  const data = tempDir('al-att-drain-');
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const a = createApp({ dbPath });
+    const boundary = 'al-test-boundary';
+    const head = utf8(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="slow.txt"\r\nContent-Type: text/plain\r\n\r\n`);
+    const tail = utf8(`hello\r\n--${boundary}--\r\n`);
+    let reading!: () => void;
+    const started = new Promise<void>((resolve) => (reading = resolve));
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => (finish = resolve));
+    let step = 0;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        async pull(controller) {
+          if (step++ === 0) {
+            controller.enqueue(head);
+            reading();
+            return;
+          }
+          await finished;
+          controller.enqueue(tail);
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const slow = a.app.request('/api/attachments', {
+      method: 'POST',
+      body,
+      headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}` },
+      duplex: 'half',
+    } as RequestInit);
+    await started; // its body is being read: it was admitted
+
+    let disposed = false;
+    const disposing = a.dispose().then(() => void (disposed = true));
+    const form = new FormData();
+    form.append('file', new File([PNG], 'new.png'));
+    assert.deepEqual(await answer(await a.app.request('/api/attachments', { method: 'POST', body: form })), [503, 'ATTACHMENTS_FOLDER_BUSY'], 'a new upload is refused');
+    await sleep(100);
+    assert.equal(disposed, false, 'dispose waits for the upload under way');
+    assert.equal(a.store.attachments.busy, false, 'and still holds the lock');
+    const other = createApp({ dbPath });
+    assert.equal(other.store.attachments.busy, true, 'which no other server can take meanwhile');
+    await other.dispose();
+
+    finish();
+    const res = await slow;
+    assert.equal(res.status, 201, await res.clone().text());
+    const { id } = (await res.json()) as MessageAttachment;
+    await disposing;
+    assert.equal(a.store.attachments.busy, true, 'given up once the upload finished');
+
+    const b = createApp({ dbPath });
+    assert.equal(b.store.attachments.busy, false);
+    assert.equal(b.store.attachments.get(id)?.sizeBytes, 5, 'the upload is stored whole');
+    assert.equal((await b.app.request(`/api/attachments/${id}`)).status, 200);
+    await b.dispose();
+  } finally {
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S12 handover: stopping waits for an operation only so long; after the lock is given up it cannot write', async () => {
+  const dir = tempDir('al-att-bound-');
+  try {
+    const store = new Store(openDatabase(':memory:'), { attachmentsDir: path.join(dir, 'files') });
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const late = store.attachments.admit(async () => {
+      await gate;
+      return store.attachments.create({ kind: 'file', name: 'x.txt', mimeType: 'text/plain', bytes: utf8('x') });
+    });
+    store.attachments.stopAccepting();
+    await assert.rejects(store.attachments.admit(async () => 1), (err: Error & { code?: string }) => err.code === 'ATTACHMENTS_FOLDER_BUSY');
+    const t0 = Date.now();
+    await store.attachments.drained(150);
+    assert.ok(Date.now() - t0 >= 140, 'waited up to the bound');
+    store.attachments.release();
+    go();
+    await assert.rejects(late, (err: Error & { code?: string }) => err.code === 'ATTACHMENTS_FOLDER_BUSY', 'refused once the lock is given up');
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'files')).filter((f) => !f.startsWith(FOLDER_LOCK) && f !== FOLDER_MARKER), [], 'nothing written');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('S12 start: a start that fails gives the lock back, so the next one takes it', () => {
+  const data = tempDir('al-att-failstart-');
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const folder = path.join(data, 'files');
+    fs.mkdirSync(path.join(folder, FOLDER_MARKER), { recursive: true }); // a directory where the marker goes
+    assert.throws(() => createApp({ dbPath, attachmentsDir: folder }), (err: NodeJS.ErrnoException) => err.code === 'EISDIR');
+    fs.rmdirSync(path.join(folder, FOLDER_MARKER));
+    const retry = createApp({ dbPath, attachmentsDir: folder });
+    assert.equal(retry.store.attachments.busy, false, 'the retry gets the lock');
+    assert.equal(retry.store.attachments.folder, 'owned');
+    void retry.dispose();
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S12 start: a blank marker left by a first start that ended is replaced in a folder without attachments, only there', async () => {
+  const data = tempDir('al-att-blank-');
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const folder = path.join(data, 'files');
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, FOLDER_MARKER), '');
+    const cutShort = path.join(folder, `${crypto.randomUUID()}.part`);
+    fs.writeFileSync(cutShort, 'x'); // an upload cut short: not an attachment
+    const first = createApp({ dbPath, attachmentsDir: folder });
+    assert.equal(first.store.attachments.folder, 'owned');
+    const id = first.store.getSetting<string | null>(FOLDER_ID_SETTING, null);
+    assert.equal(fs.readFileSync(path.join(folder, FOLDER_MARKER), 'utf8'), `${id}\n`, 'replaced by the whole id');
+    assert.deepEqual(
+      fs.readdirSync(folder).filter((f) => !f.startsWith(FOLDER_LOCK)).sort(),
+      [FOLDER_MARKER, path.basename(cutShort)].sort(),
+      'no temporary file is left',
+    );
+    await first.dispose();
+
+    // A folder with an attachment in it: the blank marker is a mismatch, and is left as it is.
+    const other = path.join(data, 'other');
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, FOLDER_MARKER), '');
+    fs.writeFileSync(path.join(other, crypto.randomUUID()), 'someone’s file');
+    const second = createApp({ dbPath: path.join(data, 'other.sqlite'), attachmentsDir: other });
+    assert.equal(second.store.attachments.folder, 'foreign');
+    assert.equal(fs.statSync(path.join(other, FOLDER_MARKER)).size, 0, 'not replaced');
+    await second.dispose();
+  } finally {
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S12 retry: a reader holding the lock file for a second at the start does not leave the folder without an owner', async () => {
+  const data = tempDir('al-att-reader-');
+  const consoleError = console.error;
+  const consoleLog = console.log;
+  const logged: string[] = [];
+  console.error = () => {};
+  console.log = (...args: unknown[]) => void logged.push(args.map(String).join(' '));
+  let reader: DatabaseSync | null = null;
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const first = createApp({ dbPath });
+    const folder = first.store.attachments.dir!;
+    await first.dispose();
+
+    reader = new DatabaseSync(path.join(folder, FOLDER_LOCK));
+    reader.exec('BEGIN');
+    reader.prepare('SELECT * FROM holder').all(); // a read lock, held until the transaction ends
+    const t0 = Date.now();
+    const server = createApp({ dbPath });
+    try {
+      assert.equal(server.store.attachments.busy, true, 'read-only at first');
+      setTimeout(() => reader!.exec('COMMIT'), Math.max(0, 1000 - (Date.now() - t0)));
+      await until(() => !server.store.attachments.busy, 5000, 'the server holds the lock');
+      assert.ok(Date.now() - t0 >= 1000, 'once the reader ended');
+      assert.equal(server.store.attachments.folder, 'owned');
+      assert.equal(logged.filter((l) => l.includes(OWNER_LOG)).length, 1, 'logged once');
+      await uploadTo(server);
+    } finally {
+      await server.dispose();
+    }
+  } finally {
+    reader?.close();
+    console.error = consoleError;
+    console.log = consoleLog;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S12 retry: a read-only server takes the folder once its owner is killed, and uploads', async () => {
+  const data = tempDir('al-att-takeover-');
+  const dbPath = path.join(data, 'state.sqlite');
+  const children: Array<ReturnType<typeof fixtureProcess>> = [];
+  try {
+    const owner = appProcess(dbPath);
+    children.push(owner);
+    await owner.ready;
+    assert.deepEqual(await owner.open(), { busy: false, folder: 'owned' });
+    const waiting = appProcess(dbPath, 300);
+    children.push(waiting);
+    await waiting.ready;
+    assert.deepEqual(await waiting.open(), { busy: true, folder: 'owned' }, 'read-only while the owner runs');
+    await sleep(5_300); // past its first five seconds: it now tries every 300 ms (30 s outside tests)
+
+    const promoted = waiting.next();
+    await owner.kill(); // SIGKILL: nothing of it runs; the read-only server keeps running
+    assert.equal(await promoted, 'owner');
+    waiting.send('upload');
+    assert.equal(await waiting.next(), 'upload 201');
+    assert.equal(waiting.logs.filter((l) => l.includes(OWNER_LOG)).length, 1, 'logged once');
+    await waiting.stop();
+    assert.equal(waiting.exitCode(), 0);
+  } finally {
+    await Promise.all(children.map((c) => c.kill()));
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S12 bootstrap: three servers that start together on a database file that does not exist yet all start; one owns the folder', async () => {
+  const data = tempDir('al-att-boot-');
+  const children: Array<ReturnType<typeof fixtureProcess>> = [];
+  try {
+    for (let round = 0; round < 10; round += 1) {
+      const dbPath = path.join(data, `round-${round}`, 'state.sqlite');
+      const racers = [appProcess(dbPath), appProcess(dbPath), appProcess(dbPath)];
+      children.push(...racers);
+      await Promise.all(racers.map((r) => r.ready));
+      assert.ok(!fs.existsSync(dbPath), 'no database yet');
+      const found = await Promise.all(racers.map((r) => r.open()));
+      const owners = found.filter((f) => !f.busy);
+      assert.equal(owners.length, 1, `round ${round}: exactly one holds the lock: ${JSON.stringify(found)}`);
+      assert.equal(owners[0]!.folder, 'owned');
+      await Promise.all(racers.map((r) => r.stop()));
+      for (const r of racers) {
+        assert.equal(r.exitCode(), 0, r.stderr());
+        const errors = r.stderr().split('\n').filter((line) => line.trim() !== '' && !line.includes(BUSY_LOG));
+        assert.deepEqual(errors, [], `round ${round}: no errors`);
+      }
+    }
+  } finally {
+    await Promise.all(children.map((c) => c.kill()));
     fs.rmSync(data, { recursive: true, force: true });
   }
 });
