@@ -26,6 +26,8 @@ export interface KeeperDeps {
   readonly online: (run: () => void) => void;
   /** Runs `run` once, `ms` from now; the function it returns cancels that. */
   readonly after: (ms: number, run: () => void) => () => void;
+  /** Deletes the kept bytes of files whose lease is over and that nothing references (`composerAttachments.collect`). */
+  readonly collect?: (() => Promise<void>) | undefined;
 }
 
 /** The answer of `POST /api/attachments/keep`; null when it is not exactly `{ kept: string[], claimed: string[] }`. */
@@ -43,7 +45,8 @@ export function parseKeepAnswer(value: unknown): { kept: ReadonlySet<string>; cl
  * uploaded or last kept (`ATTACHMENT_LIMITS.unclaimedTtlMs`). `start` keeps them now, once a day, and each time the
  * browser is back online, in calls of at most `ATTACHMENT_LIMITS.maxKeepIds` ids. Each call is stopped after
  * `KEEP_DEADLINE_MS`; a call that fails or is stopped changes nothing (the next run tries again) and does not stop the
- * other calls. An id a call's answer neither kept nor names as claimed is gone from the server (`Holding.gone`). One run
+ * other calls. An id a call's answer neither kept nor names as claimed is gone from the server (`Holding.gone`). Each
+ * run then collects the kept bytes of files nothing references any more (`deps.collect`). One run
  * at a time: a run asked for while one is going follows it. Pure: the server and the timers come in `deps`.
  */
 export function createAttachmentKeeper(deps: KeeperDeps) {
@@ -87,6 +90,12 @@ export function createAttachmentKeeper(deps: KeeperDeps) {
       for (const id of ids) if (!answer.kept.has(id) && !answer.claimed.has(id)) gone.add(id);
     }
     if (gone.size > 0) holding.gone(gone);
+    // Each run also collects the kept bytes nothing needs any more.
+    try {
+      await deps.collect?.();
+    } catch {
+      // tried again by the next run
+    }
   }
 
   function run(): Promise<void> {

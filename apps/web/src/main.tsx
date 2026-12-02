@@ -30,6 +30,7 @@ try {
 }
 
 // What this browser holds is kept on the server: now, once a day while the page is open, and when it is back online.
+// Each run also deletes the kept bytes of files whose lease is over and that nothing references.
 createAttachmentKeeper({
   keep: (ids, signal) => api.keepAttachments(ids, signal),
   held: () => {
@@ -49,6 +50,7 @@ createAttachmentKeeper({
     const timer = setTimeout(run, ms);
     return () => clearTimeout(timer);
   },
+  collect: () => composerAttachments.collect(),
 }).start();
 
 // The app's other windows in this browser: drafts as they are typed there, attachments as they are uploaded there,

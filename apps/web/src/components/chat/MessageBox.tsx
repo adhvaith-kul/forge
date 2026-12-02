@@ -164,7 +164,9 @@ export function MessageBox({
                 ? `${MAX_DRAFTS} unsent messages. Send or discard one.`
                 : keptHere !== null
                   ? 'this browser cannot store it.'
-                  : 'this browser cannot store the attachments.'}
+                  : filesKeptHere === 'copy'
+                    ? 'this browser cannot store a copy of an attached file.'
+                    : 'this browser cannot store the attachments.'}
             </p>
           )
         }

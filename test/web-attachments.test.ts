@@ -4,7 +4,7 @@ import type { ComposerAttachment } from '@chassis/chat/attachments';
 import { ATTACHMENT_LIMITS, type MessageAttachment } from '#shared';
 import { ApiError, UPLOAD_STALL_MS, uploadAttachment, uploadBody, type UploadClock, type UploadRequest } from '../apps/web/src/api.ts';
 import { KEEP_DEADLINE_MS, KEEP_EVERY_MS, createAttachmentKeeper, parseKeepAnswer } from '../apps/web/src/shell/attachmentKeeper.ts';
-import type { AttachmentSources } from '../apps/web/src/shell/attachmentSources.ts';
+import { SOURCE_LEASE_MS, type AttachmentSources } from '../apps/web/src/shell/attachmentSources.ts';
 import {
   ATTACHMENT_GONE,
   ATTACHMENTS_PREFIX,
@@ -46,16 +46,45 @@ const served = (n: number, over: Partial<MessageAttachment> = {}): MessageAttach
 /** A file as the composer hands it over (only its name, type and size are read before it is uploaded). */
 const fileLike = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
 
-/** IndexedDB as the store uses it: a map of sources, every call answered later (or refused, `broken`). */
-function fakeSources(broken = false) {
-  const kept = new Map<string, Blob>();
-  const later = <T>(run: () => T) => new Promise<T>((resolve, reject) => setImmediate(() => (broken ? reject(new Error('IndexedDB failed')) : resolve(run()))));
-  const sources: AttachmentSources = {
-    put: (id, file) => later(() => void kept.set(id, file)),
-    get: (id) => later(() => kept.get(id)),
-    delete: (id) => later(() => void kept.delete(id)),
+/** What the sources store keeps of a file: its bytes and times. */
+interface KeptSource {
+  readonly file: Blob;
+  readonly storedAt: number;
+  readonly releasedAt?: number;
+}
+type SourceCall = keyof AttachmentSources;
+
+/**
+ * IndexedDB as the store uses it: a map of sources, every call answered later; `refuse`: which calls fail; `wait`:
+ * which calls wait until the test lets them go (`go`).
+ */
+function fakeSources({ refuse = () => false, wait = () => false }: { refuse?: (call: SourceCall) => boolean; wait?: (call: SourceCall) => boolean } = {}) {
+  const kept = new Map<string, KeptSource>();
+  const held: Array<() => void> = [];
+  const later = <T>(call: SourceCall, run: () => T) =>
+    new Promise<T>((resolve, reject) => {
+      const answer = () => setImmediate(() => (refuse(call) ? reject(new Error('IndexedDB failed')) : resolve(run())));
+      if (wait(call)) held.push(answer);
+      else answer();
+    });
+  const change = (id: string, next: (k: KeptSource) => KeptSource | null) => {
+    const k = kept.get(id);
+    if (k === undefined) return;
+    const to = next(k);
+    if (to === null) kept.delete(id);
+    else kept.set(id, to);
   };
-  return { kept, sources };
+  const sources: AttachmentSources = {
+    put: (id, file, at) => later('put', () => void kept.set(id, { file, storedAt: at })),
+    get: (id) => later('get', () => kept.get(id)?.file),
+    release: (id, at) => later('release', () => change(id, (k) => ({ ...k, releasedAt: at }))),
+    hold: (id, at) => later('hold', () => change(id, (k) => ({ file: k.file, storedAt: at }))),
+    list: () => later('list', () => [...kept].map(([id, k]) => ({ id, storedAt: k.storedAt, ...(k.releasedAt !== undefined ? { releasedAt: k.releasedAt } : {}) }))),
+    collect: (id, before) => later('collect', () => change(id, (k) => ((k.releasedAt ?? k.storedAt) < before ? null : k))),
+  };
+  /** Lets the held calls go, in order. */
+  const go = () => held.splice(0).forEach((answer) => answer());
+  return { kept, sources, go };
 }
 
 /** `sources`: where files that are not uploaded keep their bytes (none: in their window only). */
@@ -779,7 +808,7 @@ test('a paste that failed, or was uploading, survives a reload, and Retry upload
   );
 });
 
-test('a file keeps its bytes in IndexedDB until it is removed, and is uploaded from there after a reload', async () => {
+test('a file keeps its bytes in IndexedDB until it is removed and its lease is over, and is uploaded from there after a reload', async () => {
   const idb = fakeSources();
   const b = browser({ sources: idb.sources });
   const w = b.open();
@@ -787,7 +816,7 @@ test('a file keeps its bytes in IndexedDB until it is removed, and is uploaded f
   w.addFiles('t1', [file]);
   const [item] = w.get('t1');
   await tick();
-  assert.equal(idb.kept.get(item!.id), file);
+  assert.deepEqual(idb.kept.get(item!.id), { file, storedAt: 1_000 });
   assert.equal(w.keptHere('t1'), null);
   await b.uploads[0]!.fail('Upload failed');
   const reloaded = b.open();
@@ -805,23 +834,34 @@ test('a file keeps its bytes in IndexedDB until it is removed, and is uploaded f
   await tick();
   assert.equal(idb.kept.has(item!.id), true, 'uploaded: its bytes stay (the server may let the upload expire)');
   assert.deepEqual(b.stored('t1'), [served(1, { name: 'notes.md', sizeBytes: 7 })]);
-  // Removed once it is uploaded: they go.
+  // Removed once it is uploaded: they are released, not deleted (another window may hold them in its memory only).
+  b.later(5);
   reloaded.remove('t1', uuid(1));
   await tick();
-  assert.equal(idb.kept.has(item!.id), false);
+  assert.deepEqual(idb.kept.get(item!.id)?.releasedAt, 1_005);
 
-  // Removed before it is uploaded, its bytes go too.
+  // Removed before it is uploaded, its bytes are released too.
   w.addFiles('t2', [new File(['x'], 'x.md', { type: 'text/markdown' })]);
   await tick();
   const [x] = w.get('t2');
   assert.equal(idb.kept.has(x!.id), true);
   w.remove('t2', x!.id);
   await tick();
-  assert.deepEqual([idb.kept.has(x!.id), b.items.has(attachmentKey('t2', x!.id))], [false, false]);
+  assert.deepEqual([idb.kept.get(x!.id)?.releasedAt !== undefined, b.items.has(attachmentKey('t2', x!.id))], [true, false]);
+
+  // A collection deletes them once nothing references them (in storage, or in this window's memory: it has heard of
+  // the other window's changes) and their lease is over: not before.
+  b.settle();
+  b.later(SOURCE_LEASE_MS - 10);
+  await w.collect();
+  assert.deepEqual([idb.kept.has(item!.id), idb.kept.has(x!.id)], [true, true]);
+  b.later(SOURCE_LEASE_MS);
+  await w.collect();
+  assert.deepEqual([...idb.kept.keys()], []);
 });
 
-test('without IndexedDB a file that is not uploaded is in its window only, and says so', async () => {
-  for (const sources of [undefined, fakeSources(true).sources]) {
+test('without IndexedDB a file that is not uploaded is in its window only, and says so; uploaded, it says it has no copy', async () => {
+  for (const sources of [undefined, fakeSources({ refuse: () => true }).sources]) {
     const b = browser(sources ? { sources } : {});
     const w = b.open();
     w.addFiles('t1', [new File(['x'], 'x.md', { type: 'text/markdown' })]);
@@ -830,8 +870,73 @@ test('without IndexedDB a file that is not uploaded is in its window only, and s
     assert.equal(w.keptHere('t1'), 'unavailable');
     assert.deepEqual(b.open().get('t1'), []);
     await b.uploads[0]!.done(served(1));
+    // Its record is stored; its bytes are not, so after a reload it could not be uploaded again.
+    assert.deepEqual([w.keptHere('t1'), b.stored('t1')], ['copy', [served(1)]]);
+    // Only while it is in the box.
+    w.remove('t1', uuid(1));
     assert.equal(w.keptHere('t1'), null);
   }
+});
+
+test('a file whose bytes IndexedDB refuses after its upload succeeded says it has no copy, while it is in the box, also moved', async () => {
+  const idb = fakeSources({ refuse: (call) => call === 'put', wait: (call) => call === 'put' });
+  const b = browser({ sources: idb.sources });
+  const w = b.open();
+  w.addFiles('t1', [new File(['x'], 'x.md', { type: 'text/markdown' }), new File(['y'], 'y.md', { type: 'text/markdown' })]);
+  await b.uploads[0]!.done(served(1));
+  await b.uploads[1]!.done(served(2));
+  // Uploaded and stored, while its bytes are still being kept: nothing to say yet.
+  assert.deepEqual([w.keptHere('t1'), b.stored('t1')], [null, [served(1), served(2)]]);
+  idb.go();
+  await tick();
+  await tick();
+  assert.equal(w.keptHere('t1'), 'copy');
+  // Moved into another box, it still says so there.
+  w.move('t1', 't2', { projectId: 'p1', initiativeId: 't2' }, { ready: true });
+  assert.deepEqual([w.keptHere('t1'), w.keptHere('t2')], [null, 'copy']);
+  w.remove('t2', uuid(1));
+  assert.equal(w.keptHere('t2'), 'copy');
+  w.take('t2');
+  assert.equal(w.keptHere('t2'), null);
+});
+
+test('kept bytes nothing references go once their lease is over, released or not; a delete that fails is tried again', async () => {
+  let refuseDelete = true;
+  const idb = fakeSources({ refuse: (call) => call === 'collect' && refuseDelete });
+  const b = browser({ sources: idb.sources });
+  const w = b.open();
+  // Its bytes are kept, but storage refuses its record: nothing but this window's memory references them.
+  b.block(true);
+  w.addFiles('t1', [new File(['x'], 'x.md', { type: 'text/markdown' })]);
+  const [item] = w.get('t1');
+  await tick();
+  await tick();
+  b.block(false);
+  assert.deepEqual([idb.kept.get(item!.id)?.storedAt, idb.kept.get(item!.id)?.releasedAt, b.items.size], [1_000, undefined, 0]);
+  const other = b.open();
+  assert.deepEqual(other.get('t1'), []);
+  // Never released: its lease counts from when it was stored.
+  b.later(SOURCE_LEASE_MS - 1);
+  await other.collect();
+  assert.equal(idb.kept.has(item!.id), true, 'not over yet');
+  b.later(2);
+  // The window that has it in its memory keeps it.
+  await w.collect();
+  assert.equal(idb.kept.has(item!.id), true, 'referenced in memory');
+  // Every run of the keeper collects; a delete that fails is tried again by the next one.
+  const keeper = createAttachmentKeeper({
+    keep: async () => ({ kept: [], claimed: [] }),
+    held: () => other.holding(),
+    every: () => undefined,
+    online: () => undefined,
+    after: () => () => undefined,
+    collect: () => other.collect(),
+  });
+  await keeper.run();
+  assert.equal(idb.kept.has(item!.id), true, 'the delete failed');
+  refuseDelete = false;
+  await keeper.run();
+  assert.equal(idb.kept.has(item!.id), false, 'tried again');
 });
 
 test('two windows that retry one item end with one ready item; the later upload is not held', async () => {
