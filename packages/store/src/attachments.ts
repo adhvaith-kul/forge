@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { ATTACHMENT_LIMITS, assert, type AttachmentKind, type MessageAttachment } from '#shared';
 import { nowIso, tx, type Db } from './db.ts';
 
@@ -57,50 +58,67 @@ export const FOLDER_MARKER = '.database-id';
 /** The `settings` key of the id this database writes into its attachments folder's marker. */
 export const FOLDER_ID_SETTING = 'attachments_folder_id';
 /**
- * The file in an attachments folder that names the server using it: `{ pid, startedAt }`. It is made only where none is
- * (a hard link of a complete file, so it is never read half written), and removed by `release()`. One whose process is
- * gone is replaced.
+ * The SQLite file in an attachments folder whose exclusive file lock the server using the folder holds, for as long as
+ * it runs. The operating system releases the lock when that process ends, however it ends. The file's rows name the
+ * holder (`holder`: pid, started_at); only the lock decides.
  */
-export const FOLDER_LOCK = '.lock';
+export const FOLDER_LOCK = '.lock.sqlite';
+/** The lock file of the earlier format (`{ pid, startedAt }`), and its drafts `.lock.<uuid>`: removed by the lock's holder. */
+const LEGACY_LOCK = '.lock';
+const LEGACY_LOCK_DRAFT = /^\.lock\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/**
+ * How long taking the lock waits for another server that is taking it at the same moment. Without a wait, two servers
+ * that start together can both be refused; with it, exactly one takes the lock. A server started while another holds
+ * the lock waits this long, then uses the folder read-only.
+ */
+const LOCK_WAIT_MS = 200;
 
-/** The holder of a folder's lock. */
-interface LockHolder {
-  pid: number;
-  startedAt: string;
-}
-
-function parseLock(text: string): LockHolder | null {
-  try {
-    const value = JSON.parse(text) as Partial<LockHolder>;
-    if (typeof value.pid !== 'number' || !Number.isSafeInteger(value.pid) || value.pid <= 0) return null;
-    return { pid: value.pid, startedAt: String(value.startedAt) };
-  } catch {
-    return null;
-  }
-}
+/** SQLite's result codes for a database another connection has locked. */
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
 
 /**
- * Whether a process with this id exists (`kill(pid, 0)`; EPERM: it exists, under another user). Its start time is not
- * compared: a new process that was given a dead server's id keeps the folder read-only, which deletes nothing.
+ * Takes the folder's lock (`FOLDER_LOCK`): the connection that holds it, or null when another server holds it. The
+ * lock is taken by an exclusive write transaction; `locking_mode = EXCLUSIVE` keeps it after the commit, until the
+ * connection is closed or the process ends.
  */
-function processExists(pid: number): boolean {
+function takeFolderLock(dir: string): DatabaseSync | null {
+  const db = new DatabaseSync(path.join(dir, FOLDER_LOCK));
   try {
-    process.kill(pid, 0);
-    return true;
+    db.exec(`PRAGMA busy_timeout = ${LOCK_WAIT_MS}`);
+    // Locked in the default mode first: a server refused here holds nothing (see LOCK_WAIT_MS).
+    db.exec('BEGIN EXCLUSIVE');
+    db.exec('CREATE TABLE IF NOT EXISTS holder (pid INTEGER NOT NULL, started_at TEXT NOT NULL)');
+    db.exec('DELETE FROM holder');
+    db.prepare('INSERT INTO holder (pid, started_at) VALUES (?, ?)').run(process.pid, nowIso());
+    db.exec('PRAGMA locking_mode = EXCLUSIVE');
+    db.exec('COMMIT');
+    return db;
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
+    db.close();
+    const code = (err as { errcode?: number }).errcode;
+    if (code === SQLITE_BUSY || code === SQLITE_LOCKED) return null;
+    throw err;
   }
 }
 
-/** Files of the folder's own bookkeeping, which do not make it a folder with attachments in it. */
+/** Removes the earlier format's lock files. Run only by the holder of the folder's lock. */
+function removeLegacyLock(dir: string): void {
+  for (const name of fs.readdirSync(dir)) {
+    if (name === LEGACY_LOCK || LEGACY_LOCK_DRAFT.test(name)) fs.rmSync(path.join(dir, name), { force: true });
+  }
+}
+
+/** Files of the folder's own bookkeeping, which do not make it a folder with attachments in it: the lock and its journal. */
 function isBookkeeping(name: string): boolean {
-  return name === FOLDER_LOCK || name.startsWith(`${FOLDER_LOCK}.`);
+  return name === FOLDER_LOCK || name.startsWith(`${FOLDER_LOCK}-`);
 }
 
 /**
  * Whether this database may write to and clean its attachments folder. `owned`: the folder's marker holds this
  * database's id (or the folder was empty and was adopted). `foreign`: the marker is missing from a folder that has
- * files, or holds another id: uploads are refused and no stray file is removed; existing attachments are still read.
+ * files, or holds another id: uploads, removals, claims and `keep` are refused and nothing is swept; existing attachments
+ * are still read.
  */
 export type FolderOwnership = 'owned' | 'foreign';
 
@@ -120,12 +138,12 @@ export class AttachmentStore {
   /** Whether `dir` is this database's (see `FolderOwnership`); `owned` without a `dir`. */
   readonly folder: FolderOwnership;
   /**
-   * Another running server holds the folder's lock (`FOLDER_LOCK`): this store uses it read-only. Uploads are refused,
-   * and nothing is deleted from it, nor any row by the sweep; attachments are still read.
+   * Another running server holds the folder's lock (`FOLDER_LOCK`): this store uses it read-only. Uploads, removals,
+   * claims and `keep` are refused, and the sweep removes nothing; attachments are still read.
    */
   readonly busy: boolean;
-  /** What this store wrote into the folder's lock, while it holds it. */
-  private lock: string | null = null;
+  /** The connection that holds the folder's lock, while this store holds it. */
+  private lock: DatabaseSync | null = null;
 
   constructor(db: Db, dir?: string) {
     this.db = db;
@@ -135,90 +153,57 @@ export class AttachmentStore {
     if (dir !== undefined) {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       fs.chmodSync(dir, 0o700);
-      this.busy = !this.takeLock(dir);
+      this.lock = takeFolderLock(dir);
+      this.busy = this.lock === null;
+      if (this.lock !== null) removeLegacyLock(dir);
       this.folder = this.claimFolder(dir);
       if (this.folder === 'foreign') console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderMismatch}`);
       if (this.busy) console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderBusy}`);
     }
   }
 
-  /**
-   * Takes the folder's lock; false when a running process holds it. A lock whose process is gone is moved aside under
-   * a name of this store's own and deleted, then the lock is made anew: of two servers replacing one, only one moves
-   * it, and one that moved a lock made meanwhile puts it back.
-   */
-  private takeLock(dir: string): boolean {
-    const lock = path.join(dir, FOLDER_LOCK);
-    const mine = `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() } satisfies LockHolder)}\n`;
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const draft = path.join(dir, `${FOLDER_LOCK}.${crypto.randomUUID()}`);
-      fs.writeFileSync(draft, mine, { mode: 0o600, flag: 'wx' });
-      try {
-        fs.linkSync(draft, lock);
-        this.lock = mine;
-        return true;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-      } finally {
-        fs.rmSync(draft, { force: true });
-      }
-      let held: string;
-      try {
-        held = fs.readFileSync(lock, 'utf8');
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw err;
-      }
-      const holder = parseLock(held);
-      if (holder !== null && processExists(holder.pid)) return false;
-      const aside = path.join(dir, `${FOLDER_LOCK}.${crypto.randomUUID()}`);
-      try {
-        fs.renameSync(lock, aside);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
-        throw err;
-      }
-      const moved = fs.readFileSync(aside, 'utf8');
-      if (moved !== held) {
-        // Another server's lock, made since it was read: it goes back.
-        try {
-          fs.linkSync(aside, lock);
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-        }
-        fs.rmSync(aside, { force: true });
-        return false;
-      }
-      fs.rmSync(aside, { force: true });
-    }
-    return false;
-  }
-
-  /** Gives up the folder's lock (when the server stops). Only the lock this store made is removed. */
+  /** Gives up the folder's lock (when the server stops): its connection is closed. */
   release(): void {
-    if (this.lock === null || this.dir === undefined) return;
-    const lock = path.join(this.dir, FOLDER_LOCK);
-    try {
-      if (fs.readFileSync(lock, 'utf8') === this.lock) fs.rmSync(lock, { force: true });
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
+    this.lock?.close();
     this.lock = null;
   }
 
-  /** This database's folder id, made on first use. */
-  private folderId(): string {
-    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(FOLDER_ID_SETTING) as Row | undefined;
-    const stored = row ? (JSON.parse(row.value) as unknown) : undefined;
-    if (typeof stored === 'string' && stored.length > 0) return stored;
-    const id = crypto.randomUUID();
+  /**
+   * This database's folder id. Made only by the holder of the folder's lock, and never replaced: of two servers that
+   * start on a new database together, the id is the lock holder's. Null where none is stored and this store does not
+   * hold the lock.
+   */
+  private folderId(): string | null {
+    const read = () => {
+      const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(FOLDER_ID_SETTING) as Row | undefined;
+      if (!row) return null;
+      let stored: unknown;
+      try {
+        stored = JSON.parse(row.value);
+      } catch {
+        return null;
+      }
+      return typeof stored === 'string' && stored.length > 0 ? stored : null;
+    };
+    const stored = read();
+    if (stored !== null || this.lock === null) return stored;
+    // A stored value that is not an id (not a non-empty JSON string) is replaced; an id never is.
     this.db
-      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
-      .run(FOLDER_ID_SETTING, JSON.stringify(id), nowIso());
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+         WHERE CASE WHEN json_valid(settings.value) THEN json_type(settings.value) <> 'text' OR json_extract(settings.value, '$') = '' ELSE 1 END`,
+      )
+      .run(FOLDER_ID_SETTING, JSON.stringify(crypto.randomUUID()), nowIso());
+    const id = read();
+    assert(id !== null, 'ATTACHMENTS_FOLDER_ID', 'The attachments folder id could not be stored. Restart the server.');
     return id;
   }
 
-  /** Adopts an empty folder (writes the marker); otherwise the folder is this database's only if its marker says so. */
+  /**
+   * The holder of the folder's lock adopts an empty folder (writes the marker); otherwise the folder is this
+   * database's only if its marker holds this database's id.
+   */
   private claimFolder(dir: string): FolderOwnership {
     const id = this.folderId();
     const marker = path.join(dir, FOLDER_MARKER);
@@ -228,11 +213,20 @@ export class AttachmentStore {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       // A folder in use by another server is not adopted: it is written to by that server only.
-      if (this.busy || fs.readdirSync(dir).some((name) => !isBookkeeping(name))) return 'foreign';
+      if (this.lock === null || id === null || fs.readdirSync(dir).some((name) => !isBookkeeping(name))) return 'foreign';
       fs.writeFileSync(marker, `${id}\n`, { mode: 0o600, flag: 'wx' });
       return 'owned';
     }
     return found === id ? 'owned' : 'foreign';
+  }
+
+  /**
+   * Refuses what only the folder's owner may decide (`writableDir`, claims, `keep`): a folder that is not this
+   * database's (`ATTACHMENTS_FOLDER_MISMATCH`), or that another server holds (`ATTACHMENTS_FOLDER_BUSY`).
+   */
+  private assertAuthoritative(): void {
+    assert(this.folder === 'owned', 'ATTACHMENTS_FOLDER_MISMATCH', ATTACHMENT_ERRORS.folderMismatch);
+    assert(!this.busy, 'ATTACHMENTS_FOLDER_BUSY', ATTACHMENT_ERRORS.folderBusy);
   }
 
   private requireDir(): string {
@@ -243,8 +237,7 @@ export class AttachmentStore {
   /** The directory uploads are written to and deleted from: only a folder this database owns, and no other server uses. */
   private writableDir(): string {
     const dir = this.requireDir();
-    assert(this.folder === 'owned', 'ATTACHMENTS_FOLDER_MISMATCH', ATTACHMENT_ERRORS.folderMismatch);
-    assert(!this.busy, 'ATTACHMENTS_FOLDER_BUSY', ATTACHMENT_ERRORS.folderBusy);
+    this.assertAuthoritative();
     return dir;
   }
 
@@ -360,9 +353,12 @@ export class AttachmentStore {
 
   /**
    * Refuses ids that are not uploads a new message can take: unknown, or without their whole file (`ATTACHMENT_GONE`),
-   * or taken (`ATTACHMENT_IN_USE`).
+   * or taken (`ATTACHMENT_IN_USE`). Any ids at all are refused where this store does not own the folder or another
+   * server holds it (`assertAuthoritative`): the owner's sweep could remove them; a message with none is not refused.
    */
   assertClaimable(ids: readonly string[]): AttachmentRecord[] {
+    if (ids.length === 0) return [];
+    this.assertAuthoritative();
     const records = this.many(ids);
     for (const id of ids) {
       const record = records.get(id);
@@ -388,8 +384,11 @@ export class AttachmentStore {
    * What a browser's drafts and unsent messages still hold (`POST /api/attachments/keep`), in one transaction. Each id
    * that is unclaimed and has its whole file is kept: its lifetime counts from `now` (see `sweep`). `kept`: those ids;
    * `claimed`: the ids a stored message holds. Any other id is gone. Each list is in the order asked, without repeats.
+   * Refused where this store does not own the folder or another server holds it (`assertAuthoritative`): its answer
+   * would not be the owner's.
    */
   keep(ids: readonly string[], now: number = Date.now()): { kept: string[]; claimed: string[] } {
+    this.assertAuthoritative();
     const unique = [...new Set(ids)];
     return tx(this.db, () => {
       const records = this.many(unique);
@@ -463,17 +462,17 @@ export class AttachmentStore {
 
   /**
    * Removes the rows of attachments that are unclaimed and expired (uploaded or last kept, whichever is later, over
-   * `unclaimedTtlMs` before `now`), and of those whose message is gone. Their files are removed only from a folder
-   * this database owns (its marker matches); from another, no file is ever removed. There, `<uuid>.part` files over an
+   * `unclaimedTtlMs` before `now`), and of those whose message is gone, with their files; `<uuid>.part` files over an
    * hour old are removed too (uploads cut short): never a complete file without a row, which may be a restored or newer
-   * database's. A busy folder (`busy`) is not swept at all. Returns what it removed.
+   * database's. Only a store that owns its folder (its marker matches) and holds its lock sweeps: elsewhere no row and
+   * no file is removed (`assertAuthoritative`). Returns what it removed.
    *
    * Known limitation: an older copy of this database restored in its place has the same marker. It removes the files of
    * uploads that are unclaimed and expired in its own rows, though the newer database may have had a message claim
    * them since. Without a registry the databases share, that cannot be told apart.
    */
   sweep(now: number = Date.now()): { rows: number; files: number } {
-    if (this.busy) return { rows: 0, files: 0 };
+    if (this.busy || this.folder !== 'owned') return { rows: 0, files: 0 };
     const cutoff = new Date(now - ATTACHMENT_LIMITS.unclaimedTtlMs).toISOString();
     const removed = tx(this.db, () => {
       const rows = this.db
@@ -489,7 +488,7 @@ export class AttachmentStore {
       for (const r of rows) del.run(r.id);
       return rows.map((r) => r.id as string);
     });
-    if (this.dir === undefined || this.folder !== 'owned') return { rows: removed.length, files: 0 };
+    if (this.dir === undefined) return { rows: removed.length, files: 0 };
     let files = 0;
     for (const id of removed) {
       fs.rmSync(path.join(this.dir, id), { force: true });
