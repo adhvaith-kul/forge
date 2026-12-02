@@ -1,12 +1,14 @@
 // Server-side rules for attachments: the context check, the model's window and what is sent, ACP usage, serving,
 // the attachments folder, missing bytes, prompt history and pasted text.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import readline from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { agent, PROTOCOL_VERSION, type ContentBlock } from '@agentclientprotocol/sdk';
 import { getModels } from '@mariozechner/pi-ai';
 import { estimateTokens } from '#context';
@@ -456,7 +458,7 @@ test('S5 folder: two databases pointed at one folder never delete each other’s
     assert.ok(body.error.endsWith('The attachments folder belongs to another database. Move it or set attachmentsDir.'));
     const pastedRefused = await second.app.request('/api/attachments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'pasted-text', text: 'x' }) });
     assert.equal(pastedRefused.status, 503);
-    assert.deepEqual(fs.readdirSync(shared).sort(), [FOLDER_LOCK, FOLDER_MARKER, mine].sort(), 'nothing written by the second');
+    assert.deepEqual(fs.readdirSync(shared).filter((f) => !f.startsWith(FOLDER_LOCK)).sort(), [FOLDER_MARKER, mine].sort(), 'nothing written by the second');
 
     // The first still owns it: it still reads and sweeps (its own row, unclaimed and expired, goes with its file).
     assert.equal((await first.app.request(`/api/attachments/${mine}`)).status, 200);
@@ -615,7 +617,7 @@ test('S8 paste: text with U+0000 or a lone surrogate is refused', async () => {
       assert.ok(res.json.error.endsWith("The pasted text contains characters that can't be stored."));
     }
     assert.equal((await s.json('POST', '/api/attachments', { kind: 'pasted-text', text: 'emoji 😀 ok' })).status, 201);
-    assert.deepEqual(fs.readdirSync(s.store.attachments.dir!).length, 3, 'the lock, the marker and the one accepted');
+    assert.deepEqual(fs.readdirSync(s.store.attachments.dir!).filter((f) => !f.startsWith(FOLDER_LOCK)).length, 2, 'the marker and the one accepted');
   } finally {
     await s.cleanup();
   }
@@ -729,10 +731,12 @@ test('S10 snapshot: an earlier copy of the database opened against the folder de
   console.error = () => {};
   try {
     const live = createApp({ dbPath: path.join(data, 'live.sqlite'), attachmentsDir: shared });
+    addInitiative(live, data);
     const before = await uploadTo(live);
     live.db.exec(`VACUUM INTO '${path.join(data, 'snapshot.sqlite')}'`);
     const newer = await uploadTo(live, 'b.png');
     makeOld(path.join(shared, newer));
+    const liveId = live.store.getSetting<string>(FOLDER_ID_SETTING, '');
     await live.dispose();
 
     const snapshot = createApp({ dbPath: path.join(data, 'snapshot.sqlite'), attachmentsDir: shared });
@@ -744,24 +748,78 @@ test('S10 snapshot: an earlier copy of the database opened against the folder de
     assert.ok(fs.existsSync(path.join(shared, before)));
     await snapshot.dispose();
 
-    // On a marker that names another database, rows still expire, but no file is deleted.
+    // On a marker that names another database, nothing is swept: no row, no file. Claims and keep are refused.
     fs.writeFileSync(path.join(shared, FOLDER_MARKER), 'someone-else\n');
     const mismatched = createApp({ dbPath: path.join(data, 'live.sqlite'), attachmentsDir: shared });
     assert.equal(mismatched.store.attachments.folder, 'foreign');
     const part = path.join(shared, `${crypto.randomUUID()}.part`);
     fs.writeFileSync(part, 'x');
     makeOld(part);
-    assert.deepEqual(mismatched.store.attachments.sweep(Date.now() + ATTACHMENT_LIMITS.unclaimedTtlMs * 2), { rows: 2, files: 0 });
-    for (const file of [before, newer]) assert.ok(fs.existsSync(path.join(shared, file)), 'the files of expired rows are kept');
+    assert.deepEqual(mismatched.store.attachments.sweep(Date.now() + ATTACHMENT_LIMITS.unclaimedTtlMs * 2), { rows: 0, files: 0 });
+    for (const file of [before, newer]) {
+      assert.ok(mismatched.store.attachments.get(file), 'the expired rows are kept');
+      assert.ok(fs.existsSync(path.join(shared, file)), 'with their files');
+    }
     assert.ok(fs.existsSync(part), 'and a .part file too');
+    await assertNotAuthoritative(mismatched, before, 'ATTACHMENTS_FOLDER_MISMATCH');
     await mismatched.dispose();
+
+    // With the marker put right, the same rows answer.
+    fs.writeFileSync(path.join(shared, FOLDER_MARKER), `${liveId}\n`);
+    const corrected = createApp({ dbPath: path.join(data, 'live.sqlite'), attachmentsDir: shared });
+    assert.equal(corrected.store.attachments.folder, 'owned');
+    assert.equal((await corrected.app.request(`/api/attachments/${newer}`)).status, 200);
+    await corrected.dispose();
   } finally {
     console.error = consoleError;
     fs.rmSync(data, { recursive: true, force: true });
   }
 });
 
-test('S10 lock: a second server sees the folder as busy, refuses uploads, deletes nothing and still reads', async () => {
+/**
+ * What a server that is not the folder's owner refuses (`code`), on a database with an initiative: a message with an
+ * attachment (nothing is stored) and keep. A message without attachments is sent, and the attachment `id` still reads.
+ */
+async function assertNotAuthoritative(instance: ReturnType<typeof createApp>, id: string, code: string): Promise<void> {
+  const [initiative] = instance.store.listProjects().flatMap((p) => instance.store.listInitiatives(p.id));
+  assert.ok(initiative, 'an initiative to send to');
+  const url = `/api/initiatives/${initiative.id}/messages`;
+  const post = (path: string, body: unknown) =>
+    instance.app.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const count = () => instance.store.listStudioMessages(initiative.id).length;
+  const before = count();
+  const send = await post(url, { text: 'see this', targets: ['pm'], attachments: [id] });
+  const sendBody = (await send.json()) as { code: string };
+  assert.deepEqual([send.status, sendBody.code], [503, code], 'a message with an attachment is refused');
+  assert.equal(count(), before, 'and nothing of it is stored');
+  assert.equal(instance.store.attachments.get(id)!.messageId, null, 'the upload is not claimed');
+  const keep = await post('/api/attachments/keep', { ids: [id] });
+  const keepBody = (await keep.json()) as { code: string };
+  assert.deepEqual([keep.status, keepBody.code], [503, code], 'keep is refused');
+  const plain = await post(url, { text: 'no attachments', targets: ['pm'] });
+  assert.equal(plain.status, 200, await plain.clone().text());
+  assert.ok(count() > before, 'a message without attachments is sent');
+  assert.equal((await instance.app.request(`/api/attachments/${id}`)).status, 200, 'reading works');
+  assert.equal((await instance.app.request(`/api/attachments/${id}`, { method: 'HEAD' })).status, 200);
+}
+
+/** A project with an initiative on this server's database. */
+function addInitiative(instance: ReturnType<typeof createApp>, repo: string): void {
+  const project = instance.store.createProject({ name: 'A', repoPath: repo, settings: {} });
+  instance.studio.createInitiative({ projectId: project.id, title: 'A', intent: 'attachments' });
+}
+
+/** The pid the folder's lock file names; readable only once no server holds the lock. */
+function lockHolderPid(folder: string): number {
+  const db = new DatabaseSync(path.join(folder, FOLDER_LOCK), { readOnly: true });
+  try {
+    return Number((db.prepare('SELECT pid FROM holder').get() as { pid: number }).pid);
+  } finally {
+    db.close();
+  }
+}
+
+test('S10 lock: a second server sees the folder as busy: it refuses uploads, claims and keep, sweeps nothing, still reads', async () => {
   const data = tempDir('al-att-busy-');
   const errors: unknown[][] = [];
   const consoleError = console.error;
@@ -769,15 +827,15 @@ test('S10 lock: a second server sees the folder as busy, refuses uploads, delete
   try {
     const dbPath = path.join(data, 'state.sqlite');
     const first = createApp({ dbPath });
+    addInitiative(first, data);
     const folder = first.store.attachments.dir!;
     assert.equal(first.store.attachments.busy, false);
-    const holder = JSON.parse(fs.readFileSync(path.join(folder, FOLDER_LOCK), 'utf8')) as { pid: number; startedAt: string };
-    assert.equal(holder.pid, process.pid);
-    assert.ok(!Number.isNaN(Date.parse(holder.startedAt)));
     const id = await uploadTo(first);
     const part = path.join(folder, `${crypto.randomUUID()}.part`);
     fs.writeFileSync(part, 'x');
     makeOld(part);
+    // A lock file of the earlier format, written after the first server started: only a lock holder removes it.
+    fs.writeFileSync(path.join(folder, '.lock'), `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() })}\n`);
 
     const second = createApp({ dbPath });
     assert.equal(second.store.attachments.busy, true);
@@ -793,14 +851,15 @@ test('S10 lock: a second server sees the folder as busy, refuses uploads, delete
     assert.ok(second.store.attachments.get(id), 'not even the expired row');
     assert.ok(fs.existsSync(part));
     assert.equal((await second.app.request(`/api/attachments/${id}`, { method: 'DELETE' })).status, 503, 'nor a removal');
-    assert.equal((await second.app.request(`/api/attachments/${id}`)).status, 200, 'reading works');
+    await assertNotAuthoritative(second, id, 'ATTACHMENTS_FOLDER_BUSY');
     await second.dispose();
-    assert.ok(fs.existsSync(path.join(folder, FOLDER_LOCK)), "the busy one leaves the first one's lock");
+    assert.ok(fs.existsSync(path.join(folder, '.lock')), 'the busy one leaves the earlier lock file');
 
     await first.dispose();
-    assert.ok(!fs.existsSync(path.join(folder, FOLDER_LOCK)), 'dispose removes the lock');
+    assert.equal(lockHolderPid(folder), process.pid, 'the lock file names its holder');
     const third = createApp({ dbPath });
     assert.equal(third.store.attachments.busy, false, 'free once the first stopped');
+    assert.ok(!fs.existsSync(path.join(folder, '.lock')), 'the holder removes the earlier lock file');
     await third.dispose();
   } finally {
     console.error = consoleError;
@@ -808,34 +867,115 @@ test('S10 lock: a second server sees the folder as busy, refuses uploads, delete
   }
 });
 
-test('S10 lock: a lock whose process is gone is replaced; one of a running process is kept', async () => {
-  const data = tempDir('al-att-stale-');
+const LOCK_FIXTURE = fileURLToPath(new URL('./fixtures/attachment-folder-lock.ts', import.meta.url));
+
+/** A server's attachments store in its own process (fixtures/attachment-folder-lock.ts). */
+function lockProcess(dbPath: string, folder: string) {
+  const child = spawn(process.execPath, [LOCK_FIXTURE, dbPath, folder], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += String(chunk)));
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  const lines = readline.createInterface({ input: child.stdout });
+  const queued: string[] = [];
+  const waiting: Array<(line: string) => void> = [];
+  lines.on('line', (line) => (waiting.length > 0 ? waiting.shift()!(line) : queued.push(line)));
+  const nextLine = () =>
+    new Promise<string>((resolve, reject) => {
+      if (queued.length > 0) return resolve(queued.shift()!);
+      waiting.push(resolve);
+      void exited.then(() => reject(new Error(`The lock process exited: ${stderr}`)));
+    });
+  const ready = nextLine().then((line) => assert.equal(line, 'ready'));
+  return {
+    ready,
+    /** Opens the store; what it found. */
+    async open(): Promise<{ busy: boolean; folder: string }> {
+      const answer = nextLine();
+      child.stdin.write('go\n');
+      return JSON.parse(await answer) as { busy: boolean; folder: string };
+    },
+    /** Stops it as a server stops: the lock is released, then it exits. */
+    async stop(): Promise<void> {
+      child.stdin.end();
+      await exited;
+    },
+    async kill(): Promise<void> {
+      child.kill('SIGKILL');
+      await exited;
+    },
+  };
+}
+
+test('S10 lock: the folder lock is held by a process; another is read-only until it ends, however it ends', async () => {
+  const data = tempDir('al-att-oslock-');
   const consoleError = console.error;
   console.error = () => {};
-  const alive = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+  const dbPath = path.join(data, 'state.sqlite');
+  const folder = path.join(data, 'files');
+  const children: Array<ReturnType<typeof lockProcess>> = [];
+  const start = async () => {
+    const child = lockProcess(dbPath, folder);
+    children.push(child);
+    await child.ready;
+    return child;
+  };
   try {
-    const dbPath = path.join(data, 'state.sqlite');
-    const folder = path.join(data, 'state.sqlite.attachments');
-    const created = createApp({ dbPath });
-    await created.dispose();
+    openDatabase(dbPath).close();
+    const first = await start();
+    assert.deepEqual(await first.open(), { busy: false, folder: 'owned' });
+    const second = await start();
+    assert.deepEqual(await second.open(), { busy: true, folder: 'owned' }, 'read-only while the first holds the lock');
+    await second.stop();
 
-    const dead = spawnSync(process.execPath, ['-e', '']).pid;
-    fs.writeFileSync(path.join(folder, FOLDER_LOCK), `${JSON.stringify({ pid: dead, startedAt: new Date(0).toISOString() })}\n`);
-    const replaced = createApp({ dbPath });
-    assert.equal(replaced.store.attachments.busy, false);
-    const holder = JSON.parse(fs.readFileSync(path.join(folder, FOLDER_LOCK), 'utf8')) as { pid: number };
-    assert.equal(holder.pid, process.pid, 'the lock is this server’s now');
-    assert.equal(fs.readdirSync(folder).filter((f) => f.startsWith(FOLDER_LOCK)).length, 1, 'nothing else of the lock is left');
-    await uploadTo(replaced);
-    await replaced.dispose();
+    // In this process too, while the first holds it.
+    const here = createApp({ dbPath, attachmentsDir: folder });
+    assert.equal(here.store.attachments.busy, true);
+    await here.dispose();
 
-    fs.writeFileSync(path.join(folder, FOLDER_LOCK), `${JSON.stringify({ pid: alive.pid, startedAt: new Date().toISOString() })}\n`);
-    const blocked = createApp({ dbPath });
-    assert.equal(blocked.store.attachments.busy, true, 'another running process holds it');
-    await blocked.dispose();
-    assert.equal(JSON.parse(fs.readFileSync(path.join(folder, FOLDER_LOCK), 'utf8')).pid, alive.pid, 'and keeps it');
+    await first.kill(); // SIGKILL: no release ran
+    const next = await start();
+    assert.deepEqual(await next.open(), { busy: false, folder: 'owned' }, 'the next start takes the lock');
+    await next.stop();
+    const after = createApp({ dbPath, attachmentsDir: folder });
+    assert.equal(after.store.attachments.busy, false, 'and a stop releases it');
+    await uploadTo(after);
+    await after.dispose();
   } finally {
-    alive.kill();
+    await Promise.all(children.map((c) => c.kill()));
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S10 lock: of servers that first start together on a new database, exactly one takes the lock, and the folder id is its', async () => {
+  const data = tempDir('al-att-race-');
+  const consoleError = console.error;
+  console.error = () => {};
+  const children: Array<ReturnType<typeof lockProcess>> = [];
+  try {
+    for (let round = 0; round < 3; round += 1) {
+      const dbPath = path.join(data, `state-${round}.sqlite`);
+      const folder = path.join(data, `files-${round}`);
+      openDatabase(dbPath).close(); // the schema only: no folder id yet
+      const racers = [lockProcess(dbPath, folder), lockProcess(dbPath, folder), lockProcess(dbPath, folder)];
+      children.push(...racers);
+      await Promise.all(racers.map((r) => r.ready));
+      const found = await Promise.all(racers.map((r) => r.open()));
+      assert.equal(found.filter((f) => !f.busy).length, 1, `exactly one holds the lock: ${JSON.stringify(found)}`);
+      assert.equal(found.find((f) => !f.busy)!.folder, 'owned');
+      await Promise.all(racers.map((r) => r.stop()));
+
+      const db = openDatabase(dbPath);
+      const id = new Store(db).getSetting<string | null>(FOLDER_ID_SETTING, null);
+      db.close();
+      assert.ok(id, 'an id is stored');
+      assert.equal(fs.readFileSync(path.join(folder, FOLDER_MARKER), 'utf8').trim(), id, 'the marker holds the stored id');
+      const restarted = createApp({ dbPath, attachmentsDir: folder });
+      assert.equal(restarted.store.attachments.folder, 'owned', 'and the folder is this database’s on the next start');
+      await restarted.dispose();
+    }
+  } finally {
+    await Promise.all(children.map((c) => c.kill()));
     console.error = consoleError;
     fs.rmSync(data, { recursive: true, force: true });
   }
