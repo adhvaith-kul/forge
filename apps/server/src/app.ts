@@ -805,6 +805,7 @@ export function createApp(opts: CreateAppOptions = {}) {
      */
     dispose(): Promise<void> {
       clearInterval(attachmentSweeper);
+      store.attachments.release();
       if (tempAttachmentsDir !== null) fs.rmSync(tempAttachmentsDir, { recursive: true, force: true });
       build.merger.close();
       const stopped = previews.dispose();

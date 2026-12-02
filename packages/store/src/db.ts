@@ -208,7 +208,9 @@ CREATE TABLE IF NOT EXISTS attachments (
   created_at TEXT NOT NULL,
   message_id TEXT,
   position INTEGER,
-  claimed_at TEXT
+  claimed_at TEXT,
+  -- When a browser last said it still holds this upload; an unclaimed one expires counting from this or created_at.
+  kept_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -494,6 +496,7 @@ function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
   ensureColumn(db, 'tasks', 'merge_intent_json', 'merge_intent_json TEXT');
   ensureColumn(db, 'tasks', 'merge_steps_json', 'merge_steps_json TEXT');
   ensureColumn(db, 'inbox_items', 'payload_json', 'payload_json TEXT');
+  ensureColumn(db, 'attachments', 'kept_at', 'kept_at TEXT');
   // Studio pipeline (scope → architecture → design → build).
   ensureColumn(db, 'initiatives', 'phase', "phase TEXT NOT NULL DEFAULT 'scope'");
   ensureColumn(db, 'initiatives', 'has_ui', 'has_ui INTEGER NOT NULL DEFAULT 0');

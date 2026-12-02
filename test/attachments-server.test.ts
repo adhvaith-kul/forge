@@ -1,6 +1,7 @@
 // Server-side rules for attachments: the context check, the model's window and what is sent, ACP usage, serving,
 // the attachments folder, missing bytes, prompt history and pasted text.
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,7 +23,7 @@ import {
   type RuntimeTurnRequest,
 } from '#runtime';
 import { ATTACHMENT_LIMITS, type MessageAttachment, type SideChat, type SideMessageResult, type StudioMessage, type StudioMessageResult } from '#shared';
-import { FOLDER_ID_SETTING, FOLDER_MARKER, STRAY_FILE_AGE_MS, Store, openDatabase } from '#store';
+import { FOLDER_ID_SETTING, FOLDER_LOCK, FOLDER_MARKER, STRAY_FILE_AGE_MS, Store, openDatabase } from '#store';
 import { createApp } from '../apps/server/src/app.ts';
 import { attachmentLoader } from '../packages/studio/src/attachments.ts';
 import { attachmentTokens } from '../packages/studio/src/prompt-budget.ts';
@@ -455,7 +456,7 @@ test('S5 folder: two databases pointed at one folder never delete each other’s
     assert.ok(body.error.endsWith('The attachments folder belongs to another database. Move it or set attachmentsDir.'));
     const pastedRefused = await second.app.request('/api/attachments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'pasted-text', text: 'x' }) });
     assert.equal(pastedRefused.status, 503);
-    assert.deepEqual(fs.readdirSync(shared).sort(), [FOLDER_MARKER, mine].sort(), 'nothing written by the second');
+    assert.deepEqual(fs.readdirSync(shared).sort(), [FOLDER_LOCK, FOLDER_MARKER, mine].sort(), 'nothing written by the second');
 
     // The first still owns it: it still reads and sweeps (its own row, unclaimed and expired, goes with its file).
     assert.equal((await first.app.request(`/api/attachments/${mine}`)).status, 200);
@@ -614,8 +615,325 @@ test('S8 paste: text with U+0000 or a lone surrogate is refused', async () => {
       assert.ok(res.json.error.endsWith("The pasted text contains characters that can't be stored."));
     }
     assert.equal((await s.json('POST', '/api/attachments', { kind: 'pasted-text', text: 'emoji 😀 ok' })).status, 201);
-    assert.deepEqual(fs.readdirSync(s.store.attachments.dir!).length, 2, 'the marker and the one accepted');
+    assert.deepEqual(fs.readdirSync(s.store.attachments.dir!).length, 3, 'the lock, the marker and the one accepted');
   } finally {
+    await s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S9: uploads a browser still holds are kept (POST /api/attachments/keep)
+// ---------------------------------------------------------------------------
+
+test('S9 keep: a kept upload outlives the TTL from its upload, and expires one TTL after its last keep', async () => {
+  const s = setup();
+  try {
+    const ttl = ATTACHMENT_LIMITS.unclaimedTtlMs;
+    const draft = await s.pasted('a draft I still have');
+    const other = await s.pasted('never kept');
+    const uploadedAt = Date.parse(s.store.attachments.get(draft.id)!.createdAt);
+
+    const answer = await s.json<{ kept: string[]; claimed: string[] }>('POST', '/api/attachments/keep', { ids: [draft.id] });
+    assert.equal(answer.status, 200, JSON.stringify(answer.json));
+    assert.deepEqual(answer.json, { kept: [draft.id], claimed: [] });
+
+    const keptAt = uploadedAt + ttl / 2;
+    assert.deepEqual(s.store.attachments.keep([draft.id], keptAt), { kept: [draft.id], claimed: [] });
+    assert.equal(s.store.attachments.get(draft.id)!.keptAt, new Date(keptAt).toISOString());
+    assert.equal(s.store.attachments.sweep(uploadedAt + ttl + 60_000).rows, 1, 'only the upload never kept');
+    assert.equal(s.store.attachments.get(other.id), undefined);
+    assert.ok(s.store.attachments.get(draft.id), 'the kept one outlives a TTL counted from its upload');
+    assert.equal(s.store.attachments.sweep(keptAt + ttl).rows, 0, 'not before one TTL after its last keep');
+    assert.equal(s.store.attachments.sweep(keptAt + ttl + 1).rows, 1);
+    assert.equal(s.store.attachments.get(draft.id), undefined);
+    assert.ok(!fs.existsSync(path.join(s.store.attachments.dir!, draft.id)), 'with its file');
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('S9 keep: ids a message holds are claimed; unknown, missing-file and repeated ids are handled; over 1000 is refused', async () => {
+  const s = setup();
+  try {
+    const sent = await s.pasted('sent');
+    const free = await s.pasted('free');
+    const broken = await s.pasted('broken');
+    fs.rmSync(path.join(s.store.attachments.dir!, broken.id));
+    const message = await s.json<StudioMessageResult>('POST', `/api/initiatives/${s.initiative.id}/messages`, { text: '', targets: ['pm'], attachments: [sent.id] });
+    assert.equal(message.status, 200, JSON.stringify(message.json));
+
+    const unknown = crypto.randomUUID();
+    const answer = await s.json<{ kept: string[]; claimed: string[] }>('POST', '/api/attachments/keep', { ids: [unknown, sent.id, free.id, broken.id, free.id] });
+    assert.equal(answer.status, 200, JSON.stringify(answer.json));
+    assert.deepEqual(answer.json, { kept: [free.id], claimed: [sent.id] }, 'unknown and missing-file ids are left out');
+    assert.equal(s.store.attachments.get(sent.id)!.keptAt, null, 'a claimed one is not kept');
+    assert.equal(s.store.attachments.get(broken.id)!.keptAt, null);
+
+    const many = Array.from({ length: ATTACHMENT_LIMITS.maxKeepIds + 1 }, () => crypto.randomUUID());
+    const refused = await s.json('POST', '/api/attachments/keep', { ids: many });
+    assert.deepEqual([refused.status, refused.json.code], [400, 'INVALID_INPUT']);
+    const most = await s.json('POST', '/api/attachments/keep', { ids: many.slice(1) });
+    assert.equal(most.status, 200, '1000 is allowed');
+    assert.equal((await s.json('POST', '/api/attachments/keep', { ids: ['not-a-uuid'] })).status, 400);
+
+    const foreign = await s.app.request('/api/attachments/keep', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'http://evil.example' },
+      body: JSON.stringify({ ids: [free.id] }),
+    });
+    assert.equal(foreign.status, 403, 'the Origin check applies');
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('S9 keep: a database from before the column gets it, and opening it again changes nothing', () => {
+  const dir = tempDir('al-att-keptat-');
+  try {
+    const dbPath = path.join(dir, 'old.sqlite');
+    const db = openDatabase(dbPath);
+    db.exec('ALTER TABLE attachments DROP COLUMN kept_at');
+    db.close();
+    const reopened = openDatabase(dbPath);
+    const cols = reopened.prepare('PRAGMA table_info(attachments)').all() as Array<{ name: string }>;
+    assert.ok(cols.some((c) => c.name === 'kept_at'));
+    reopened.close();
+    openDatabase(dbPath).close(); // idempotent
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S10: the sweep never deletes a file it cannot vouch for
+// ---------------------------------------------------------------------------
+
+/** Uploads a file through an app and returns its id. */
+async function uploadTo(instance: ReturnType<typeof createApp>, name = 'a.png'): Promise<string> {
+  const form = new FormData();
+  form.append('file', new File([PNG], name));
+  const res = await instance.app.request('/api/attachments', { method: 'POST', body: form });
+  assert.equal(res.status, 201, await res.clone().text());
+  return ((await res.json()) as MessageAttachment).id;
+}
+
+function makeOld(file: string): void {
+  const old = new Date(Date.now() - STRAY_FILE_AGE_MS - 60_000);
+  fs.utimesSync(file, old, old);
+}
+
+test('S10 snapshot: an earlier copy of the database opened against the folder deletes none of the newer files', async () => {
+  const data = tempDir('al-att-snap-');
+  const shared = path.join(data, 'files');
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    const live = createApp({ dbPath: path.join(data, 'live.sqlite'), attachmentsDir: shared });
+    const before = await uploadTo(live);
+    live.db.exec(`VACUUM INTO '${path.join(data, 'snapshot.sqlite')}'`);
+    const newer = await uploadTo(live, 'b.png');
+    makeOld(path.join(shared, newer));
+    await live.dispose();
+
+    const snapshot = createApp({ dbPath: path.join(data, 'snapshot.sqlite'), attachmentsDir: shared });
+    assert.equal(snapshot.store.attachments.folder, 'owned', 'the same marker id');
+    assert.equal(snapshot.store.attachments.busy, false);
+    assert.equal(snapshot.store.attachments.get(newer), undefined, 'the snapshot has no row for the newer upload');
+    assert.deepEqual(snapshot.store.attachments.sweep(Date.now()), { rows: 0, files: 0 });
+    assert.ok(fs.existsSync(path.join(shared, newer)), 'a complete file without a row is kept');
+    assert.ok(fs.existsSync(path.join(shared, before)));
+    await snapshot.dispose();
+
+    // On a marker that names another database, rows still expire, but no file is deleted.
+    fs.writeFileSync(path.join(shared, FOLDER_MARKER), 'someone-else\n');
+    const mismatched = createApp({ dbPath: path.join(data, 'live.sqlite'), attachmentsDir: shared });
+    assert.equal(mismatched.store.attachments.folder, 'foreign');
+    const part = path.join(shared, `${crypto.randomUUID()}.part`);
+    fs.writeFileSync(part, 'x');
+    makeOld(part);
+    assert.deepEqual(mismatched.store.attachments.sweep(Date.now() + ATTACHMENT_LIMITS.unclaimedTtlMs * 2), { rows: 2, files: 0 });
+    for (const file of [before, newer]) assert.ok(fs.existsSync(path.join(shared, file)), 'the files of expired rows are kept');
+    assert.ok(fs.existsSync(part), 'and a .part file too');
+    await mismatched.dispose();
+  } finally {
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S10 lock: a second server sees the folder as busy, refuses uploads, deletes nothing and still reads', async () => {
+  const data = tempDir('al-att-busy-');
+  const errors: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => void errors.push(args);
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const first = createApp({ dbPath });
+    const folder = first.store.attachments.dir!;
+    assert.equal(first.store.attachments.busy, false);
+    const holder = JSON.parse(fs.readFileSync(path.join(folder, FOLDER_LOCK), 'utf8')) as { pid: number; startedAt: string };
+    assert.equal(holder.pid, process.pid);
+    assert.ok(!Number.isNaN(Date.parse(holder.startedAt)));
+    const id = await uploadTo(first);
+    const part = path.join(folder, `${crypto.randomUUID()}.part`);
+    fs.writeFileSync(part, 'x');
+    makeOld(part);
+
+    const second = createApp({ dbPath });
+    assert.equal(second.store.attachments.busy, true);
+    assert.equal(second.store.attachments.folder, 'owned');
+    assert.equal(errors.filter((e) => String(e[0]).includes('Another Assembly Line server is using the attachments folder')).length, 1, 'logged');
+    const form = new FormData();
+    form.append('file', new File([PNG], 'b.png'));
+    const refused = await second.app.request('/api/attachments', { method: 'POST', body: form });
+    const body = (await refused.json()) as { code: string; error: string };
+    assert.deepEqual([refused.status, body.code], [503, 'ATTACHMENTS_FOLDER_BUSY']);
+    assert.ok(body.error.endsWith('Another Assembly Line server is using the attachments folder. Stop it, or set attachmentsDir.'));
+    assert.deepEqual(second.store.attachments.sweep(Date.now() + ATTACHMENT_LIMITS.unclaimedTtlMs * 2), { rows: 0, files: 0 }, 'nothing deleted');
+    assert.ok(second.store.attachments.get(id), 'not even the expired row');
+    assert.ok(fs.existsSync(part));
+    assert.equal((await second.app.request(`/api/attachments/${id}`, { method: 'DELETE' })).status, 503, 'nor a removal');
+    assert.equal((await second.app.request(`/api/attachments/${id}`)).status, 200, 'reading works');
+    await second.dispose();
+    assert.ok(fs.existsSync(path.join(folder, FOLDER_LOCK)), "the busy one leaves the first one's lock");
+
+    await first.dispose();
+    assert.ok(!fs.existsSync(path.join(folder, FOLDER_LOCK)), 'dispose removes the lock');
+    const third = createApp({ dbPath });
+    assert.equal(third.store.attachments.busy, false, 'free once the first stopped');
+    await third.dispose();
+  } finally {
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S10 lock: a lock whose process is gone is replaced; one of a running process is kept', async () => {
+  const data = tempDir('al-att-stale-');
+  const consoleError = console.error;
+  console.error = () => {};
+  const alive = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const folder = path.join(data, 'state.sqlite.attachments');
+    const created = createApp({ dbPath });
+    await created.dispose();
+
+    const dead = spawnSync(process.execPath, ['-e', '']).pid;
+    fs.writeFileSync(path.join(folder, FOLDER_LOCK), `${JSON.stringify({ pid: dead, startedAt: new Date(0).toISOString() })}\n`);
+    const replaced = createApp({ dbPath });
+    assert.equal(replaced.store.attachments.busy, false);
+    const holder = JSON.parse(fs.readFileSync(path.join(folder, FOLDER_LOCK), 'utf8')) as { pid: number };
+    assert.equal(holder.pid, process.pid, 'the lock is this server’s now');
+    assert.equal(fs.readdirSync(folder).filter((f) => f.startsWith(FOLDER_LOCK)).length, 1, 'nothing else of the lock is left');
+    await uploadTo(replaced);
+    await replaced.dispose();
+
+    fs.writeFileSync(path.join(folder, FOLDER_LOCK), `${JSON.stringify({ pid: alive.pid, startedAt: new Date().toISOString() })}\n`);
+    const blocked = createApp({ dbPath });
+    assert.equal(blocked.store.attachments.busy, true, 'another running process holds it');
+    await blocked.dispose();
+    assert.equal(JSON.parse(fs.readFileSync(path.join(folder, FOLDER_LOCK), 'utf8')).pid, alive.pid, 'and keeps it');
+  } finally {
+    alive.kill();
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S11: the model a message was checked against is the one that answers it
+// ---------------------------------------------------------------------------
+
+/** The real registry's model knowledge; each turn waits until it is let go, and records what it was asked. */
+function gatedRegistry() {
+  const inner = new DefaultRuntimeRegistry();
+  const turns: RuntimeTurnRequest[] = [];
+  const waiting: Array<() => void> = [];
+  let started: () => void = () => {};
+  const runtime: RuntimeRegistry = {
+    detectProviders: (k) => inner.detectProviders(k),
+    familyOf: (p) => inner.familyOf(p),
+    tierOf: (p) => inner.tierOf(p),
+    contextWindowOf: (p, m) => inner.contextWindowOf(p, m),
+    modelInputOf: (p, m) => inner.modelInputOf(p, m),
+    runTurn: async (req) => {
+      turns.push(req);
+      started();
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      return { text: 'ok', provider: req.provider, model: req.model, tier: 'owned', family: 'openai', usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 }, toolCalls: [], durationMs: 0 };
+    },
+  };
+  /** Resolves once `n` turns have started. */
+  const startedCount = (n: number) =>
+    new Promise<void>((resolve) => {
+      const check = () => (turns.length >= n ? resolve() : (started = check));
+      check();
+    });
+  const letGo = () => waiting.splice(0).forEach((go) => go());
+  return { runtime, turns, startedCount, letGo };
+}
+
+const BIG = { provider: 'pi-openai', model: 'gpt-5' } as const;
+const SMALL = { provider: 'pi-openai', model: 'gpt-4' } as const;
+
+test('S11 studio: a recipient whose model changes while an earlier one answers still answers with the model checked', async () => {
+  const gate = gatedRegistry();
+  const s = setup({ runtime: gate.runtime }, { roles: { pm: BIG, architect: BIG } });
+  try {
+    // ~6,600 tokens: fits gpt-5, not gpt-4 (8,192).
+    const long = await s.pasted('x'.repeat(25_000));
+    const sending = s.studio.sendMessage({ initiativeId: s.initiative.id, text: 'read', targets: ['pm', 'architect'], attachments: [long.id] });
+    await gate.startedCount(1);
+    s.store.updateProject(s.project.id, { settings: { roles: { pm: BIG, architect: SMALL } } });
+    gate.letGo();
+    // Before the fix, the second reply failed without a model call.
+    await Promise.race([gate.startedCount(2), sending]);
+    gate.letGo();
+    const result = await sending;
+    assert.equal(result.failed, null, JSON.stringify(result.failed));
+    assert.equal(result.replies.length, 2);
+    assert.deepEqual(gate.turns.map((t) => t.model), ['gpt-5', 'gpt-5'], 'the second reply uses the model it was checked against');
+    const session = s.store.findSession(s.project.id, 'initiative', s.initiative.id, 'studio:architect')!;
+    assert.equal(session.model, 'gpt-5');
+    assert.equal(session.modelWindow, s.instance.runtime.contextWindowOf!('pi-openai', 'gpt-5'));
+
+    // The next message is checked against the model set now.
+    const next = await s.pasted('y'.repeat(25_000));
+    await assert.rejects(
+      s.studio.sendMessage({ initiativeId: s.initiative.id, text: 'again', targets: ['architect'], attachments: [next.id] }),
+      { code: 'MESSAGE_TOO_LONG' },
+    );
+  } finally {
+    gate.letGo();
+    await s.cleanup();
+  }
+});
+
+test('S11 busy: a competing request refused as busy has changed no session', async () => {
+  const gate = gatedRegistry();
+  const s = setup({ runtime: gate.runtime }, { roles: { pm: BIG, architect: BIG } });
+  try {
+    const sending = s.studio.sendMessage({ initiativeId: s.initiative.id, text: 'first', targets: ['pm'] });
+    await gate.startedCount(1);
+    const session = s.store.findSession(s.project.id, 'initiative', s.initiative.id, 'studio:pm')!;
+    // A settings change the competing request would apply to the session, were it to get that far.
+    s.store.updateProject(s.project.id, { settings: { roles: { pm: SMALL, architect: BIG } } });
+    await assert.rejects(s.studio.sendMessage({ initiativeId: s.initiative.id, text: 'second', targets: ['pm'] }), { code: 'AUTHOR_BUSY' });
+    assert.deepEqual(s.store.getSession(session.id), session, 'the session is as it was');
+
+    const chat = s.studio.createSideChat(s.initiative.id, 'architect');
+    const asking = s.studio.sendSideMessage({ sideChatId: chat.id, text: 'side question' });
+    await gate.startedCount(2);
+    const side = s.store.findSession(s.project.id, 'side_chat', chat.id, 'side:architect')!;
+    s.store.updateProject(s.project.id, { settings: { roles: { pm: SMALL, architect: SMALL } } });
+    await assert.rejects(s.studio.sendSideMessage({ sideChatId: chat.id, text: 'another' }), { code: 'AUTHOR_BUSY' });
+    assert.deepEqual(s.store.getSession(side.id), side, 'nor the side chat’s');
+    gate.letGo();
+    assert.equal((await sending).failed, null);
+    assert.equal((await asking).failed, null);
+  } finally {
+    gate.letGo();
     await s.cleanup();
   }
 });
