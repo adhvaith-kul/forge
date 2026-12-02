@@ -1,7 +1,42 @@
-import { getModel, getModels, streamSimple, type Context, type Message, type Tool } from '@mariozechner/pi-ai';
+import { getModel, getModels, streamSimple, type Api, type Context, type ImageContent, type Message, type Model, type TextContent, type Tool } from '@mariozechner/pi-ai';
 import { LIMITS, assert, type ProviderKind } from '#shared';
 import { PI_AI_PROVIDERS, familyOfProvider } from './drivers.ts';
-import type { AgentRuntime, RuntimeTurnRequest, RuntimeTurnResult, TurnUsage } from './types.ts';
+import { attachmentNotes } from './attachment-notes.ts';
+import type { AgentRuntime, RuntimeMessage, RuntimeTurnRequest, RuntimeTurnResult, TurnUsage } from './types.ts';
+
+/**
+ * The call's messages as pi-ai takes them. A user message is its text, then one block per attachment in order: an
+ * image as itself when the model reads images (else a note saying it cannot), a text inside `<attachment>`, a PDF as a
+ * note (only text and images are given to these models).
+ */
+export function toPiMessages(messages: readonly RuntimeMessage[], model: Pick<Model<Api>, 'id' | 'input' | 'api' | 'provider'>): Message[] {
+  const readsImages = model.input.includes('image');
+  return messages.map((m): Message => {
+    if (m.role === 'user') {
+      const content: Array<TextContent | ImageContent> = [{ type: 'text', text: m.content }];
+      for (const a of m.attachments ?? []) {
+        if (a.kind === 'image') {
+          content.push(readsImages ? { type: 'image', data: a.data, mimeType: a.mimeType } : { type: 'text', text: attachmentNotes.imageUnreadable(a.name, model.id) });
+        } else if (a.kind === 'text') {
+          content.push({ type: 'text', text: attachmentNotes.textBlock(a) });
+        } else {
+          content.push({ type: 'text', text: attachmentNotes.pdfUnreadable(a) });
+        }
+      }
+      return { role: 'user', content, timestamp: Date.now() };
+    }
+    return {
+      role: 'assistant',
+      content: [{ type: 'text', text: m.content }],
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: 'stop',
+      timestamp: Date.now(),
+    };
+  });
+}
 
 /**
  * Tier 1 Runtime: Owned message array powered by @mariozechner/pi-ai.
@@ -42,20 +77,7 @@ export class PiAiRuntime implements AgentRuntime {
       parameters: t.parameters as unknown as Tool['parameters'],
     }));
 
-    const messages: Message[] = req.messages.map((m) =>
-      m.role === 'user'
-        ? { role: 'user', content: [{ type: 'text', text: m.content }], timestamp: Date.now() }
-        : {
-            role: 'assistant',
-            content: [{ type: 'text', text: m.content }],
-            api: model.api,
-            provider: model.provider,
-            model: model.id,
-            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-            stopReason: 'stop',
-            timestamp: Date.now(),
-          },
-    );
+    const messages: Message[] = toPiMessages(req.messages, model);
 
     const usage: TurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 };
     const toolCalls: RuntimeTurnResult['toolCalls'] = [];

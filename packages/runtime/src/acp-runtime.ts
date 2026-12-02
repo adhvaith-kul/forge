@@ -1,19 +1,23 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
+import { pathToFileURL } from 'node:url';
 import {
   client,
   ndJsonStream,
   PROTOCOL_VERSION,
   type AgentApp,
+  type ContentBlock,
   type InitializeResponse,
   type McpServer,
   type PermissionOption,
+  type PromptCapabilities,
   type SessionNotification,
   type Stream,
   type ToolKind,
 } from '@agentclientprotocol/sdk';
 import { assert, type ProviderKind } from '#shared';
 import { ACP_DRIVERS, familyOfProvider } from './drivers.ts';
+import { attachmentNotes } from './attachment-notes.ts';
 import type { AgentRuntime, PermissionPolicy, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
 
 /** Hard upper bound on one ACP turn when the caller sets no `timeoutMs` (TigerStyle: nothing unbounded). */
@@ -109,15 +113,50 @@ export function chooseResumeMode(externalSessionId: string | undefined, init: In
   return 'new';
 }
 
+/** What a turn sends: all of `messages`, or to a resumed session (which holds the rest) what it has not seen. */
+function sentMessages(req: RuntimeTurnRequest, resumed: boolean) {
+  return resumed ? (req.resumeMessages ?? req.messages) : req.messages;
+}
+
 function buildPrompt(req: RuntimeTurnRequest, resumed: boolean): string {
   // A resumed session already holds the instructions and prior turns: it gets only what it has not seen.
-  const messages = resumed ? (req.resumeMessages ?? req.messages) : req.messages;
+  const messages = sentMessages(req, resumed);
   return [
     !resumed && req.systemPrompt ? `<instructions>\n${req.systemPrompt}\n</instructions>` : '',
     ...messages.map((m) => `[${m.role.toUpperCase()}]:\n${m.content}`),
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+/**
+ * A turn's `session/prompt` content: the transcript as one text block, then a block for each attachment of the messages
+ * sent, in order. By what the agent said it takes (`initialize`): an image as itself, else a note that it cannot read
+ * images; a text as an embedded resource, else inside `<attachment>`; a PDF always as a resource link (ACP baseline).
+ */
+export function promptBlocks(req: RuntimeTurnRequest, resumed: boolean, promptCapabilities: PromptCapabilities | undefined): ContentBlock[] {
+  const blocks: ContentBlock[] = [{ type: 'text', text: buildPrompt(req, resumed) }];
+  for (const message of sentMessages(req, resumed)) {
+    for (const a of message.attachments ?? []) {
+      const uri = pathToFileURL(a.path).href;
+      if (a.kind === 'image') {
+        blocks.push(
+          promptCapabilities?.image
+            ? { type: 'image', data: a.data, mimeType: a.mimeType }
+            : { type: 'text', text: attachmentNotes.imageUnreadable(a.name, req.model) },
+        );
+      } else if (a.kind === 'text') {
+        blocks.push(
+          promptCapabilities?.embeddedContext
+            ? { type: 'resource', resource: { uri, mimeType: a.mimeType, text: a.text } }
+            : { type: 'text', text: attachmentNotes.textBlock(a) },
+        );
+      } else {
+        blocks.push({ type: 'resource_link', uri, name: a.name, mimeType: a.mimeType, size: a.sizeBytes });
+      }
+    }
+  }
+  return blocks;
 }
 
 /**
@@ -195,8 +234,9 @@ export async function runAcpClientTurn(
       id = created.sessionId;
       activeSessionId = id;
     }
-    prompt = buildPrompt(req, mode !== 'new');
-    const res = await agent.request('session/prompt', { sessionId: id, prompt: [{ type: 'text', text: prompt }] });
+    const blocks = promptBlocks(req, mode !== 'new', init.agentCapabilities?.promptCapabilities);
+    prompt = blocks[0]!.type === 'text' ? blocks[0]!.text : '';
+    const res = await agent.request('session/prompt', { sessionId: id, prompt: blocks });
     // An aborted or refused turn is a failure, never a successful (possibly partial) answer.
     assert(
       res.stopReason !== 'cancelled' && res.stopReason !== 'refusal',
