@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { MergeIntent, MergeStep } from './merge.ts';
+import { MessageAttachmentIdsSchema, type MessageAttachment } from './attachments.ts';
 import { PreviewSettingsSchema, type PreviewInfo } from './preview.ts';
 import type { SideChatMessage, SideTurn } from './sideChats.ts';
 import type { TaskEvent } from './taskEvents.ts';
@@ -255,14 +256,19 @@ export const RailUpdateMetaSchema = z.object({
 });
 export type RailUpdateMeta = z.infer<typeof RailUpdateMetaSchema>;
 
-/** `POST /api/initiatives/:id/messages`. Sending the same `clientId` again never stores the message twice. */
+/**
+ * `POST /api/initiatives/:id/messages`. Sending the same `clientId` again never stores the message twice. A message
+ * has text, attachments (ids from `POST /api/attachments`), or both.
+ */
 export const StudioMessageInputSchema = z
   .object({
-    text: z.string().trim().min(1).max(20_000),
+    text: z.string().trim().max(20_000),
     targets: z.array(z.enum(['pm', 'architect', 'designer'])).max(3).optional(),
     clientId: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+    attachments: MessageAttachmentIdsSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((m) => m.text !== '' || (m.attachments?.length ?? 0) > 0, { message: 'Write a message or attach something', path: ['text'] });
 export type StudioMessageInput = z.infer<typeof StudioMessageInputSchema>;
 
 /** The message is stored; `failed` says which reply could not be given. Repeating the request gives the missing ones. */
@@ -284,6 +290,8 @@ export interface StudioMessage {
   provider: string | null;
   model: string | null;
   text: string;
+  /** What was sent with it, in order; absent when nothing was. */
+  attachments?: MessageAttachment[];
   meta: Record<string, unknown>;
   createdAt: string;
 }
