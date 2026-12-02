@@ -222,6 +222,26 @@ test('an upload reports its progress, and becomes the attachment the server keep
   assert.deepEqual(b.stored('t1'), [served(1, { name: 'a.md', sizeBytes: 100 })], 'exactly its fields');
 });
 
+test('attachments keep the order they were added in, whichever upload finishes first; so does a reload', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addFiles('t1', [fileLike('first.md', 'text/markdown', 10)]);
+  b.later();
+  w.addFiles('t1', [fileLike('second.md', 'text/markdown', 10)]);
+  b.later();
+  w.addFiles('t1', [fileLike('third.md', 'text/markdown', 10)]);
+  const [one, two, three] = b.uploads;
+  await three!.done(served(3, { name: 'third.md', sizeBytes: 10 }));
+  b.later();
+  await one!.done(served(1, { name: 'first.md', sizeBytes: 10 }));
+  assert.deepEqual(w.get('t1').map((i) => i.name), ['first.md', 'second.md', 'third.md'], 'one still uploading keeps its place');
+  b.later();
+  await two!.done(served(2, { name: 'second.md', sizeBytes: 10 }));
+  assert.deepEqual(w.get('t1').map((i) => i.name), ['first.md', 'second.md', 'third.md']);
+  assert.deepEqual(b.stored('t1')!.map((a) => a.name), ['first.md', 'second.md', 'third.md']);
+  assert.deepEqual(b.open().get('t1').map((i) => i.name), ['first.md', 'second.md', 'third.md'], 'and after a reload');
+});
+
 test('removing stops an upload; only one the server has is deleted there', async () => {
   const b = browser();
   const w = b.open();
