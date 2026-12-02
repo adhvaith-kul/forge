@@ -932,9 +932,10 @@ function lockProcess(dbPath: string, folder: string, retryMs?: number) {
   return fixtureProcess(LOCK_FIXTURE, retryMs === undefined ? [dbPath, folder] : [dbPath, folder, String(retryMs)]);
 }
 
-/** A whole server in its own process (fixtures/attachment-app.ts). */
-function appProcess(dbPath: string, retryMs?: number) {
-  return fixtureProcess(APP_FIXTURE, retryMs === undefined ? [dbPath] : [dbPath, String(retryMs)]);
+/** A whole server in its own process (fixtures/attachment-app.ts); its attachments folder is `folder` when given. */
+function appProcess(dbPath: string, retryMs?: number, folder?: string) {
+  const args = [dbPath, retryMs === undefined ? '' : String(retryMs)];
+  return fixtureProcess(APP_FIXTURE, folder === undefined ? args : [...args, folder]);
 }
 
 test('S10 lock: the folder lock is held by a process; another is read-only until it ends, however it ends', async () => {
@@ -1179,7 +1180,10 @@ test('S12 start: a start that fails gives the lock back, so the next one takes i
     const dbPath = path.join(data, 'state.sqlite');
     const folder = path.join(data, 'files');
     fs.mkdirSync(path.join(folder, FOLDER_MARKER), { recursive: true }); // a directory where the marker goes
-    assert.throws(() => createApp({ dbPath, attachmentsDir: folder }), (err: NodeJS.ErrnoException) => err.code === 'EISDIR');
+    assert.throws(
+      () => createApp({ dbPath, attachmentsDir: folder }),
+      (err: Error & { code?: string; cause?: NodeJS.ErrnoException }) => err.code === 'ATTACHMENTS_FOLDER_MARKER' && err.cause?.code === 'EISDIR',
+    );
     fs.rmdirSync(path.join(folder, FOLDER_MARKER));
     const retry = createApp({ dbPath, attachmentsDir: folder });
     assert.equal(retry.store.attachments.busy, false, 'the retry gets the lock');
@@ -1414,6 +1418,308 @@ test('S11 busy: a competing request refused as busy has changed no session', asy
     assert.equal((await asking).failed, null);
   } finally {
     gate.letGo();
+    await s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S13: a foreign database never keeps the folder's lock
+// ---------------------------------------------------------------------------
+
+const MISMATCH_LOG = 'The attachments folder belongs to another database';
+
+test('S13 mismatch: a foreign server waiting on the owner’s folder never takes its lock; the owner restarts and owns it', async () => {
+  const data = tempDir('al-att-foreign-wait-');
+  const children: Array<ReturnType<typeof fixtureProcess>> = [];
+  try {
+    const dbA = path.join(data, 'a.sqlite');
+    const folder = path.join(data, 'a.sqlite.attachments');
+    const owner = appProcess(dbA);
+    children.push(owner);
+    await owner.ready;
+    assert.deepEqual(await owner.open(), { busy: false, folder: 'owned' });
+
+    const foreign = appProcess(path.join(data, 'b.sqlite'), 100, folder);
+    children.push(foreign);
+    await foreign.ready;
+    assert.deepEqual(await foreign.open(), { busy: true, folder: 'foreign' });
+
+    await owner.stop(); // disposes: the lock is free
+    assert.equal(owner.exitCode(), 0, owner.stderr());
+    await sleep(1_000); // the foreign server would have tried the lock several times by now
+
+    const restarted = appProcess(dbA);
+    children.push(restarted);
+    await restarted.ready;
+    assert.deepEqual(await restarted.open(), { busy: false, folder: 'owned' }, 'the owner holds the lock again');
+    restarted.send('upload');
+    assert.equal(await restarted.next(), 'upload 201');
+
+    assert.equal(foreign.logs.filter((l) => l.includes(OWNER_LOG)).length, 0, 'the foreign server never took the folder');
+    assert.equal(foreign.stderr().split(MISMATCH_LOG).length - 1, 1, 'it logged the mismatch once');
+    await Promise.all([foreign.stop(), restarted.stop()]);
+    assert.equal(foreign.exitCode(), 0, foreign.stderr());
+    assert.equal(restarted.exitCode(), 0, restarted.stderr());
+  } finally {
+    await Promise.all(children.map((c) => c.kill()));
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S13 mismatch: a foreign server that takes the free lock at its start gives it back at once', async () => {
+  const data = tempDir('al-att-foreign-start-');
+  const children: Array<ReturnType<typeof fixtureProcess>> = [];
+  try {
+    const dbA = path.join(data, 'a.sqlite');
+    const folder = path.join(data, 'files');
+    openDatabase(dbA).close();
+    const first = lockProcess(dbA, folder);
+    children.push(first);
+    await first.ready;
+    assert.deepEqual(await first.open(), { busy: false, folder: 'owned' });
+    await first.stop();
+
+    const dbB = path.join(data, 'b.sqlite');
+    openDatabase(dbB).close();
+    const foreign = lockProcess(dbB, folder, 100);
+    children.push(foreign);
+    await foreign.ready;
+    assert.deepEqual(await foreign.open(), { busy: true, folder: 'foreign' }, 'it gave the lock back');
+
+    const owner = lockProcess(dbA, folder);
+    children.push(owner);
+    await owner.ready;
+    assert.deepEqual(await owner.open(), { busy: false, folder: 'owned' }, 'the owner takes it while the foreign server runs');
+    assert.equal(foreign.stderr().split(MISMATCH_LOG).length - 1, 1, 'logged once');
+    await Promise.all([foreign.stop(), owner.stop()]);
+  } finally {
+    await Promise.all(children.map((c) => c.kill()));
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S13 mismatch: a foreign server that takes the lock on a retry gives it back at once and stops trying', async () => {
+  const data = tempDir('al-att-foreign-retry-');
+  const children: Array<ReturnType<typeof fixtureProcess>> = [];
+  let holder: DatabaseSync | null = null;
+  try {
+    const dbA = path.join(data, 'a.sqlite');
+    const folder = path.join(data, 'files');
+    openDatabase(dbA).close();
+    const first = lockProcess(dbA, folder);
+    children.push(first);
+    await first.ready;
+    assert.deepEqual(await first.open(), { busy: false, folder: 'owned' });
+    await first.stop();
+    const marker = path.join(folder, FOLDER_MARKER);
+    const markerText = fs.readFileSync(marker, 'utf8');
+    fs.rmSync(marker); // put back below: the foreign server starts before the owner's marker is there
+
+    holder = new DatabaseSync(path.join(folder, FOLDER_LOCK));
+    holder.exec('BEGIN EXCLUSIVE');
+    const dbB = path.join(data, 'b.sqlite');
+    openDatabase(dbB).close();
+    const foreign = lockProcess(dbB, folder, 100);
+    children.push(foreign);
+    await foreign.ready;
+    assert.deepEqual(await foreign.open(), { busy: true, folder: 'foreign' }, 'without the lock it cannot tell yet, and keeps trying');
+    assert.equal(foreign.stderr().split(MISMATCH_LOG).length - 1, 0);
+
+    fs.writeFileSync(marker, markerText);
+    holder.exec('COMMIT');
+    holder.close();
+    holder = null;
+    await until(() => foreign.stderr().includes(MISMATCH_LOG), 5_000, 'the foreign server took the lock and found the mismatch');
+
+    const owner = lockProcess(dbA, folder);
+    children.push(owner);
+    await owner.ready;
+    assert.deepEqual(await owner.open(), { busy: false, folder: 'owned' }, 'the lock was given back');
+    await sleep(500);
+    assert.equal(foreign.stderr().split(MISMATCH_LOG).length - 1, 1, 'logged once');
+    assert.equal(foreign.logs.filter((l) => l.includes(OWNER_LOG)).length, 0, 'never the folder’s user');
+    await owner.stop();
+    await sleep(500); // the foreign server tries no more: the lock stays free
+    const again = lockProcess(dbA, folder);
+    children.push(again);
+    await again.ready;
+    assert.deepEqual(await again.open(), { busy: false, folder: 'owned' });
+    await Promise.all([foreign.stop(), again.stop()]);
+  } finally {
+    holder?.close();
+    await Promise.all(children.map((c) => c.kill()));
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S14: a start that fails holds nothing, and a marker that cannot be read is never replaced
+// ---------------------------------------------------------------------------
+
+test('S14 start: a start that fails after the store is built gives the lock back, so a retry in this process takes it', async () => {
+  const data = tempDir('al-att-latefail-');
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    assert.throws(() => createApp({ dbPath, allowedOrigins: ['not an origin'] }), /Allowed origin "not an origin"/);
+    const retry = createApp({ dbPath });
+    try {
+      assert.equal(retry.store.attachments.busy, false, 'the retry gets the lock');
+      assert.equal(retry.store.attachments.folder, 'owned');
+      await uploadTo(retry);
+    } finally {
+      await retry.dispose();
+    }
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S14 start: a marker that cannot be read stops the start and is left as it is', { skip: process.getuid?.() === 0 ? 'root reads any file' : false }, async () => {
+  const data = tempDir('al-att-unreadable-');
+  const consoleError = console.error;
+  console.error = () => {};
+  const marker = () => path.join(data, 'state.sqlite.attachments', FOLDER_MARKER);
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const first = createApp({ dbPath });
+    const id = first.store.getSetting<string | null>(FOLDER_ID_SETTING, null);
+    await first.dispose();
+    fs.chmodSync(marker(), 0o000);
+    assert.throws(
+      () => createApp({ dbPath }),
+      (err: Error & { code?: string }) => err.code === 'ATTACHMENTS_FOLDER_MARKER' && err.message.includes('(EACCES)'),
+    );
+    fs.chmodSync(marker(), 0o600);
+    assert.equal(fs.readFileSync(marker(), 'utf8'), `${id}\n`, 'the marker is not replaced');
+    const retry = createApp({ dbPath });
+    assert.equal(retry.store.attachments.busy, false, 'the failed start gave the lock back');
+    assert.equal(retry.store.attachments.folder, 'owned');
+    await retry.dispose();
+  } finally {
+    if (fs.existsSync(marker())) fs.chmodSync(marker(), 0o600);
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S15: stopping waits for a message that began claiming before it
+// ---------------------------------------------------------------------------
+
+/** A request body sent in two parts: `head` at once, `tail` once `finish()` is called. */
+function heldBody(head: string, tail: string) {
+  let reading!: () => void;
+  const started = new Promise<void>((resolve) => (reading = resolve));
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => (finish = resolve));
+  let step = 0;
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        if (step++ === 0) {
+          controller.enqueue(utf8(head));
+          reading();
+          return;
+        }
+        await finished;
+        controller.enqueue(utf8(tail));
+        controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { body, started, finish };
+}
+
+test('S15 drain: a message with attachments whose body is still arriving when dispose() starts claims them; then the lock is given up', async () => {
+  const data = tempDir('al-att-msgdrain-');
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    const dbPath = path.join(data, 'state.sqlite');
+    const a = createApp({ dbPath });
+    addInitiative(a, data);
+    const [initiative] = a.store.listProjects().flatMap((p) => a.store.listInitiatives(p.id));
+    const chat = a.studio.createSideChat(initiative!.id, 'architect');
+    const held = await uploadTo(a, 'held.png');
+    const late = await uploadTo(a, 'late.png');
+    const url = `/api/initiatives/${initiative!.id}/messages`;
+    const post = (to: string, body: unknown) => a.app.request(to, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+    const { body, started, finish } = heldBody('{"text":"see this","targets":["pm"],"attachments":["', `${held}"]}`);
+    const slow = a.app.request(url, { method: 'POST', body, headers: { 'Content-Type': 'application/json' }, duplex: 'half' } as RequestInit);
+    await started; // it arrived, and its body is being read
+
+    let disposed = false;
+    const disposing = a.dispose().then(() => void (disposed = true));
+    assert.deepEqual(await answer(await post(url, { text: 'late', targets: ['pm'], attachments: [late] })), [503, 'ATTACHMENTS_FOLDER_BUSY'], 'a message with attachments that arrives now is refused');
+    assert.deepEqual(
+      await answer(await post(`/api/side-chats/${chat.id}/messages`, { text: 'late', attachments: [late] })),
+      [503, 'ATTACHMENTS_FOLDER_BUSY'],
+      'so is a side chat’s',
+    );
+    const plain = await post(url, { text: 'no files', targets: ['pm'] });
+    assert.equal(plain.status, 200, 'a message without attachments is not refused');
+    const plainSide = await post(`/api/side-chats/${chat.id}/messages`, { text: 'no files' });
+    assert.equal(plainSide.status, 200, 'nor a side chat’s');
+    await sleep(100);
+    assert.equal(disposed, false, 'dispose waits for the message under way');
+    assert.equal(a.store.attachments.busy, false, 'and still holds the lock');
+
+    finish();
+    const res = await slow;
+    assert.equal(res.status, 200, await res.clone().text());
+    const { userMessage } = (await res.json()) as StudioMessageResult;
+    assert.deepEqual(userMessage.attachments?.map((x) => x.id), [held], 'it claimed its attachment');
+    await disposing;
+    assert.equal(a.store.attachments.busy, true, 'the lock is given up once the claim is done');
+    assert.equal(a.store.attachments.get(late)!.messageId, null, 'the refused ones claimed nothing');
+
+    const b = createApp({ dbPath });
+    try {
+      assert.equal(b.store.attachments.busy, false, 'the next server takes the lock');
+      assert.equal(b.store.attachments.get(held)!.messageId, userMessage.id);
+    } finally {
+      await b.dispose();
+    }
+  } finally {
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S16: a refused send names the attachments that caused it
+// ---------------------------------------------------------------------------
+
+test('S16 refusal: ATTACHMENT_IN_USE and ATTACHMENT_GONE carry the ids that caused them', async () => {
+  const s = setup();
+  try {
+    const url = `/api/initiatives/${s.initiative.id}/messages`;
+    const taken = await s.uploaded('taken.png', PNG);
+    const taken2 = await s.uploaded('taken2.png', PNG);
+    const free = await s.uploaded('free.png', PNG);
+    const missing = await s.uploaded('missing.png', PNG);
+    fs.rmSync(s.store.attachments.pathOf(missing.id));
+    const unknown = crypto.randomUUID();
+    const sent = await s.json('POST', url, { text: 'first', targets: ['pm'], attachments: [taken.id, taken2.id] });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+
+    type Refusal = { attachmentIds: string[] };
+    const inUse = await s.json<Refusal>('POST', url, { text: 'again', targets: ['pm'], attachments: [free.id, taken.id, unknown, taken2.id] });
+    assert.deepEqual([inUse.status, inUse.json.code], [409, 'ATTACHMENT_IN_USE']);
+    assert.deepEqual(inUse.json.attachmentIds, [taken.id, taken2.id], 'every id taken by another message');
+    assert.ok(inUse.json.error.length > 0);
+
+    const gone = await s.json<Refusal>('POST', url, { text: 'gone', targets: ['pm'], attachments: [unknown, free.id, missing.id, taken.id] });
+    assert.deepEqual([gone.status, gone.json.code], [409, 'ATTACHMENT_GONE']);
+    assert.deepEqual(gone.json.attachmentIds, [unknown, missing.id], 'every id the server no longer has');
+
+    const chat = (await s.json<{ sideChat: SideChat }>('POST', `/api/initiatives/${s.initiative.id}/side-chats`, { role: 'architect' })).json.sideChat;
+    const side = await s.json<Refusal>('POST', `/api/side-chats/${chat.id}/messages`, { text: 'side', attachments: [taken.id] });
+    assert.deepEqual([side.status, side.json.code, side.json.attachmentIds], [409, 'ATTACHMENT_IN_USE', [taken.id]], 'a side chat’s too');
+    assert.equal(s.store.attachments.get(free.id)!.messageId, null, 'nothing was claimed by a refused send');
+  } finally {
     await s.cleanup();
   }
 });
