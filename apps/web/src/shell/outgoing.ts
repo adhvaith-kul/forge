@@ -1,4 +1,6 @@
-import type { StudioMessage } from '#shared';
+import { attachmentBlockReason } from '@chassis/chat/attachments';
+import type { MessageAttachment, StudioMessage } from '#shared';
+import { composerAttachments, type ComposerAttachments } from './composerAttachments.ts';
 import {
   composerDrafts,
   isClientId,
@@ -12,6 +14,7 @@ import {
   type ThreadHome,
 } from './composerDrafts.ts';
 import { createEmitter } from './emitter.ts';
+import { parseAttachments, sameAttachmentIds } from './messageAttachments.ts';
 import type { OutgoingMessage } from './studioRequests.ts';
 import { createRecords, type RecordStorage } from './unsentRecords.ts';
 
@@ -36,16 +39,30 @@ export const OLD_OUTGOING_KEY = 'al.outgoing.v1';
 const MAX_OUTGOING = 50;
 const OLD_VERSION = 1;
 
-/** A stored message; null when it is not exactly that shape. */
+/** A stored message; null when it is not exactly that shape. It has text, attachments, or both. */
 export function parseEntry(value: unknown): OutgoingEntry | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { threadId, clientId, text, targets, at, home, gone, was } = value as Record<string, unknown>;
+  const { threadId, clientId, text, targets, at, home, gone, was, attachments } = value as Record<string, unknown>;
   const recipients = readTargets(targets);
   const belongs = readHome(home);
+  const sent = attachments === undefined ? [] : parseAttachments(attachments);
   if (typeof threadId !== 'string' || threadId === '' || !isClientId(clientId) || typeof at !== 'string') return null;
-  if (typeof text !== 'string' || text === '' || recipients === null || belongs === null || (gone !== undefined && gone !== true)) return null;
+  // Present only when there is something.
+  if (sent === null || (attachments !== undefined && sent.length === 0)) return null;
+  if (typeof text !== 'string' || (text === '' && sent.length === 0) || recipients === null || belongs === null || (gone !== undefined && gone !== true))
+    return null;
   if (was !== undefined && !isClientId(was)) return null;
-  return { threadId, clientId, text, targets: recipients, at, ...(belongs ? { home: belongs } : {}), ...(gone ? { gone } : {}), ...(was ? { was } : {}) };
+  return {
+    threadId,
+    clientId,
+    text,
+    targets: recipients,
+    ...(sent.length > 0 ? { attachments: sent } : {}),
+    at,
+    ...(belongs ? { home: belongs } : {}),
+    ...(gone ? { gone } : {}),
+    ...(was ? { was } : {}),
+  };
 }
 
 /** The messages of an earlier build; anything that is not exactly its version and shape is dropped. */
@@ -71,20 +88,30 @@ export function parseOldOutgoing(raw: string | null): OutgoingEntry[] {
 const byTime = (a: OutgoingEntry, b: OutgoingEntry) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-function sameMessage(entry: OutgoingMessage, text: string, targets: readonly ComposerTarget[] | null): boolean {
-  return entry.text === text && (targets === null || sameTargets(entry.targets, targets));
+/** What a message says: its text, who it is for (null: not known), and what is sent with it. */
+interface Said {
+  readonly text: string;
+  readonly targets: readonly ComposerTarget[] | null;
+  readonly attachments?: readonly { readonly id: string }[] | undefined;
+}
+
+/** The same text for the same people, with the same attachments in the same order. */
+function sameMessage(entry: OutgoingMessage, said: Said): boolean {
+  return (
+    entry.text === said.text && (said.targets === null || sameTargets(entry.targets, said.targets)) && sameAttachmentIds(entry.attachments, said.attachments)
+  );
 }
 
 /** Whether `message`, as it was sent, is this entry (which may have another id by now). */
 export function isEntry(entry: OutgoingEntry, message: OutgoingMessage): boolean {
-  return (entry.clientId === message.clientId || entry.was === message.clientId) && sameMessage(entry, message.text, message.targets);
+  return (entry.clientId === message.clientId || entry.was === message.clientId) && sameMessage(entry, message);
 }
 
 /**
  * Outgoing messages of every thread, oldest first, shared by all windows of a browser. Nothing here is ever sent
  * by itself: a message leaves by being stored, or by what the user does with it. Pure (no React/DOM).
  */
-export function createOutgoing(drafts: ComposerDrafts) {
+export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAttachments) {
   /** By the name of its record, in the order they came. */
   const keyed = new Map<string, OutgoingEntry>();
   let entries: readonly OutgoingEntry[] = [];
@@ -140,7 +167,7 @@ export function createOutgoing(drafts: ComposerDrafts) {
     for (const sharing of byId.values()) {
       const kept: OutgoingEntry[] = [];
       for (const [key, e] of sharing.sort(([k, a], [l, b]) => compare(a.at, b.at) || compare(k, l))) {
-        if (kept.some((o) => o.threadId === e.threadId && sameMessage(o, e.text, e.targets))) drop(key);
+        if (kept.some((o) => o.threadId === e.threadId && sameMessage(o, e))) drop(key);
         else {
           if (kept.some((o) => o.clientId === e.clientId)) rename(key, e);
           kept.push(e);
@@ -149,9 +176,23 @@ export function createOutgoing(drafts: ComposerDrafts) {
     }
   }
 
+  /**
+   * A message with this id is on its way or stored. A box that is that message (its id, its text, its uploaded
+   * attachments) is emptied of it; any other draft under its id is another message (see `drafts.sent`).
+   */
+  function sent(clientId: string, said: Said): void {
+    for (const threadId of attachments.threads()) {
+      const draft = drafts.get(threadId);
+      const box = attachments.get(threadId).filter((i) => i.status === 'ready');
+      const isIt = draft.clientId === clientId && draft.text.trim() === said.text && (said.targets === null || sameTargets(draft.targets, said.targets));
+      if (isIt && box.length > 0 && sameAttachmentIds(box, said.attachments)) attachments.take(threadId);
+    }
+    drafts.sent(clientId, said.text, said.targets);
+  }
+
   /** What is on its way is no draft any more, under whichever id it was begun. */
   function clearDrafts(entry: OutgoingEntry): void {
-    for (const id of [entry.clientId, entry.was]) if (id !== undefined) drafts.sent(id, entry.text, entry.targets);
+    for (const id of [entry.clientId, entry.was]) if (id !== undefined) sent(id, entry);
   }
 
   return {
@@ -160,40 +201,62 @@ export function createOutgoing(drafts: ComposerDrafts) {
     get: () => entries,
     /** No more fit: nothing is sent until one of them is stored or dealt with. */
     full: () => entries.length >= MAX_OUTGOING,
-    /** Moves the thread's draft here, for `targets`, and empties its box. Null when there is nothing to send, or no room. */
+    /**
+     * Moves the thread's draft here, its text and its uploaded attachments, for `targets`, and empties its box. Null
+     * when there is nothing to send, an attachment is still uploading or failed, or there is no room.
+     */
     send(threadId: string, at: string, targets: readonly ComposerTarget[] = drafts.get(threadId).targets): OutgoingEntry | null {
       const text = drafts.get(threadId).text.trim();
-      if (text === '' || full()) return null;
+      const box = attachments.get(threadId);
+      if ((text === '' && box.length === 0) || attachmentBlockReason(box) !== null || full()) return null;
       drafts.set(threadId, { text: drafts.get(threadId).text, targets });
       const draft = drafts.get(threadId);
+      const said = { text, targets, attachments: box };
       // Another window may be sending something else it made from the same draft.
-      const taken = [...entries, ...records.all().values()].some((e) => e.clientId === draft.clientId && !sameMessage(e, text, targets));
+      const taken = [...entries, ...records.all().values()].some((e) => e.clientId === draft.clientId && !sameMessage(e, said));
       const { home } = drafts.details(threadId);
       const clientId = draft.clientId === undefined || taken ? newClientId() : draft.clientId;
       const entry: OutgoingEntry = { threadId, clientId, text, targets, at, ...(home ? { home } : {}) };
-      // Saved here before it is gone there.
-      add(entry);
+      // Saved here before it is gone there: the entry with the attachments it takes, then the box is emptied.
+      const sending = box.length > 0 ? { ...entry, attachments: attachments.take(threadId) } : entry;
+      add(sending);
       drafts.set(threadId, { text: '', targets });
-      return entry;
+      // An attachment-only draft put back from a message is still that message's: it is not any more.
+      drafts.renewId(threadId);
+      return sending;
     },
-    discard: remove,
-    /** Moves a message back into the message box; false when that has text. */
+    /** Drops a message the user discarded, and deletes its attachments on the server (one a stored message holds is kept there). */
+    discard(clientId: string): void {
+      const entry = entries.find((e) => e.clientId === clientId);
+      remove(clientId);
+      if (entry) attachments.discardSent(entry.attachments);
+    },
+    /** Moves a message back into the message box, its text and its attachments; false when the box has either. */
     edit(clientId: string): boolean {
       const entry = entries.find((e) => e.clientId === clientId);
-      if (!entry || !drafts.restore(entry.threadId, entry)) return false;
+      if (!entry || attachments.get(entry.threadId).length > 0 || !drafts.restore(entry.threadId, entry)) return false;
+      attachments.restore(entry.threadId, entry.attachments ?? []);
       remove(clientId);
       return true;
     },
-    /** Keeps the text of a side chat that is gone in its main thread, as a message of its own; false when there is no room. */
-    keepOrphan(home: ThreadHome, { text, targets }: ComposerDraft, at: string): boolean {
+    /**
+     * Keeps what was written in a side chat that is gone (`threadId`) in its main thread, as a message of its own: its
+     * text and its uploaded attachments. False when there is no room.
+     */
+    keepOrphan(threadId: string, home: ThreadHome, { text, targets }: ComposerDraft, at: string): boolean {
       if (full()) return false;
-      add({ threadId: home.initiativeId, clientId: newClientId(), text: text.trim(), targets, at, home, gone: true });
+      const moved = attachments.get(threadId).some((i) => i.status === 'ready') ? attachments.take(threadId) : [];
+      const entry: OutgoingEntry = { threadId: home.initiativeId, clientId: newClientId(), text: text.trim(), targets, at, home, gone: true };
+      add(moved.length > 0 ? { ...entry, attachments: moved } : entry);
       return true;
     },
-    /** Drops every message of a thread that is gone. */
-    dropThread(threadId: string): void {
+    /** Drops every message of a thread that is gone. `discard`: the user deleted it here, and their attachments go too. */
+    dropThread(threadId: string, { discard = false }: { discard?: boolean } = {}): void {
       const gone = [...keyed].filter(([, e]) => e.threadId === threadId);
-      for (const [key] of gone) drop(key);
+      for (const [key, e] of gone) {
+        drop(key);
+        if (discard) attachments.discardSent(e.attachments);
+      }
       if (gone.length > 0) changed();
     },
     /** A stored message, however it was learned: it is not outgoing any more. Another one under its id needs its own. */
@@ -201,13 +264,14 @@ export function createOutgoing(drafts: ComposerDrafts) {
       const { clientId } = message.meta;
       if (message.authorKind !== 'human' || !isClientId(clientId)) return;
       const targets = readTargets(message.meta.targets);
+      const said: Said = { text: message.text, targets, attachments: message.attachments };
       const concerned = [...keyed].filter(([, e]) => e.clientId === clientId || e.was === clientId);
       for (const [key, e] of concerned) {
-        if (sameMessage(e, message.text, targets)) drop(key);
+        if (sameMessage(e, said)) drop(key);
         else if (e.clientId === clientId) rename(key, e);
       }
       if (concerned.length > 0) changed();
-      drafts.sent(clientId, message.text, targets);
+      sent(clientId, said);
     },
     /** Loads saved messages and saves every later change. Called once, after the drafts, before the first render. */
     persist(to: RecordStorage): void {
@@ -247,4 +311,4 @@ export function createOutgoing(drafts: ComposerDrafts) {
 export type Outgoing = ReturnType<typeof createOutgoing>;
 
 /** The app's outgoing messages. */
-export const outgoing = createOutgoing(composerDrafts);
+export const outgoing = createOutgoing(composerDrafts, composerAttachments);

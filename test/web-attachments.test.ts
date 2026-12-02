@@ -1,0 +1,487 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { ComposerAttachment } from '@chassis/chat/attachments';
+import { ATTACHMENT_LIMITS, type MessageAttachment } from '#shared';
+import { ApiError, uploadAttachment, uploadBody, type UploadRequest } from '../apps/web/src/api.ts';
+import { ATTACHMENTS_PREFIX, createComposerAttachments, parseStoredAttachments } from '../apps/web/src/shell/composerAttachments.ts';
+import { parseAttachment } from '../apps/web/src/shell/messageAttachments.ts';
+
+// ---------------------------------------------------------------------------
+// A browser: one storage for its windows, uploads the test answers, object URLs it counts
+// ---------------------------------------------------------------------------
+
+interface Upload {
+  readonly item: ComposerAttachment;
+  readonly signal: AbortSignal;
+  readonly progress: (p: number) => void;
+  readonly done: (a: MessageAttachment) => Promise<void>;
+  readonly fail: (message: string) => Promise<void>;
+}
+
+const tick = () => new Promise<void>((r) => setImmediate(r));
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const served = (n: number, over: Partial<MessageAttachment> = {}): MessageAttachment => ({
+  id: uuid(n),
+  kind: 'file',
+  name: `f${n}.md`,
+  mimeType: 'text/markdown',
+  sizeBytes: n,
+  url: `/api/attachments/${uuid(n)}`,
+  ...over,
+});
+/** A file as the composer hands it over (only its name, type and size are read before it is uploaded). */
+const fileLike = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
+
+function browser() {
+  const items = new Map<string, string>();
+  const uploads: Upload[] = [];
+  const discarded: string[] = [];
+  const revoked: string[] = [];
+  const edited: string[] = [];
+  const windows: Array<ReturnType<typeof createComposerAttachments>> = [];
+  let events: Array<() => void> = [];
+  let blocked = false;
+  let urls = 0;
+
+  function open() {
+    const self = createComposerAttachments({
+      upload: (item, signal, progress) =>
+        new Promise((resolve, reject) => {
+          // Stopping it is seen in `signal`; the test answers it (an answer may already be on its way).
+          uploads.push({ item, signal, progress, done: (a) => (resolve(a), tick()), fail: (m) => (reject(new Error(m)), tick()) });
+        }),
+      discard: async (id) => void discarded.push(id),
+      urls: { create: () => `blob:preview-${++urls}`, revoke: (url) => void revoked.push(url) },
+      edited: (threadId) => void edited.push(threadId),
+    });
+    const write = (k: string, v: string | null) => {
+      if (blocked) throw new Error('QuotaExceededError');
+      if (v === null) items.delete(k);
+      else items.set(k, v);
+      for (const w of windows) if (w !== self) events.push(() => w.follow(k, v));
+    };
+    self.persist({
+      get length() {
+        return items.size;
+      },
+      key: (i: number) => [...items.keys()][i] ?? null,
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => write(k, v),
+      removeItem: (k: string) => write(k, null),
+    });
+    windows.push(self);
+    return self;
+  }
+  return {
+    items,
+    uploads,
+    discarded,
+    revoked,
+    edited,
+    open,
+    settle: () => {
+      const now = events;
+      events = [];
+      for (const deliver of now) deliver();
+    },
+    block: (on: boolean) => {
+      blocked = on;
+    },
+    stored: (threadId: string): unknown => JSON.parse(items.get(`${ATTACHMENTS_PREFIX}${threadId}`) ?? 'null'),
+  };
+}
+
+const states = (list: readonly ComposerAttachment[]) => list.map((i) => [i.name, i.status]);
+
+// ---------------------------------------------------------------------------
+// Intake
+// ---------------------------------------------------------------------------
+
+test('files are checked as they come: type, size, how many; the notice names two and counts the rest', () => {
+  const b = browser();
+  const w = b.open();
+  w.addFiles('t1', [fileLike('a.md', 'text/markdown'), fileLike('virus.exe', 'application/x-msdownload'), fileLike('b.PNG', 'image/png')]);
+  assert.deepEqual(states(w.get('t1')), [
+    ['a.md', 'uploading'],
+    ['b.PNG', 'uploading'],
+  ]);
+  assert.equal(w.notice('t1'), 'virus.exe is not a supported file type.');
+  assert.deepEqual(b.edited, ['t1'], 'the draft is another message now');
+
+  w.addFiles('t1', [
+    fileLike('huge.pdf', 'application/pdf', ATTACHMENT_LIMITS.maxFileBytes + 1),
+    ...Array.from({ length: 10 }, (_, i) => fileLike(`n${i}.txt`, 'text/plain')),
+  ]);
+  assert.equal(w.get('t1').length, ATTACHMENT_LIMITS.maxPerMessage);
+  assert.equal(
+    w.notice('t1'),
+    'huge.pdf is too large (25 MB; the limit is 25 MB). n8.txt was not attached: at most 10 files per message. (+1 more not attached.)',
+  );
+  w.dismissNotice('t1');
+  assert.equal(w.notice('t1'), null);
+  assert.equal(w.notice('t2'), null, 'each thread has its own');
+
+  // A pasted text: over its limit it is refused, as an eleventh it is too.
+  w.addPastedText('t2', 'é'.repeat(ATTACHMENT_LIMITS.maxPastedTextBytes / 2 + 1));
+  assert.equal(w.notice('t2'), 'The pasted text is too large (512 KB; the limit is 512 KB).');
+  assert.deepEqual(w.get('t2'), []);
+  w.addPastedText('t2', 'line\n'.repeat(20));
+  assert.deepEqual(
+    w.get('t2').map((i) => [i.kind, i.name, i.lineCount, i.status]),
+    [['pasted-text', 'Pasted text', 20, 'uploading']],
+  );
+  assert.equal(w.notice('t2'), null);
+  w.addPastedText('t1', 'more');
+  assert.match(w.notice('t1')!, /at most 10 files per message/);
+});
+
+test('an image shows a local preview until the server’s url replaces it; the preview is released then', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addFiles('t1', [fileLike('shot.png', 'image/png')]);
+  const [item] = w.get('t1');
+  assert.deepEqual([item!.kind, item!.url, item!.revokeOnCleanup], ['image', 'blob:preview-1', true]);
+  await b.uploads[0]!.done(served(1, { kind: 'image', name: 'shot.png', mimeType: 'image/png' }));
+  const [ready] = w.get('t1');
+  assert.deepEqual([ready!.id, ready!.url, ready!.status], [uuid(1), `/api/attachments/${uuid(1)}`, 'ready']);
+  assert.deepEqual(b.revoked, ['blob:preview-1']);
+  // Removing one before it is uploaded releases its preview too.
+  w.addFiles('t1', [fileLike('two.png', 'image/png')]);
+  w.remove('t1', w.get('t1')[1]!.id);
+  assert.deepEqual(b.revoked, ['blob:preview-1', 'blob:preview-2']);
+});
+
+// ---------------------------------------------------------------------------
+// Uploads
+// ---------------------------------------------------------------------------
+
+test('an upload reports its progress, and becomes the attachment the server keeps', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addFiles('t1', [fileLike('a.md', 'text/markdown', 100)]);
+  const up = b.uploads[0]!;
+  assert.equal(up.item.status, 'uploading');
+  up.progress(0.25);
+  assert.equal(w.get('t1')[0]!.progress, 0.25);
+  up.progress(7);
+  assert.equal(w.get('t1')[0]!.progress, 1, 'never past done');
+  assert.equal(b.stored('t1'), null, 'only what is uploaded is stored');
+  await up.done(served(1, { name: 'a.md', sizeBytes: 100 }));
+  assert.deepEqual(
+    w.get('t1').map((i) => [i.id, i.status, i.file]),
+    [[uuid(1), 'ready', undefined]],
+  );
+  assert.deepEqual(b.stored('t1'), [served(1, { name: 'a.md', sizeBytes: 100 })], 'exactly its fields');
+});
+
+test('removing stops an upload; only one the server has is deleted there', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addFiles('t1', [fileLike('a.md', 'text/markdown'), fileLike('b.md', 'text/markdown'), fileLike('c.md', 'text/markdown')]);
+  const [a, , c] = w.get('t1');
+  w.remove('t1', a!.id);
+  assert.equal(b.uploads[0]!.signal.aborted, true);
+  await b.uploads[0]!.fail('Upload stopped');
+  assert.deepEqual(b.discarded, [], 'it never got there');
+  assert.deepEqual(w.get('t1').length, 2);
+  await b.uploads[1]!.done(served(2));
+  w.remove('t1', uuid(2));
+  assert.deepEqual(b.discarded, [uuid(2)]);
+  assert.equal(b.stored('t1'), null);
+  // Its answer was on the way when it was removed: what the server kept is deleted again.
+  w.remove('t1', c!.id);
+  await b.uploads[2]!.done(served(3));
+  assert.deepEqual(b.discarded, [uuid(2), uuid(3)]);
+  assert.deepEqual(w.get('t1'), []);
+  assert.deepEqual(b.edited, ['t1', 't1', 't1', 't1']);
+});
+
+test('a failed upload says why, and is uploaded again on Retry', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addPastedText('t1', 'some text');
+  await b.uploads[0]!.fail('The pasted text is not valid UTF-8');
+  assert.deepEqual(
+    w.get('t1').map((i) => [i.status, i.error]),
+    [['error', 'The pasted text is not valid UTF-8']],
+  );
+  w.retry('t1', w.get('t1')[0]!.id);
+  assert.equal(b.uploads.length, 2);
+  assert.equal(b.uploads[1]!.item.text, 'some text', 'the same text again');
+  assert.equal(w.get('t1')[0]!.status, 'uploading');
+  w.retry('t1', w.get('t1')[0]!.id);
+  assert.equal(b.uploads.length, 2, 'only a failed one is retried');
+  await b.uploads[1]!.done(served(1, { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', text: 'some text', lineCount: 1 }));
+  assert.equal(w.get('t1')[0]!.status, 'ready');
+});
+
+test('uploads go on while the user is in another thread', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addFiles('initiative', [fileLike('a.md', 'text/markdown')]);
+  // The user goes to a side chat (the main thread's box is gone from the screen) and attaches there.
+  w.addFiles('side', [fileLike('b.md', 'text/markdown')]);
+  b.uploads[0]!.progress(0.5);
+  await b.uploads[0]!.done(served(1));
+  await b.uploads[1]!.done(served(2));
+  assert.equal(b.uploads[0]!.signal.aborted, false);
+  assert.deepEqual(
+    ['initiative', 'side'].map((t) => w.get(t).map((i) => [i.id, i.status])),
+    [[[uuid(1), 'ready']], [[uuid(2), 'ready']]],
+  );
+  assert.deepEqual(w.threads().sort(), ['initiative', 'side']);
+});
+
+// ---------------------------------------------------------------------------
+// Storage, reloads and other windows
+// ---------------------------------------------------------------------------
+
+test('what is uploaded survives a reload; what is not is in its window only', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addFiles('t1', [fileLike('a.md', 'text/markdown'), fileLike('b.md', 'text/markdown'), fileLike('c.md', 'text/markdown')]);
+  await b.uploads[0]!.done(served(1));
+  await b.uploads[2]!.fail('Upload failed');
+  const reloaded = b.open();
+  assert.deepEqual(
+    reloaded.get('t1').map((i) => [i.id, i.status]),
+    [[uuid(1), 'ready']],
+  );
+  assert.deepEqual(reloaded.get('t1')[0], { ...served(1), status: 'ready', progress: 1 });
+});
+
+test('stored attachments are read only when they are exactly that', () => {
+  const good = served(1);
+  const pasted = served(2, { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', text: 'a', lineCount: 1 });
+  assert.deepEqual(parseAttachment(good), good);
+  assert.deepEqual(parseAttachment(pasted), pasted);
+  for (const bad of [
+    null,
+    [],
+    'x',
+    { ...good, status: 'ready' },
+    { ...good, id: 'abc' },
+    { ...good, kind: 'audio' },
+    { ...good, name: 3 },
+    { ...good, mimeType: '' },
+    { ...good, sizeBytes: 1.5 },
+    { ...good, url: 'javascript:alert(1)' },
+    { ...good, lineCount: 2 },
+    { ...pasted, text: 7 },
+    (({ url: _u, ...rest }) => rest)(good),
+  ]) {
+    assert.equal(parseAttachment(bad), null, JSON.stringify(bad));
+  }
+  // One that is not exactly an attachment does not hide the others; the same one twice is there once.
+  const raw = JSON.stringify([good, { ...good, extra: 1 }, pasted, good]);
+  assert.deepEqual(parseStoredAttachments(raw), [good, pasted]);
+  for (const junk of ['{', 'null', '{"a":1}', '"x"']) assert.deepEqual(parseStoredAttachments(junk), []);
+  const b = browser();
+  b.items.set(`${ATTACHMENTS_PREFIX}t1`, raw);
+  b.items.set(`${ATTACHMENTS_PREFIX}t2`, '{');
+  b.items.set('al.draft.v2:t1:x', 'not ours');
+  const w = b.open();
+  assert.deepEqual(
+    w.get('t1').map((i) => i.id),
+    [uuid(1), uuid(2)],
+  );
+  assert.deepEqual(w.threads(), ['t1']);
+});
+
+test('windows follow each other’s attachments; what a window is uploading stays there', async () => {
+  const b = browser();
+  const a = b.open();
+  const other = b.open();
+  a.addFiles('t1', [fileLike('a.md', 'text/markdown')]);
+  await b.uploads[0]!.done(served(1));
+  other.addFiles('t1', [fileLike('b.md', 'text/markdown')]);
+  b.settle();
+  assert.deepEqual(states(other.get('t1')), [
+    ['f1.md', 'ready'],
+    ['b.md', 'uploading'],
+  ]);
+  await b.uploads[1]!.done(served(2));
+  b.settle();
+  assert.deepEqual(
+    a.get('t1').map((i) => i.id),
+    [uuid(1), uuid(2)],
+  );
+  // Removed there: gone here, and deleted on the server once.
+  other.remove('t1', uuid(1));
+  b.settle();
+  assert.deepEqual(
+    a.get('t1').map((i) => i.id),
+    [uuid(2)],
+  );
+  assert.deepEqual(b.discarded, [uuid(1)]);
+  // Sent there: gone here, and not deleted.
+  assert.deepEqual(other.take('t1'), [served(2)]);
+  b.settle();
+  assert.deepEqual([a.get('t1'), b.discarded], [[], [uuid(1)]]);
+  // Its own write coming back changes nothing.
+  a.follow(`${ATTACHMENTS_PREFIX}t1`, null);
+  a.follow('al.draft.v2:t1:x', '[]');
+  assert.deepEqual(a.get('t1'), []);
+});
+
+test('take empties the box without deleting anything; restore puts the attachments back', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addFiles('t1', [fileLike('a.md', 'text/markdown')]);
+  await b.uploads[0]!.done(served(1));
+  w.restore('t1', [served(2)]);
+  const taken = w.take('t1');
+  assert.deepEqual(taken, [served(1), served(2)]);
+  assert.deepEqual([w.get('t1'), b.stored('t1'), b.discarded], [[], null, []]);
+  assert.deepEqual(w.take('t1'), []);
+  w.restore('t1', taken);
+  assert.deepEqual(
+    w.get('t1').map((i) => [i.id, i.status]),
+    [
+      [uuid(1), 'ready'],
+      [uuid(2), 'ready'],
+    ],
+  );
+  assert.deepEqual(b.stored('t1'), taken);
+  assert.deepEqual(b.edited, ['t1'], 'putting a message back is not an edit');
+});
+
+test('where storage cannot take them they stay in the window, and say so until it can', async () => {
+  const b = browser();
+  const w = b.open();
+  b.block(true);
+  w.restore('t1', [served(1)]);
+  assert.equal(w.keptHere('t1'), 'unavailable');
+  assert.deepEqual(
+    w.get('t1').map((i) => i.id),
+    [uuid(1)],
+  );
+  assert.equal(w.keptHere('t2'), null);
+  b.block(false);
+  w.restore('t2', [served(2)]);
+  assert.deepEqual([w.keptHere('t1'), b.stored('t1')], [null, [served(1)]], 'stored as soon as there is room');
+  // Never stored at all (storage blocked when the window opened).
+  const memory = createComposerAttachments({ upload: () => Promise.reject(new Error('x')), discard: async () => undefined });
+  memory.restore('t1', [served(1)]);
+  assert.equal(memory.keptHere('t1'), 'unavailable');
+});
+
+test('a thread that is gone takes its attachments along; deleted here they are deleted on the server', async () => {
+  const b = browser();
+  const w = b.open();
+  w.restore('gone', [served(1)]);
+  w.addFiles('gone', [fileLike('b.md', 'text/markdown')]);
+  w.drop('gone', { discard: false });
+  assert.equal(b.uploads[0]!.signal.aborted, true);
+  assert.deepEqual([w.get('gone'), b.stored('gone'), b.discarded], [[], null, []]);
+  w.restore('deleted', [served(2)]);
+  w.drop('deleted', { discard: true });
+  assert.deepEqual(b.discarded, [uuid(2)]);
+  w.discardSent([served(3), served(4)]);
+  w.discardSent(undefined);
+  assert.deepEqual(b.discarded, [uuid(2), uuid(3), uuid(4)]);
+});
+
+// ---------------------------------------------------------------------------
+// The upload request
+// ---------------------------------------------------------------------------
+
+class FakeRequest implements UploadRequest {
+  static last: FakeRequest;
+  method = '';
+  url = '';
+  headers: Record<string, string> = {};
+  body: unknown = null;
+  aborted = false;
+  status = 0;
+  responseText = '';
+  onload: UploadRequest['onload'] = null;
+  onerror: UploadRequest['onerror'] = null;
+  onabort: UploadRequest['onabort'] = null;
+  upload: { onprogress: UploadRequest['upload']['onprogress'] } = { onprogress: null };
+  constructor() {
+    FakeRequest.last = this;
+  }
+  open(method: string, url: string | URL) {
+    this.method = method;
+    this.url = String(url);
+  }
+  setRequestHeader(name: string, value: string) {
+    this.headers[name] = value;
+  }
+  send(body?: Document | XMLHttpRequestBodyInit | null) {
+    this.body = body;
+  }
+  abort() {
+    this.aborted = true;
+    this.onabort?.call(this as unknown as XMLHttpRequest, {} as ProgressEvent);
+  }
+  answer(status: number, body: unknown) {
+    this.status = status;
+    this.responseText = typeof body === 'string' ? body : JSON.stringify(body);
+    this.onload?.call(this as unknown as XMLHttpRequest, {} as ProgressEvent);
+  }
+  progress(loaded: number, total: number, lengthComputable = true) {
+    this.upload.onprogress?.call(this as unknown as XMLHttpRequest, { loaded, total, lengthComputable } as ProgressEvent);
+  }
+}
+
+const upload = (item: Parameters<typeof uploadAttachment>[0], signal = new AbortController().signal, progress: number[] = []) =>
+  uploadAttachment(
+    item,
+    signal,
+    (p) => progress.push(p),
+    () => new FakeRequest(),
+  );
+
+test('a file is uploaded as form data, a pasted text as JSON', async () => {
+  const file = new File(['# hi'], 'notes.md', { type: 'text/markdown' });
+  const form = uploadBody({ kind: 'file', file });
+  assert.equal(form.contentType, null);
+  assert.ok(form.body instanceof FormData);
+  assert.equal((form.body.get('file') as File).name, 'notes.md');
+  assert.deepEqual([...form.body.keys()], ['file']);
+  assert.deepEqual(uploadBody({ kind: 'pasted-text', text: 'a\nb' }), { body: '{"kind":"pasted-text","text":"a\\nb"}', contentType: 'application/json' });
+  assert.throws(() => uploadBody({ kind: 'file' }), /Upload failed/);
+
+  const progress: number[] = [];
+  const sent = upload({ kind: 'pasted-text', text: 'hello' }, undefined, progress);
+  const xhr = FakeRequest.last;
+  assert.deepEqual(
+    [xhr.method, xhr.url, xhr.headers, xhr.body],
+    ['POST', '/api/attachments', { 'Content-Type': 'application/json' }, '{"kind":"pasted-text","text":"hello"}'],
+  );
+  xhr.progress(5, 10);
+  xhr.progress(5, 0, false);
+  xhr.answer(201, { ...served(1, { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', text: 'hello', lineCount: 1 }), createdAt: 'ignored' });
+  assert.deepEqual(await sent, served(1, { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', text: 'hello', lineCount: 1 }));
+  assert.deepEqual(progress, [0.5]);
+});
+
+test('an upload the server refuses fails with its reason; one that fails or is stopped says so', async () => {
+  const refused = upload({ kind: 'file', file: new File(['x'], 'a.md') });
+  FakeRequest.last.answer(413, { error: 'a.md is too large', code: 'ATTACHMENT_TOO_LARGE' });
+  await assert.rejects(
+    refused,
+    (e: unknown) => e instanceof ApiError && e.message === 'a.md is too large' && e.code === 'ATTACHMENT_TOO_LARGE' && e.status === 413,
+  );
+
+  const silent = upload({ kind: 'file', file: new File(['x'], 'a.md') });
+  FakeRequest.last.answer(500, '<html>');
+  await assert.rejects(silent, { message: 'Upload failed' });
+
+  const lost = upload({ kind: 'file', file: new File(['x'], 'a.md') });
+  FakeRequest.last.onerror?.call(FakeRequest.last as unknown as XMLHttpRequest, {} as ProgressEvent);
+  await assert.rejects(lost, { message: 'Upload failed' });
+
+  const strange = upload({ kind: 'file', file: new File(['x'], 'a.md') });
+  FakeRequest.last.answer(201, { id: 'not-an-attachment' });
+  await assert.rejects(strange, { message: 'Upload failed' });
+
+  const controller = new AbortController();
+  const stopped = upload({ kind: 'file', file: new File(['x'], 'a.md') }, controller.signal);
+  controller.abort();
+  assert.equal(FakeRequest.last.aborted, true);
+  await assert.rejects(stopped, { message: 'Upload stopped' });
+  await assert.rejects(upload({ kind: 'file', file: new File(['x'], 'a.md') }, controller.signal), { message: 'Upload stopped' });
+});

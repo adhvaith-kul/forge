@@ -5,6 +5,7 @@ import type { ChatMessage } from '@chassis/chat/runtime';
 import type { ModelFamily, Project, RailUpdateMeta, StudioMessage, Turn } from '#shared';
 import { useLive, type LiveStore } from '../../live.ts';
 import { announcer } from '../../shell/announcements.ts';
+import { composerAttachments } from '../../shell/composerAttachments.ts';
 import { composerDrafts, subscribeComposerDrafts, getComposerDraft } from '../../shell/composerDrafts.ts';
 import { FOLLOW_PX } from '../../shell/follow.ts';
 import type { TurnActivity } from '../../shell/liveTurns.ts';
@@ -99,7 +100,10 @@ export function ChatThread({
   /** Copies of the draft other windows had when this one was opened. */
   const left = useSyncExternalStore(subscribeComposerDrafts, composerDrafts.left);
   const copies = useMemo(() => left.filter((d) => d.threadId === threadId), [left, threadId]);
-  const boxEmpty = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(threadId).text === '');
+  const boxHasText = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(threadId).text !== '');
+  const boxHasFiles = useSyncExternalStore(composerAttachments.subscribe, () => composerAttachments.get(threadId).length > 0);
+  /** Why nothing can be put into the message box now. */
+  const boxTaken = boxHasText ? 'The message box has text' : boxHasFiles ? 'The message box has attachments' : null;
   const said = useSyncExternalStore(announcer.subscribe, () => announcer.get(threadId));
   // Only a thread with turns in flight listens to what they do.
   const activity = useTurnActivity(turns, store);
@@ -163,7 +167,7 @@ export function ChatThread({
               },
             }}
             edit={{
-              off: boxEmpty ? null : 'The message box has text',
+              off: boxTaken,
               run: () => {
                 if (!outgoing.edit(e.clientId)) return;
                 settled(e);
@@ -183,7 +187,7 @@ export function ChatThread({
         return (
           <UnsentFooter
             edit={{
-              off: boxEmpty ? null : 'The message box has text',
+              off: boxTaken,
               run: () => {
                 if (composerDrafts.editLeft(d.rev)) actions.focusBox();
               },
