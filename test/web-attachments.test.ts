@@ -3,7 +3,7 @@ import test from 'node:test';
 import type { ComposerAttachment } from '@chassis/chat/attachments';
 import { ATTACHMENT_LIMITS, type MessageAttachment } from '#shared';
 import { ApiError, UPLOAD_STALL_MS, uploadAttachment, uploadBody, type UploadClock, type UploadRequest } from '../apps/web/src/api.ts';
-import { KEEP_EVERY_MS, createAttachmentKeeper, parseKeepAnswer } from '../apps/web/src/shell/attachmentKeeper.ts';
+import { KEEP_DEADLINE_MS, KEEP_EVERY_MS, createAttachmentKeeper, parseKeepAnswer } from '../apps/web/src/shell/attachmentKeeper.ts';
 import type { AttachmentSources } from '../apps/web/src/shell/attachmentSources.ts';
 import {
   ATTACHMENT_GONE,
@@ -62,7 +62,6 @@ function fakeSources(broken = false) {
 function browser({ sources }: { sources?: AttachmentSources } = {}) {
   const items = new Map<string, string>();
   const uploads: Upload[] = [];
-  const discarded: string[] = [];
   const revoked: string[] = [];
   const edited: string[] = [];
   /** Pastes that went into a message box: thread, text, recipients. */
@@ -84,7 +83,6 @@ function browser({ sources }: { sources?: AttachmentSources } = {}) {
           // Stopping it is seen in `signal`; the test answers it (an answer may already be on its way).
           uploads.push({ item, signal, progress, done: (a) => (resolve(a), tick()), fail: (m) => (reject(new Error(m)), tick()) });
         }),
-      discard: async (id) => void discarded.push(id),
       urls: { create: () => `blob:preview-${++urls}`, revoke: (url) => void revoked.push(url) },
       edited: (threadId) => void edited.push(threadId),
       keepPaste: (threadId, text, targets) => void pasted.push([threadId, text, targets]),
@@ -115,7 +113,6 @@ function browser({ sources }: { sources?: AttachmentSources } = {}) {
   return {
     items,
     uploads,
-    discarded,
     revoked,
     edited,
     pasted,
@@ -252,7 +249,7 @@ test('attachments keep the order they were added in, whichever upload finishes f
   assert.deepEqual(b.open().get('t1').map((i) => i.name), ['first.md', 'second.md', 'third.md'], 'and after a reload');
 });
 
-test('removing stops an upload; only one the server has is deleted there', async () => {
+test('removing stops an upload, and deletes nothing on the server (the browser never does)', async () => {
   const b = browser();
   const w = b.open();
   w.addFiles('t1', [fileLike('a.md', 'text/markdown'), fileLike('b.md', 'text/markdown'), fileLike('c.md', 'text/markdown')]);
@@ -260,17 +257,14 @@ test('removing stops an upload; only one the server has is deleted there', async
   w.remove('t1', a!.id);
   assert.equal(b.uploads[0]!.signal.aborted, true);
   await b.uploads[0]!.fail('Upload stopped');
-  assert.deepEqual(b.discarded, [], 'it never got there');
   assert.deepEqual(w.get('t1').length, 2);
   await b.uploads[1]!.done(served(2));
   w.remove('t1', uuid(2));
-  assert.deepEqual(b.discarded, [uuid(2)]);
   assert.equal(b.stored('t1'), null);
-  // Its answer was on the way when it was removed: what the server kept is deleted again.
+  // Its answer was on the way when it was removed: nothing holds what the server kept, so it expires there.
   w.remove('t1', c!.id);
   await b.uploads[2]!.done(served(3));
-  assert.deepEqual(b.discarded, [uuid(2), uuid(3)]);
-  assert.deepEqual(w.get('t1'), []);
+  assert.deepEqual([w.get('t1'), b.items.size], [[], 0]);
   assert.deepEqual(b.edited, ['t1', 't1', 't1', 't1']);
 });
 
@@ -477,18 +471,17 @@ test('windows follow each other’s attachments; what a window is uploading stay
     a.get('t1').map((i) => i.id),
     [uuid(1), uuid(2)],
   );
-  // Removed there: gone here, and deleted on the server once.
+  // Removed there: gone here.
   other.remove('t1', uuid(1));
   b.settle();
   assert.deepEqual(
     a.get('t1').map((i) => i.id),
     [uuid(2)],
   );
-  assert.deepEqual(b.discarded, [uuid(1)]);
-  // Sent there: gone here, and not deleted.
+  // Sent there: gone here.
   assert.deepEqual(other.take('t1'), [served(2)]);
   b.settle();
-  assert.deepEqual([a.get('t1'), b.discarded], [[], [uuid(1)]]);
+  assert.deepEqual(a.get('t1'), []);
   // Its own write coming back changes nothing.
   a.follow(attachmentKey('t1', uuid(2)), null);
   a.follow(`${ATTACHMENTS_PREFIX}t1`, null);
@@ -535,7 +528,6 @@ test('a remove in one window while another adds: the add stays, the removed one 
   b.settle();
   for (const w of [a, other]) assert.deepEqual(w.get('t1').map((i) => i.id), [uuid(2), uuid(3)]);
   assert.deepEqual(b.stored('t1'), [served(2), served(3)]);
-  assert.deepEqual(b.discarded, [uuid(1)], 'deleted on the server once');
 });
 
 test('more than a message takes, after windows attached at once: all are shown, and sending says how many to remove', async () => {
@@ -590,7 +582,7 @@ test('take empties the box without deleting anything; restore puts the attachmen
   w.restore('t1', [served(2)]);
   const taken = w.take('t1');
   assert.deepEqual(taken, [served(1), served(2)]);
-  assert.deepEqual([w.get('t1'), b.stored('t1'), b.discarded], [[], null, []]);
+  assert.deepEqual([w.get('t1'), b.stored('t1')], [[], null]);
   assert.deepEqual(w.take('t1'), []);
   w.restore('t1', taken);
   assert.deepEqual(
@@ -626,7 +618,7 @@ test('where storage cannot take them they stay in the window, and say so until i
   w.restore('t2', [served(2)]);
   assert.deepEqual([w.keptHere('t1'), b.stored('t1')], [null, [served(1)]], 'stored as soon as there is room');
   // Never stored at all (storage blocked when the window opened).
-  const memory = createComposerAttachments({ upload: () => Promise.reject(new Error('x')), discard: async () => undefined, keepPaste: () => undefined });
+  const memory = createComposerAttachments({ upload: () => Promise.reject(new Error('x')), keepPaste: () => undefined });
   memory.restore('t1', [served(1)]);
   assert.equal(memory.keptHere('t1'), 'unavailable');
 });
@@ -639,7 +631,7 @@ test('a thread that is gone takes its attachments along, and nothing is deleted 
   w.drop('gone');
   assert.equal(b.uploads[0]!.signal.aborted, true);
   await b.uploads[0]!.done(served(2));
-  assert.deepEqual([w.get('gone'), b.stored('gone'), b.discarded, b.items.size], [[], null, [], 0]);
+  assert.deepEqual([w.get('gone'), b.stored('gone'), b.items.size], [[], null, 0]);
 });
 
 // ---------------------------------------------------------------------------
@@ -785,10 +777,9 @@ test('a paste that failed, or was uploading, survives a reload, and Retry upload
     waiting.map(([, v]) => JSON.parse(v).text),
     ['on its way'],
   );
-  assert.deepEqual(b.discarded, []);
 });
 
-test('a file that is not uploaded keeps its bytes in IndexedDB until it is, and is uploaded from there after a reload', async () => {
+test('a file keeps its bytes in IndexedDB until it is removed, and is uploaded from there after a reload', async () => {
   const idb = fakeSources();
   const b = browser({ sources: idb.sources });
   const w = b.open();
@@ -812,8 +803,12 @@ test('a file that is not uploaded keeps its bytes in IndexedDB until it is, and 
   assert.deepEqual([again.item.file!.name, await again.item.file!.text()], ['notes.md', '# notes']);
   await again.done(served(1, { name: 'notes.md', sizeBytes: 7 }));
   await tick();
-  assert.equal(idb.kept.has(item!.id), false, 'uploaded: its bytes go');
+  assert.equal(idb.kept.has(item!.id), true, 'uploaded: its bytes stay (the server may let the upload expire)');
   assert.deepEqual(b.stored('t1'), [served(1, { name: 'notes.md', sizeBytes: 7 })]);
+  // Removed once it is uploaded: they go.
+  reloaded.remove('t1', uuid(1));
+  await tick();
+  assert.equal(idb.kept.has(item!.id), false);
 
   // Removed before it is uploaded, its bytes go too.
   w.addFiles('t2', [new File(['x'], 'x.md', { type: 'text/markdown' })]);
@@ -839,7 +834,7 @@ test('without IndexedDB a file that is not uploaded is in its window only, and s
   }
 });
 
-test('two windows that retry one item end with one ready item, and the later upload is deleted', async () => {
+test('two windows that retry one item end with one ready item; the later upload is not held', async () => {
   const b = browser();
   const first = b.open();
   first.addPastedText('t1', 'twice');
@@ -858,9 +853,8 @@ test('two windows that retry one item end with one ready item, and the later upl
       [[uuid(1), 'ready']],
     );
   }
-  assert.deepEqual(b.discarded, [uuid(2)]);
   assert.deepEqual([...b.items.keys()], [attachmentKey('t1', uuid(1))]);
-  // Heard of first: the later upload is deleted when it is answered.
+  // Heard of first: the later upload is dropped when it is answered.
   const c = browser();
   const one = c.open();
   one.addPastedText('t1', 'again');
@@ -876,7 +870,6 @@ test('two windows that retry one item end with one ready item, and the later upl
   );
   assert.equal(c.uploads[2]!.signal.aborted, false, 'it is not stopped half way');
   await c.uploads[2]!.done(pastedServed(4, 'again'));
-  assert.deepEqual(c.discarded, [uuid(4)]);
   assert.deepEqual(
     q.get('t1').map((i) => i.id),
     [uuid(3)],
@@ -1014,18 +1007,43 @@ const ticks = async (n = 5) => {
   for (let i = 0; i < n; i++) await tick();
 };
 
+/** Timers the test moves on by hand. */
+function fakeTimers() {
+  let now = 0;
+  const pending: Array<{ at: number; run: () => void; on: boolean }> = [];
+  return {
+    after: (ms: number, run: () => void) => {
+      const t = { at: now + ms, run, on: true };
+      pending.push(t);
+      return () => void (t.on = false);
+    },
+    /** Moves the clock on, running what is due. */
+    pass: (ms: number) => {
+      now += ms;
+      for (const t of pending.filter((p) => p.on && p.at <= now)) {
+        t.on = false;
+        t.run();
+      }
+    },
+    /** Timers that are still to run. */
+    waiting: () => pending.filter((p) => p.on).length,
+  };
+}
+
 test('the uploads this browser holds are kept: at load and once a day, at most 1000 ids a call', async () => {
   const calls: string[][] = [];
   let answer: (ids: readonly string[]) => unknown = (ids) => ({ kept: ids, claimed: [] });
   let timer: { run: () => void; ms: number } | null = null;
   const gone: string[][] = [];
   const held = Array.from({ length: 2500 }, (_, i) => uuid(i + 1));
+  const timers = fakeTimers();
   const keeper = createAttachmentKeeper({
     keep: async (ids) => (calls.push([...ids]), answer(ids)),
     // Each id once; what is not an upload id is not sent.
-    held: () => [...held, uuid(1), 'not-an-upload'],
-    gone: (ids) => void gone.push([...ids]),
+    held: () => ({ ids: [...held, uuid(1), 'not-an-upload'], gone: (ids) => void gone.push([...ids]) }),
     every: (run, ms) => void (timer = { run, ms }),
+    online: () => undefined,
+    after: timers.after,
   });
   keeper.start();
   await ticks();
@@ -1057,10 +1075,70 @@ test('the uploads this browser holds are kept: at load and once a day, at most 1
   }
   assert.deepEqual(gone, []);
   assert.deepEqual(parseKeepAnswer({ kept: [uuid(1)], claimed: [], other: 1 }), { kept: new Set([uuid(1)]), claimed: new Set() });
+  assert.equal(timers.waiting(), 0, 'every deadline is cancelled once its call answers');
   // Nothing held: no call.
   calls.length = 0;
-  await createAttachmentKeeper({ keep: async () => calls.push([]), held: () => [], gone: () => undefined, every: () => undefined }).run();
+  await createAttachmentKeeper({
+    keep: async () => calls.push([]),
+    held: () => ({ ids: [], gone: () => undefined }),
+    every: () => undefined,
+    online: () => undefined,
+    after: timers.after,
+  }).run();
   assert.equal(calls.length, 0);
+});
+
+test('a keep call that hangs is stopped after 30 s, the other calls go on, and the run is tried again online', async () => {
+  const timers = fakeTimers();
+  const held = Array.from({ length: 1500 }, (_, i) => uuid(i + 1));
+  const calls: Array<{ ids: readonly string[]; signal: AbortSignal }> = [];
+  /** Which calls never answer (they still see their signal). */
+  let hangs = (ids: readonly string[]) => ids.includes(uuid(1));
+  const gone: string[][] = [];
+  let online: (() => void) | null = null;
+  let daily: (() => void) | null = null;
+  let snapshots = 0;
+  const keeper = createAttachmentKeeper({
+    keep: (ids, signal) => {
+      calls.push({ ids, signal });
+      return hangs(ids) ? new Promise(() => undefined) : Promise.resolve({ kept: ids.filter((id) => id !== uuid(1001)), claimed: [] });
+    },
+    held: () => (snapshots++, { ids: held, gone: (ids) => void gone.push([...ids]) }),
+    every: (run) => void (daily = run),
+    online: (run) => void (online = run),
+    after: timers.after,
+  });
+  keeper.start();
+  await ticks();
+  assert.equal(calls.length, 1, 'the first call hangs');
+  // Due again while it hangs: not started twice.
+  daily!();
+  online!();
+  await ticks();
+  assert.equal(calls.length, 1);
+  assert.equal(KEEP_DEADLINE_MS, 30_000);
+  timers.pass(KEEP_DEADLINE_MS - 1);
+  await ticks();
+  assert.equal(calls.length, 1);
+  timers.pass(1);
+  await ticks();
+  assert.equal(calls[0]!.signal.aborted, true, 'stopped at its deadline');
+  // The second chunk went on; its answer counts.
+  assert.deepEqual(calls[1]!.ids.length, 500);
+  assert.deepEqual(gone, [[uuid(1001)]]);
+  // What was due meanwhile runs once, after it: a new run, from what is held then.
+  assert.equal(snapshots, 2);
+  assert.equal(calls.length, 3);
+  timers.pass(KEEP_DEADLINE_MS);
+  await ticks();
+  assert.equal(calls.length, 4);
+  assert.equal(snapshots, 2, 'and no more than once');
+  // Back online: tried again.
+  hangs = () => false;
+  online!();
+  await ticks();
+  assert.deepEqual([snapshots, calls.length], [3, 6]);
+  assert.equal(timers.waiting(), 0);
 });
 
 test('an upload the server no longer has becomes a failed item that says so, in every window; Retry uploads it again from what is kept', async () => {
@@ -1068,8 +1146,8 @@ test('an upload the server no longer has becomes a failed item that says so, in 
   const b = browser({ sources: idb.sources });
   const w = b.open();
   const other = b.open();
-  // A paste; a file whose bytes are still kept (its uploaded record was not written yet when they would have gone); a
-  // file put back from a message; and one a message holds now.
+  // A paste; a file (its bytes stay in IndexedDB after it is uploaded); a file put back from a message; and one a
+  // message holds now.
   w.addPastedText('t1', 'gone text');
   const paste = w.get('t1')[0]!.id;
   await b.uploads[0]!.done(pastedServed(1, 'gone text'));
@@ -1079,15 +1157,15 @@ test('an upload the server no longer has becomes a failed item that says so, in 
   const local = w.get('t1')[1]!.id;
   await b.uploads[1]!.done(served(2, { name: 'notes.md', sizeBytes: 7 }));
   await ticks();
-  idb.kept.set(local, file);
   b.later();
   w.restore('t1', [served(3), served(4)]);
   b.settle();
   const order = ['Pasted text', 'notes.md', 'f3.md', 'f4.md'];
   assert.deepEqual(other.get('t1').map((i) => i.name), order);
-  assert.deepEqual(w.heldIds().sort(), [uuid(1), uuid(2), uuid(3), uuid(4)]);
+  const holding = w.holding();
+  assert.deepEqual([...holding.ids].sort(), [uuid(1), uuid(2), uuid(3), uuid(4)]);
 
-  w.markGone(new Set([uuid(1), uuid(2), uuid(3), uuid(9)]));
+  holding.gone(new Set([uuid(1), uuid(2), uuid(3), uuid(9)]));
   b.settle();
   const expected = [
     [paste, 'Pasted text', 'error', ATTACHMENT_GONE],
@@ -1102,8 +1180,7 @@ test('an upload the server no longer has becomes a failed item that says so, in 
     );
   }
   assert.deepEqual(b.stored('t1'), [served(4)], 'their uploaded records are gone');
-  assert.deepEqual(w.heldIds(), [uuid(4)]);
-  assert.deepEqual(b.discarded, []);
+  assert.deepEqual(w.holding().ids, [uuid(4)]);
   assert.equal(attachmentSendBlock(w.get('t1')), 'Remove or retry failed attachments');
 
   // Retry: the paste from its text, the file from its kept bytes; the one with nothing to upload from still says so.
@@ -1132,14 +1209,63 @@ test('an upload the server no longer has becomes a failed item that says so, in 
   w.remove('t1', uuid(3));
   b.settle();
   assert.deepEqual(b.open().get('t1').map((i) => i.id), [uuid(5), uuid(6), uuid(4)]);
-  assert.deepEqual(b.discarded, []);
+});
+
+test('a file uploaded as usual whose upload expires on the server is uploaded again from IndexedDB after a reload', async () => {
+  const idb = fakeSources();
+  const b = browser({ sources: idb.sources });
+  const w = b.open();
+  w.addFiles('t1', [new File(['# plan'], 'plan.md', { type: 'text/markdown' })]);
+  await ticks();
+  await b.uploads[0]!.done(served(1, { name: 'plan.md', sizeBytes: 6 }));
+  await ticks();
+  // A reload; the keep call answers neither kept nor claimed.
+  const reloaded = b.open();
+  const keeper = createAttachmentKeeper({
+    keep: async () => ({ kept: [], claimed: [] }),
+    held: () => reloaded.holding(),
+    every: () => undefined,
+    online: () => undefined,
+    after: fakeTimers().after,
+  });
+  await keeper.run();
+  const [chip] = reloaded.get('t1');
+  assert.deepEqual([chip!.status, chip!.error], ['error', ATTACHMENT_GONE]);
+  reloaded.retry('t1', chip!.id);
+  await ticks();
+  assert.equal(await b.uploads[1]!.item.file!.text(), '# plan');
+  await b.uploads[1]!.done(served(2, { name: 'plan.md', sizeBytes: 6 }));
+  b.settle();
+  assert.deepEqual(b.open().get('t1').map((i) => [i.id, i.status]), [[uuid(2), 'ready']]);
+});
+
+test('a keep answer changes only an item that is still the record it saw: a removed one stays removed, one put back stays', async () => {
+  const b = browser();
+  const a = b.open();
+  const other = b.open();
+  a.restore('t1', [served(1), served(2)]);
+  b.settle();
+  const holding = a.holding();
+  // Before the answer is there, the other window removes one, and puts the other one back (a new record of it).
+  other.remove('t1', uuid(1));
+  other.take('t1');
+  other.restore('t1', [served(2)]);
+  holding.gone(new Set([uuid(1), uuid(2)]));
+  assert.deepEqual(b.stored('t1'), [served(2)], 'nothing is created or changed');
+  assert.equal([...b.items.keys()].length, 1);
+  b.settle();
+  for (const w of [a, other, b.open()]) assert.deepEqual(w.get('t1').map((i) => [i.id, i.status]), [[uuid(2), 'ready']]);
+  // An answer about the record as it is now does change it.
+  a.holding().gone(new Set([uuid(2)]));
+  b.settle();
+  assert.deepEqual(b.open().get('t1').map((i) => [i.id, i.error]), [[uuid(2), ATTACHMENT_GONE]]);
 });
 
 // ---------------------------------------------------------------------------
 // Races between windows
 // ---------------------------------------------------------------------------
 
-test('a late upload of an item another window sent meanwhile does not bring it back, and is deleted again', async () => {
+test('a late upload of an item another window sent meanwhile does not bring it back', async () => {
   const b = browser();
   const first = b.open();
   first.addPastedText('t1', 'twice');
@@ -1156,7 +1282,6 @@ test('a late upload of an item another window sent meanwhile does not bring it b
   );
   await b.uploads[2]!.done(pastedServed(2, 'twice'));
   assert.deepEqual(y.get('t1'), [], 'not added');
-  assert.deepEqual(b.discarded, [uuid(2)]);
   b.settle();
   for (const w of [first, x, y, b.open()]) assert.deepEqual(w.get('t1'), []);
   assert.deepEqual([...b.items.keys()], []);
