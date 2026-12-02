@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import type { Hono } from 'hono';
+import type { Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
   ATTACHMENT_LIMITS,
@@ -98,8 +98,13 @@ const tooLarge = (what: string, limits: AttachmentLimits) =>
 
 /** Uploading, reading and removing attachments. Messages take them by id (see the message routes). */
 export function mountAttachmentRoutes(app: Hono, { store, limits }: { store: Store; limits: AttachmentLimits }): void {
+  // Each request that writes to the folder is admitted before it reads its body: once the server is stopping, a new one
+  // is refused, and one admitted before still finishes before the folder's lock is given up (see `dispose`).
+  const admitted: MiddlewareHandler = (_c, next) => store.attachments.admit(next);
+
   app.post(
     '/api/attachments',
+    admitted,
     bodyLimit({
       maxSize: limits.maxFileBytes + FORM_OVERHEAD_BYTES,
       onError: () => {
@@ -157,7 +162,7 @@ export function mountAttachmentRoutes(app: Hono, { store, limits }: { store: Sto
   );
 
   // The uploads a browser's drafts and unsent messages still hold: kept for another `unclaimedTtlMs` (see the schema).
-  app.post('/api/attachments/keep', async (c) => {
+  app.post('/api/attachments/keep', admitted, async (c) => {
     const { ids } = KeepAttachmentsSchema.parse(await optionalJson(c));
     return c.json(store.attachments.keep(ids, Date.now()));
   });
@@ -201,7 +206,7 @@ export function mountAttachmentRoutes(app: Hono, { store, limits }: { store: Sto
     return new Response(body, { status: 200, headers });
   });
 
-  app.delete('/api/attachments/:id', (c) => {
+  app.delete('/api/attachments/:id', admitted, (c) => {
     const outcome = store.attachments.delete(c.req.param('id'));
     assert(outcome !== 'missing', 'ATTACHMENT_NOT_FOUND', 'This attachment is no longer on the server.');
     assert(outcome !== 'in-use', 'ATTACHMENT_IN_USE', 'This attachment belongs to a sent message and stays with it.');

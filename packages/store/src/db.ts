@@ -427,18 +427,46 @@ CREATE INDEX IF NOT EXISTS idx_obs_project ON obs_events(project_id, created_at)
 CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
 `;
 
+/** How long a statement waits for another connection's lock before it fails with `database is locked`. */
+const BUSY_TIMEOUT_MS = 5000;
+/** SQLite's result code for a database another connection has locked. */
+const SQLITE_BUSY = 5;
+
+/** Runs `fn`, again every 20 ms while it fails with SQLITE_BUSY, for up to `totalMs`; then its error is thrown. */
+function retryWhileBusy(fn: () => void, totalMs: number): void {
+  const end = Date.now() + totalMs;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    try {
+      fn();
+      return;
+    } catch (err) {
+      if ((err as { errcode?: number }).errcode !== SQLITE_BUSY || Date.now() >= end) throw err;
+      Atomics.wait(pause, 0, 0, 20); // a synchronous pause: opening the database is synchronous
+    }
+  }
+}
+
 export function openDatabase(dbPath: string): Db {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
   const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL;');
+  // First, before anything that takes a lock (`journal_mode` on a new file does): servers that open one database at the
+  // same moment wait for each other instead of failing with `database is locked`.
+  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`);
+  // Switching a new file to WAL upgrades a read lock to a write lock, and SQLite answers a busy upgrade at once instead
+  // of waiting (so two connections cannot wait for each other): it is tried again, for up to BUSY_TIMEOUT_MS.
+  retryWhileBusy(() => db.exec('PRAGMA journal_mode = WAL;'), BUSY_TIMEOUT_MS);
   db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA busy_timeout = 5000;');
   db.exec('PRAGMA synchronous = NORMAL;');
-  const hadApprovedFts = tableExists(db, 'blueprint_approved_fts');
-  db.exec(SCHEMA_SQL);
-  migrate(db, { backfillApprovedFts: !hadApprovedFts });
+  // The schema and every migration in one write transaction: of servers that start together, one sets the database up
+  // and the others then find it set up (each step checks before it changes anything).
+  tx(db, () => {
+    const hadApprovedFts = tableExists(db, 'blueprint_approved_fts');
+    db.exec(SCHEMA_SQL);
+    migrate(db, { backfillApprovedFts: !hadApprovedFts });
+  });
   return db;
 }
 
@@ -482,7 +510,7 @@ function claimBlueprintFiles(db: Db): void {
   db.exec('DELETE FROM blueprint_file_outbox WHERE doc_id IN (SELECT id FROM blueprint_docs WHERE file_key IS NULL)');
 }
 
-/** Additive, idempotent migrations for databases created by earlier builds. */
+/** Additive, idempotent migrations for databases created by earlier builds. Run inside `openDatabase`'s transaction. */
 function migrate(db: Db, opts: { backfillApprovedFts: boolean }): void {
   ensureColumn(db, 'tasks', 'head_sha', 'head_sha TEXT');
   ensureColumn(db, 'tasks', 'base_sha', 'base_sha TEXT');
