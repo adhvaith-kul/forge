@@ -2,8 +2,8 @@ import { assert, type ProviderKind, type ProviderStatus } from '#shared';
 import { AcpRuntime } from './acp-runtime.ts';
 import { detectAllProviders, familyOfProvider, tierOfProvider } from './drivers.ts';
 import { FakeRuntime, type FakeResponder } from './fake-runtime.ts';
-import { PiAiRuntime } from './pi-runtime.ts';
-import type { AgentRuntime, RuntimeRegistry, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
+import { PiAiRuntime, resolvePiModel } from './pi-runtime.ts';
+import type { AgentRuntime, ModelInput, RuntimeRegistry, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
 
 export class DefaultRuntimeRegistry implements RuntimeRegistry {
   private readonly runtimes: AgentRuntime[];
@@ -26,6 +26,17 @@ export class DefaultRuntimeRegistry implements RuntimeRegistry {
 
   familyOf(provider: ProviderKind) {
     return familyOfProvider(provider);
+  }
+
+  /** For a pi-ai provider, the window of the model `PiAiRuntime` resolves to (`resolvePiModel`); else null. */
+  contextWindowOf(provider: ProviderKind, model: string): number | null {
+    return resolvePiModel(provider, model)?.contextWindow ?? null;
+  }
+
+  /** For a pi-ai provider, the resolved model's id and whether its input takes images; else null (ACP knows only at `initialize`). */
+  modelInputOf(provider: ProviderKind, model: string): ModelInput | null {
+    const resolved = resolvePiModel(provider, model);
+    return resolved ? { modelId: resolved.id, images: resolved.input.includes('image') } : null;
   }
 
   async runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult> {

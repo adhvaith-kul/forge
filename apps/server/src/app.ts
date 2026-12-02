@@ -135,8 +135,9 @@ export interface CreateAppOptions {
   /** Merge time limits, shorter in tests. */
   mergeLimits?: Partial<MergeLimits>;
   /**
-   * Where uploaded attachments are kept. Default: beside the database, `<name>-attachments/` for `<name>.sqlite`; for an
-   * in-memory database a temporary directory that `dispose()` removes.
+   * Where uploaded attachments are kept. Default: beside the database, `<file>.attachments/` for the database file
+   * `<file>` (e.g. `assembly-line.sqlite.attachments/`); for an in-memory database a temporary directory that
+   * `dispose()` removes. A folder holds the id of the database it belongs to (see `AttachmentStore.folder`).
    */
   attachmentsDir?: string;
   /** Upload limits, smaller in tests. */
@@ -149,7 +150,9 @@ export const ATTACHMENT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 /** The default attachments directory for a database (see `CreateAppOptions.attachmentsDir`); null for an in-memory one. */
 export function defaultAttachmentsDir(dbPath: string | undefined): string | null {
   if (dbPath === undefined || dbPath === ':memory:') return null;
-  return path.join(path.dirname(dbPath), path.basename(dbPath, path.extname(dbPath)) + '-attachments');
+  // The whole file name, so `state.sqlite` and `state.db` never share a folder. The earlier `<stem>-attachments` name
+  // existed only on the unreleased attachments branch: no folder of that name is moved here.
+  return path.join(path.dirname(dbPath), `${path.basename(dbPath)}.attachments`);
 }
 
 export function createApp(opts: CreateAppOptions = {}) {

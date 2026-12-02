@@ -62,15 +62,16 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /** Invariants with a status of their own. */
-const STATUS_CODES: Readonly<Record<string, 404 | 413 | 415>> = {
+const STATUS_CODES: Readonly<Record<string, 404 | 413 | 415 | 503>> = {
   ATTACHMENT_NOT_FOUND: 404,
+  ATTACHMENTS_FOLDER_MISMATCH: 503,
   ATTACHMENT_TOO_LARGE: 413,
   ATTACHMENT_TYPE: 415,
   ATTACHMENT_CONTENT: 415,
   ATTACHMENT_UPLOAD: 415,
 };
 
-export function statusOfInvariant(code: string): 400 | 404 | 409 | 413 | 415 {
+export function statusOfInvariant(code: string): 400 | 404 | 409 | 413 | 415 | 503 {
   return STATUS_CODES[code] ?? (CONFLICT_CODES.has(code) ? 409 : 400);
 }
 

@@ -1,5 +1,5 @@
 import { NEW_SIDE_CHAT_TITLE, SIDE_CHAT_LIMITS, assert, type SideChat, type SideChatMessage, type SideChatRole } from '#shared';
-import type { AttachmentStore } from './attachments.ts';
+import type { AttachmentStore, FillOptions } from './attachments.ts';
 import { laterThan, newId, nowIso, tx, type Db } from './db.ts';
 
 type Row = Record<string, any>;
@@ -83,11 +83,12 @@ export class SideChatStore {
     return laterThan(chat.updatedAt);
   }
 
-  messages(id: string): SideChatMessage[] {
+  /** A side chat's messages, oldest first. `{ pastedText: false }`: without pasted texts' bodies (for building prompts). */
+  messages(id: string, options: FillOptions = {}): SideChatMessage[] {
     const chat = this.get(id);
     if (!chat) return [];
     const rows = this.db.prepare('SELECT * FROM side_chat_messages WHERE side_chat_id = ? ORDER BY seq ASC').all(id) as Row[];
-    return this.attachments.fill(rows.map((r) => this.mapMessage(chat, r)));
+    return this.attachments.fill(rows.map((r) => this.mapMessage(chat, r)), options);
   }
 
   private mapMessage(chat: SideChat, r: Row): SideChatMessage {

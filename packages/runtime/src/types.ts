@@ -12,12 +12,22 @@ export type PermissionPolicy = 'read_only' | 'workspace_write';
 
 /**
  * What a message was sent with, given to the model. `path` is the absolute path of the stored bytes. `text` is a text
- * file or a pasted text; `file` is a PDF.
+ * file or a pasted text; `file` is a PDF; `note` is what is given in place of an attachment that cannot be sent (its
+ * bytes are gone, or an image is too large), as text.
  */
 export type RuntimeAttachment =
-  | { kind: 'image'; name: string; mimeType: string; path: string; /** base64 */ data: string }
+  | {
+      kind: 'image';
+      name: string;
+      mimeType: string;
+      path: string;
+      sizeBytes: number;
+      /** The bytes as base64, read when first asked for: only a runtime that sends the image as an image asks. */
+      data: () => string;
+    }
   | { kind: 'text'; name: string; mimeType: string; path: string; text: string }
-  | { kind: 'file'; name: string; mimeType: string; path: string; sizeBytes: number };
+  | { kind: 'file'; name: string; mimeType: string; path: string; sizeBytes: number }
+  | { kind: 'note'; name: string; text: string };
 
 export interface RuntimeMessage {
   role: 'user' | 'assistant';
@@ -81,9 +91,19 @@ export interface AgentRuntime {
   runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult>;
 }
 
+/** How a model is given attachments, where that is known before the call: its id and whether it takes images. */
+export interface ModelInput {
+  modelId: string;
+  images: boolean;
+}
+
 export interface RuntimeRegistry {
   detectProviders(apiKeys?: Partial<Record<string, string>>): Promise<ProviderStatus[]>;
   tierOf(provider: ProviderKind): RuntimeTier;
   familyOf(provider: ProviderKind): ModelFamily;
   runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult>;
+  /** The context window of the model a call with this provider and model uses; null where it is not known before the call. */
+  contextWindowOf?(provider: ProviderKind, model: string): number | null;
+  /** How that model is given attachments; null where it is not known before the call. */
+  modelInputOf?(provider: ProviderKind, model: string): ModelInput | null;
 }

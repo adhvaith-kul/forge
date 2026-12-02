@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
-import { pathToFileURL } from 'node:url';
 import {
   client,
   ndJsonStream,
@@ -15,9 +14,9 @@ import {
   type Stream,
   type ToolKind,
 } from '@agentclientprotocol/sdk';
-import { assert, type ProviderKind } from '#shared';
+import { ATTACHMENT_LIMITS, assert, type ProviderKind } from '#shared';
 import { ACP_DRIVERS, familyOfProvider } from './drivers.ts';
-import { attachmentNotes } from './attachment-notes.ts';
+import { attachmentNotes, attachmentUri, resourceLinkText } from './attachment-notes.ts';
 import type { AgentRuntime, PermissionPolicy, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
 
 /** Hard upper bound on one ACP turn when the caller sets no `timeoutMs` (TigerStyle: nothing unbounded). */
@@ -132,31 +131,49 @@ function buildPrompt(req: RuntimeTurnRequest, resumed: boolean): string {
 /**
  * A turn's `session/prompt` content: the transcript as one text block, then a block for each attachment of the messages
  * sent, in order. By what the agent said it takes (`initialize`): an image as itself, else a note that it cannot read
- * images; a text as an embedded resource, else inside `<attachment>`; a PDF always as a resource link (ACP baseline).
+ * images; a text as an embedded resource, else inside `<attachment>`; a PDF always as a resource link (ACP baseline);
+ * a note as text. An image's bytes are read only when it is sent as an image.
  */
 export function promptBlocks(req: RuntimeTurnRequest, resumed: boolean, promptCapabilities: PromptCapabilities | undefined): ContentBlock[] {
   const blocks: ContentBlock[] = [{ type: 'text', text: buildPrompt(req, resumed) }];
   for (const message of sentMessages(req, resumed)) {
     for (const a of message.attachments ?? []) {
-      const uri = pathToFileURL(a.path).href;
       if (a.kind === 'image') {
         blocks.push(
           promptCapabilities?.image
-            ? { type: 'image', data: a.data, mimeType: a.mimeType }
+            ? { type: 'image', data: a.data(), mimeType: a.mimeType }
             : { type: 'text', text: attachmentNotes.imageUnreadable(a.name, req.model) },
         );
       } else if (a.kind === 'text') {
         blocks.push(
           promptCapabilities?.embeddedContext
-            ? { type: 'resource', resource: { uri, mimeType: a.mimeType, text: a.text } }
+            ? { type: 'resource', resource: { uri: attachmentUri(a.path), mimeType: a.mimeType, text: a.text } }
             : { type: 'text', text: attachmentNotes.textBlock(a) },
         );
+      } else if (a.kind === 'note') {
+        blocks.push({ type: 'text', text: a.text });
       } else {
-        blocks.push({ type: 'resource_link', uri, name: a.name, mimeType: a.mimeType, size: a.sizeBytes });
+        blocks.push({ type: 'resource_link', uri: attachmentUri(a.path), name: a.name, mimeType: a.mimeType, size: a.sizeBytes });
       }
     }
   }
   return blocks;
+}
+
+/**
+ * The input tokens a `session/prompt` is counted as: every block sent, a text by its text, an embedded resource by its
+ * text, a resource link by its name and uri (~3.8 characters a token), an image as `ATTACHMENT_LIMITS.imageTokens`.
+ */
+export function promptTokens(blocks: readonly ContentBlock[]): number {
+  let chars = 0;
+  let images = 0;
+  for (const block of blocks) {
+    if (block.type === 'text') chars += block.text.length;
+    else if (block.type === 'resource') chars += 'text' in block.resource ? block.resource.text.length : 0;
+    else if (block.type === 'resource_link') chars += resourceLinkText(block).length;
+    else if (block.type === 'image') images += 1;
+  }
+  return Math.ceil(chars / 3.8) + images * ATTACHMENT_LIMITS.imageTokens;
 }
 
 /**
@@ -167,7 +184,7 @@ export async function runAcpClientTurn(
   target: Stream | AgentApp,
   req: RuntimeTurnRequest,
   cwd: string,
-): Promise<AcpTurnOutcome & { prompt: string }> {
+): Promise<AcpTurnOutcome & { prompt: string; inputTokens: number }> {
   let fullText = '';
   let activeSessionId: string | null = null;
   let replaying = false;
@@ -216,6 +233,7 @@ export async function runAcpClientTurn(
     : [];
 
   let prompt = '';
+  let inputTokens = 0;
   const sessionId = await acpClient.connectWith(target, async (agent) => {
     const init = await agent.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
     const mode = chooseResumeMode(req.externalSessionId, init);
@@ -236,6 +254,7 @@ export async function runAcpClientTurn(
     }
     const blocks = promptBlocks(req, mode !== 'new', init.agentCapabilities?.promptCapabilities);
     prompt = blocks[0]!.type === 'text' ? blocks[0]!.text : '';
+    inputTokens = promptTokens(blocks);
     const res = await agent.request('session/prompt', { sessionId: id, prompt: blocks });
     // An aborted or refused turn is a failure, never a successful (possibly partial) answer.
     assert(
@@ -246,7 +265,7 @@ export async function runAcpClientTurn(
     return id;
   });
 
-  return { text: fullText, externalSessionId: sessionId, toolCalls, prompt };
+  return { text: fullText, externalSessionId: sessionId, toolCalls, prompt, inputTokens };
 }
 
 /**
@@ -301,7 +320,7 @@ export class AcpRuntime implements AgentRuntime {
       killChildReliably(child);
     }, timeoutMs);
 
-    let outcome: AcpTurnOutcome & { prompt: string };
+    let outcome: AcpTurnOutcome & { prompt: string; inputTokens: number };
     try {
       assert(child.stdin && child.stdout, 'ACP_STDIO_MISSING', 'Failed to open stdio pipes for ACP child process');
       const stream = ndJsonStream(
@@ -318,7 +337,7 @@ export class AcpRuntime implements AgentRuntime {
       killChildReliably(child);
     }
 
-    const inputTokens = Math.max(50, Math.ceil(outcome.prompt.length / 3.8));
+    const inputTokens = Math.max(50, outcome.inputTokens);
     const outputTokens = Math.max(10, Math.ceil(outcome.text.length / 3.8));
 
     return {

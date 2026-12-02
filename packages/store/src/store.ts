@@ -48,7 +48,7 @@ import {
   type TaskTrack,
   type VerificationResult,
 } from '#shared';
-import { AttachmentStore } from './attachments.ts';
+import { AttachmentStore, type FillOptions } from './attachments.ts';
 import { laterThan, newId, nowIso, tx, type Db } from './db.ts';
 import { DiffStore } from './diffs.ts';
 import { planRevision } from './plan-revision.ts';
@@ -882,7 +882,8 @@ export class Store {
     });
   }
 
-  listStudioMessages(initiativeId: string): StudioMessage[] {
+  /** An initiative's thread, oldest first. `{ pastedText: false }`: without pasted texts' bodies (for building prompts). */
+  listStudioMessages(initiativeId: string, options: FillOptions = {}): StudioMessage[] {
     const rows = this.db
       .prepare('SELECT * FROM studio_messages WHERE initiative_id = ? ORDER BY seq ASC')
       .all(initiativeId) as Row[];
@@ -901,7 +902,7 @@ export class Store {
       meta: parseJson<Record<string, unknown>>(r.meta_json, {}),
       createdAt: r.created_at,
     }));
-    return this.attachments.fill(messages);
+    return this.attachments.fill(messages, options);
   }
 
   // -------------------------------------------------------------------------
