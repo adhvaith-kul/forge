@@ -3,6 +3,7 @@ import type { SideChat } from '#shared';
 import { api } from '../../api.ts';
 import { PROVIDER_FAMILY } from '../../components/BrandIcons.tsx';
 import { announceNew } from '../../components/chat/announce.ts';
+import { AttachmentDropZone } from '../../components/chat/AttachmentDropZone.tsx';
 import { ChatThread, ThreadFailure } from '../../components/chat/ChatThread.tsx';
 import { MessageBox } from '../../components/chat/MessageBox.tsx';
 import { ErrorNotice } from '../../components/views/common.tsx';
@@ -57,7 +58,14 @@ export default function SideChatSurface({ chat, ctx }: { chat: SideChat; ctx: Pa
   function send(sideChatId: string, message: OutgoingMessage, stored = false) {
     const asked = message.targets[0]!;
     void sideRequests.run(sideChatId, { kind: 'chat', message, authorId: `agent:${asked}`, stored }, async () => {
-      const res = await api.sendSideMessage(sideChatId, { text: message.text, role: asked, clientId: message.clientId });
+      // Its attachments go by id, in order; a question asked again has the same ones.
+      const attachments = message.attachments?.map((a) => a.id);
+      const res = await api.sendSideMessage(sideChatId, {
+        text: message.text,
+        role: asked,
+        clientId: message.clientId,
+        ...(attachments?.length ? { attachments } : {}),
+      });
       const answered = res.reply ? [res.userMessage, res.reply] : [res.userMessage];
       outgoing.noteStored(res.userMessage);
       announceNew(sideChatId, sideThreads.get(sideChatId), answered);
@@ -69,7 +77,7 @@ export default function SideChatSurface({ chat, ctx }: { chat: SideChat; ctx: Pa
 
   const sessionIds = new Set(ctx.data.sessions.map((s) => s.sessionId));
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <AttachmentDropZone key={id} threadId={id} className="flex min-h-0 flex-1 flex-col">
       <ErrorNotice className="m-4 mb-0" message={messages === null ? loadError : null} />
       <ChatThread
         threadId={id}
@@ -113,6 +121,6 @@ export default function SideChatSurface({ chat, ctx }: { chat: SideChat; ctx: Pa
           />
         </div>
       </div>
-    </div>
+    </AttachmentDropZone>
   );
 }

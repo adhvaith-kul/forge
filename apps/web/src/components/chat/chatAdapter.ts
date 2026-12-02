@@ -1,5 +1,6 @@
+import type { ChatAttachment } from '@chassis/chat/attachments';
 import type { ChatMessage, ChatPart } from '@chassis/chat/runtime';
-import type { StudioMessage, Turn } from '#shared';
+import type { MessageAttachment, StudioMessage, Turn } from '#shared';
 import type { SavedDraft } from '../../shell/composerDrafts.ts';
 import type { TurnActivity } from '../../shell/liveTurns.ts';
 import { isEntry, type OutgoingEntry } from '../../shell/outgoing.ts';
@@ -46,8 +47,32 @@ function time(iso: string): number {
 
 const text = (value: string): ChatPart => ({ type: 'text', text: value });
 
-function chat(id: string, role: ChatMessage['role'], status: ChatMessage['status'], parts: readonly ChatPart[], createdAt: number, row: ThreadRow): ChatMessage {
-  return { id, role, parts, status, createdAt, meta: { al: row } };
+/** A message's attachments as the chat shows them (`MessageItem` draws them above its text; no text, no bubble). */
+function shown(attachments: readonly MessageAttachment[] | undefined): readonly ChatAttachment[] | undefined {
+  if (attachments === undefined || attachments.length === 0) return undefined;
+  return attachments.map(({ id, kind, name, mimeType, sizeBytes, url, text, lineCount }) => ({
+    id,
+    kind,
+    name,
+    mimeType,
+    sizeBytes,
+    url,
+    ...(text !== undefined ? { text } : {}),
+    ...(lineCount !== undefined ? { lineCount } : {}),
+  }));
+}
+
+function chat(
+  id: string,
+  role: ChatMessage['role'],
+  status: ChatMessage['status'],
+  parts: readonly ChatPart[],
+  createdAt: number,
+  row: ThreadRow,
+  attachments?: readonly MessageAttachment[],
+): ChatMessage {
+  const files = shown(attachments);
+  return { id, role, parts, status, createdAt, ...(files ? { attachments: files } : {}), meta: { al: row } };
 }
 
 /** The row a message was made from; null for one that was not made by `threadMessages`. */
@@ -60,7 +85,7 @@ const ROLE: Record<StudioMessage['authorKind'], ChatMessage['role']> = { human: 
 
 /** A stored message. */
 export function storedMessage(message: StudioMessage): ChatMessage {
-  return chat(message.id, ROLE[message.authorKind], 'complete', [text(message.text)], time(message.createdAt), { kind: 'stored', message });
+  return chat(message.id, ROLE[message.authorKind], 'complete', [text(message.text)], time(message.createdAt), { kind: 'stored', message }, message.attachments);
 }
 
 /**
@@ -101,7 +126,7 @@ export function trailingMessages({ messages, outgoing, copies, turns, activity, 
     const row: ThreadRow = request?.message && isEntry(entry, request.message) ? { kind: 'sending', entry } : { kind: 'unsent', entry };
     // Whether it is stored shows once the thread is loaded.
     if (row.kind === 'unsent' && messages === null) continue;
-    out.push(chat(`out:${entry.clientId}`, 'user', row.kind === 'sending' ? 'complete' : 'error', [text(entry.text)], time(entry.at), row));
+    out.push(chat(`out:${entry.clientId}`, 'user', row.kind === 'sending' ? 'complete' : 'error', [text(entry.text)], time(entry.at), row, entry.attachments));
   }
 
   if (messages !== null) {
