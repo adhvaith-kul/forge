@@ -1,12 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { ArrowDown } from 'lucide-react';
-import { useFollow } from '../../components/chat/useFollow.ts';
+import { useStickyFollow } from '@chassis/chat';
 import { CopyButton } from '../../components/CopyButton.tsx';
 import { LoadFailed } from '../../components/pr/LoadFailed.tsx';
 import { Button, Tooltip, cn } from '../../components/ui/index.ts';
 import { plural } from '../../components/views/common.tsx';
 import { taskLogs, useTaskLog } from '../../pr/data.ts';
 import { logAsText, logRows, logTime, runLabel, type LogRow } from '../../pr/runLog.ts';
+import { FOLLOW_PX } from '../../shell/follow.ts';
 
 const LEVEL = { info: 'text-[var(--ink-2)]', warn: 'text-[var(--draft)]', error: 'text-[var(--danger)]' } as const;
 /** Older events are asked for before the top is reached. */
@@ -15,7 +16,9 @@ const OLDER_PX = 200;
 /** Everything a task's runs did, as it happens. */
 export default function LogSurface({ taskId }: { taskId: string }) {
   const log = useTaskLog(taskId);
-  const { scrollRef, contentRef, following, scrollToBottom } = useFollow(taskId);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rows = useMemo(() => logRows(log.events), [log.events]);
+  const { isFollowing: following, jumpToBottom: scrollToBottom } = useStickyFollow(scrollRef, [rows], { resetKey: taskId, threshold: FOLLOW_PX });
   const first = log.events[0]?.seq ?? 0;
   /** Where the oldest row was, so rows added above it do not move what is being read. */
   const kept = useRef<{ first: number; height: number } | null>(null);
@@ -38,7 +41,6 @@ export default function LogSurface({ taskId }: { taskId: string }) {
     if (el && log.loaded && !log.loadingOlder && el.scrollHeight <= el.clientHeight) loadOlder();
   });
 
-  const rows = useMemo(() => logRows(log.events), [log.events]);
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--line)] pl-4 pr-2 text-xs text-[var(--ink-3)]">
@@ -60,7 +62,7 @@ export default function LogSurface({ taskId }: { taskId: string }) {
         }}
         className="min-h-0 flex-1 overflow-y-auto px-4 py-3 font-mono text-[12px] leading-[18px] outline-none [overflow-anchor:none]"
       >
-        <div ref={contentRef}>
+        <div>
           {log.loadingOlder && <p className="pb-2 text-[var(--ink-3)]">Loading older events…</p>}
           {rows.map((row) =>
             row.type === 'run' ? <RunRow key={row.key} run={row.run} /> : <EventRow key={row.key} at={row.at} level={row.level} kind={row.kind} text={row.text} />,

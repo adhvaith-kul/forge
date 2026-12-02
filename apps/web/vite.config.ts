@@ -35,10 +35,14 @@ export default defineConfig({
   root: __dirname,
   plugins: [react(), tailwindcss()],
   resolve: {
+    // `file:` links resolve to the chassis folder, which has a React of its own: one copy only.
+    dedupe: ['react', 'react-dom'],
     alias: {
       '#shared': path.resolve(rootDir, 'packages/shared/src/index.ts'),
     },
   },
+  // Linked packages are served as they are (live edits), not pre-bundled.
+  optimizeDeps: { exclude: ['@chassis/chat'] },
   server: {
     port: 5173,
     proxy: {

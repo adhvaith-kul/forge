@@ -2,28 +2,24 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowRight, ArrowUpRight, ChevronDown, ChevronRight } from 'lucide-react';
 import type { ModelFamily, Project, RailUpdateMeta, StudioMessage, TurnReceipt } from '#shared';
-import { useLive, type LiveStore } from '../../live.ts';
 import { formatDuration, formatMessageTime } from '../../shell/duration.ts';
-import type { TurnActivity } from '../../shell/liveTurns.ts';
 import { formatCost, formatTokens, readRailUpdate, readReceipt, receiptTokens, receiptTools } from '../../shell/receipt.ts';
 import { ActorIcon, actorFamily, familyOfProvider, formatActor } from '../BrandIcons.tsx';
 import { CopyButton } from '../CopyButton.tsx';
 import { Button, Tooltip, cn, focusRing } from '../ui/index.ts';
-import { Md } from '../views/common.tsx';
 import { Working } from './Working.tsx';
 
-/** Shown on hover and keyboard focus, and always on touch. */
-const onDemand =
-  'opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 group-focus-within/message:opacity-100 [@media(hover:none)]:opacity-100';
+// What this app puts around the messages `@chassis/chat` draws: who wrote them, their receipts, their actions. The
+// message itself (bubble, markdown, tool calls) is the library's.
 
 /** A full-width row ruled off from the reply below it ("Worked for 32s", "Working 12s"). */
 const foldRow = 'flex w-full items-center gap-1 border-b border-[var(--line)] pb-2 pt-1 text-left text-[12px] text-[var(--ink-3)] tabular-nums';
 
-/** When the message was written, and a copy button. */
-function MessageMeta({ message, className }: { message: StudioMessage; className?: string }) {
+/** When the message was written, and a copy button. Shown on hover and keyboard focus, and always on touch. */
+export function MessageMeta({ message, className }: { message: StudioMessage; className?: string }) {
   const at = new Date(message.createdAt);
   return (
-    <div className={cn('flex h-6 items-center gap-1.5 text-[11px] text-[var(--ink-3)] tabular-nums', onDemand, className)}>
+    <div className={cn('al-on-demand flex h-6 items-center gap-1.5 text-[11px] text-[var(--ink-3)] tabular-nums', className)}>
       <time dateTime={message.createdAt} title={at.toLocaleString()}>
         {formatMessageTime(message.createdAt, new Date())}
       </time>
@@ -32,31 +28,16 @@ function MessageMeta({ message, className }: { message: StudioMessage; className
   );
 }
 
-/** The owner's message. `message` is absent while it is still being sent. */
-export function UserMessage({ text, message }: { text: string; message?: StudioMessage }) {
-  return (
-    <div className="group/message flex flex-col items-end gap-1">
-      <div className="max-w-[80%] rounded-2xl bg-[var(--bubble)] px-3 py-2 text-[14px] leading-[22px]">
-        <Md className="prose-al-chat">{text}</Md>
-      </div>
-      {message ? <MessageMeta message={message} /> : <div className="h-6" />}
-    </div>
-  );
-}
-
-/** The owner's message that is not known to be stored and is not being sent. */
-export function UnsentMessage({
-  text,
-  retry,
-  edit,
-  onDiscard,
-}: {
-  text: string;
+/** What it takes to send a user's own message again, change it or give it up. */
+export interface UnsentControls {
   /** `off` says why it cannot be done now; absent where there was no attempt. */
   retry?: { off: string | null; run: () => void };
   edit: { off: string | null; run: () => void };
   onDiscard: () => void;
-}) {
+}
+
+/** Under a message of the owner's that is not known to be stored and is not being sent. */
+export function UnsentFooter({ retry, edit, onDiscard }: UnsentControls) {
   const action = (label: string, off: string | null, run: () => void) => (
     <Tooltip label={off ?? ''} side="top" disabled={off === null}>
       <Button variant="ghost" size="sm" className="h-6 px-1.5 aria-disabled:opacity-45" aria-disabled={off !== null || undefined} onClick={() => off === null && run()}>
@@ -65,16 +46,11 @@ export function UnsentMessage({
     </Tooltip>
   );
   return (
-    <div role="group" aria-label="Message not sent" className="flex flex-col items-end gap-1">
-      <div className="max-w-[80%] rounded-2xl bg-[var(--bubble)] px-3 py-2 text-[14px] leading-[22px]">
-        <Md className="prose-al-chat">{text}</Md>
-      </div>
-      <div className="flex h-6 items-center gap-0.5 text-[11px]">
-        <span className="mr-1 text-[var(--danger)]">Not sent</span>
-        {retry && action('Retry', retry.off, retry.run)}
-        {action('Edit', edit.off, edit.run)}
-        {action('Discard', null, onDiscard)}
-      </div>
+    <div role="group" aria-label="Message not sent" className="flex h-6 items-center gap-0.5 text-[11px]">
+      <span className="mr-1 text-[var(--danger)]">Not sent</span>
+      {retry && action('Retry', retry.off, retry.run)}
+      {action('Edit', edit.off, edit.run)}
+      {action('Discard', null, onDiscard)}
     </div>
   );
 }
@@ -89,12 +65,12 @@ function AuthorLine({ icon, name, model }: { icon: ReactNode; name: string; mode
   );
 }
 
-export function AgentMessage({
+/** Above a stored reply: who wrote it, and (when there is one) what the turn used. */
+export function ReplyHeader({
   message: m,
   project,
   canInspect,
   onInspect,
-  onOpenPlan,
   onFold,
 }: {
   message: StudioMessage;
@@ -102,26 +78,31 @@ export function AgentMessage({
   /** The receipt's session exists and can open in the panel. */
   canInspect: (sessionId: string) => boolean;
   onInspect: (sessionId: string) => void;
-  /** Absent where there is no plan to open. */
-  onOpenPlan?: (tab: RailUpdateMeta['tab']) => void;
   /** Called right before the receipt opens or closes. */
   onFold: () => void;
 }) {
   const actor = formatActor(m.authorId);
   const family = familyOfProvider(m.provider) ?? actorFamily(actor, project.settings.roles);
   const receipt = readReceipt(m.meta);
-  const railUpdate = readRailUpdate(m.meta);
   return (
-    <div className="group/message space-y-2">
+    <div className="space-y-2">
       <AuthorLine
         icon={<ActorIcon actor={actor} family={family} className="size-4" />}
         name={actor.kind === 'other' ? m.authorName : actor.label}
         model={m.model}
       />
       {receipt && <ReceiptFold receipt={receipt} onInspect={canInspect(receipt.sessionId) ? onInspect : null} onFold={onFold} />}
-      <Md className="prose-al-chat text-[14px] leading-6 text-[var(--ink)]">{m.text}</Md>
+    </div>
+  );
+}
+
+/** Under a stored message: the plan tab its turn filled, and when it was written. */
+export function StoredFooter({ message: m, onOpenPlan }: { message: StudioMessage; /** Absent where there is no plan to open. */ onOpenPlan?: (tab: RailUpdateMeta['tab']) => void }) {
+  const railUpdate = m.authorKind === 'human' ? null : readRailUpdate(m.meta);
+  return (
+    <div className="space-y-1">
       {railUpdate && onOpenPlan && <RailUpdateChip update={railUpdate} onOpen={() => onOpenPlan(railUpdate.tab)} />}
-      <MessageMeta message={m} className="!mt-1" />
+      <MessageMeta message={m} />
     </div>
   );
 }
@@ -234,33 +215,22 @@ const STRUCTURED_LABEL: Record<string, string> = {
   'agent:second_opinion': 'Running the Second Opinion…',
 };
 
-const QUIET: TurnActivity = { text: null, tools: [], replied: false };
-
-/** A turn in flight: who is working, for how long, the running tool, and (chat turns) the reply as it is written. */
-export function LiveTurnRow({
-  turnId,
+/** Above a turn in flight: who is working, and for how long. Its tools and the reply as it is written are the message's own. */
+export function LiveHeader({
   authorId,
   kind,
   startedAt,
   project,
   model,
-  store,
 }: {
-  /** Null while its turn has not been announced yet. */
-  turnId: string | null;
   authorId: string;
   kind: 'chat' | 'structured';
   startedAt: string;
   project: Project;
   model: { family: ModelFamily; model: string } | null;
-  /** Where its turn is live. */
-  store: LiveStore;
 }) {
-  const activity = useLive((s) => (turnId === null ? undefined : s.activity.get(turnId)), store) ?? QUIET;
-  if (activity.replied) return null;
   const actor = formatActor(authorId);
   const family = model?.family ?? actorFamily(actor, project.settings.roles);
-  const tool = activity.tools.at(-1);
   const label = kind === 'structured' ? STRUCTURED_LABEL[authorId] : undefined;
   return (
     <div className="space-y-2">
@@ -268,12 +238,8 @@ export function LiveTurnRow({
       <div className={cn(foldRow, 'min-w-0 gap-2')}>
         <span role="status" className="sr-only">{`${actor.label} is working`}</span>
         <Working since={startedAt} className="shrink-0" />
-        {tool !== undefined && <span className="truncate font-mono text-[11px]">{tool}</span>}
       </div>
       {label !== undefined && <p className="text-[14px] leading-6 text-[var(--ink-3)]">{label}</p>}
-      {kind === 'chat' && activity.text !== null && activity.text !== '' && (
-        <Md className="prose-al-chat text-[14px] leading-6 text-[var(--ink)]">{activity.text}</Md>
-      )}
     </div>
   );
 }

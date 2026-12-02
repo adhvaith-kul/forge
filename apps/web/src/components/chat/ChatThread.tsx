@@ -1,18 +1,50 @@
-import { useEffect, useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowDown, CircleAlert } from 'lucide-react';
+import { MessageList, useStickyFollow } from '@chassis/chat';
+import type { ChatMessage } from '@chassis/chat/runtime';
 import type { ModelFamily, Project, RailUpdateMeta, StudioMessage, Turn } from '#shared';
-import type { LiveStore } from '../../live.ts';
+import { useLive, type LiveStore } from '../../live.ts';
 import { announcer } from '../../shell/announcements.ts';
-import { composerDrafts, getComposerDraft, subscribeComposerDrafts } from '../../shell/composerDrafts.ts';
-import { isEntry, outgoing, type OutgoingEntry } from '../../shell/outgoing.ts';
+import { composerDrafts, subscribeComposerDrafts, getComposerDraft } from '../../shell/composerDrafts.ts';
+import { FOLLOW_PX } from '../../shell/follow.ts';
+import type { TurnActivity } from '../../shell/liveTurns.ts';
+import { outgoing, type OutgoingEntry } from '../../shell/outgoing.ts';
 import type { OutgoingMessage, StudioRequest } from '../../shell/studioRequests.ts';
 import { Button, Notice, Tooltip } from '../ui/index.ts';
 import { ErrorNotice } from '../views/common.tsx';
-import { AgentMessage, LiveTurnRow, UnsentMessage, UserMessage } from './Timeline.tsx';
+import { LiveHeader, ReplyHeader, StoredFooter, UnsentFooter } from './Timeline.tsx';
 import { announce } from './announce.ts';
-import { useFollow } from './useFollow.ts';
+import { rowOf, storedMessages, trailingMessages } from './chatAdapter.ts';
 
 const NONE: readonly StudioMessage[] = [];
+const NO_ACTIVITY: ReadonlyMap<string, TurnActivity> = new Map();
+
+/**
+ * Subscribes to the activity of this thread's turns only: the selector returns the same map until one of those turns
+ * changes, so other threads' (and side chats') activity never re-renders this one.
+ */
+function useTurnActivity(turns: readonly Turn[], store: LiveStore): ReadonlyMap<string, TurnActivity> {
+  const last = useRef<ReadonlyMap<string, TurnActivity>>(NO_ACTIVITY);
+  return useLive((s) => {
+    if (turns.length === 0) return NO_ACTIVITY;
+    const prev = last.current;
+    const next = new Map<string, TurnActivity>();
+    let same = prev.size === turns.length;
+    for (const t of turns) {
+      const a = s.activity.get(t.turnId);
+      if (a === undefined) {
+        same = same && !prev.has(t.turnId);
+        continue;
+      }
+      next.set(t.turnId, a);
+      if (prev.get(t.turnId) !== a) same = false;
+    }
+    if (next.size !== prev.size) same = false;
+    if (same) return prev;
+    last.current = next;
+    return next;
+  }, store);
+}
 
 /** What a thread does with the messages that are not sent yet. */
 export interface UnsentActions {
@@ -61,16 +93,27 @@ export function ChatThread({
   /** Shown in the side panel, which remembers where its tabs were scrolled to. */
   inPanel?: boolean;
 }) {
-  const { scrollRef, contentRef, following, scrollToBottom, hold } = useFollow(threadId);
-  const unsent = useSyncExternalStore(outgoing.subscribe, outgoing.get).filter((e) => e.threadId === threadId);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sent = useSyncExternalStore(outgoing.subscribe, outgoing.get);
+  const unsent = useMemo(() => sent.filter((e) => e.threadId === threadId), [sent, threadId]);
   /** Copies of the draft other windows had when this one was opened. */
-  const copies = useSyncExternalStore(subscribeComposerDrafts, composerDrafts.left).filter((d) => d.threadId === threadId);
+  const left = useSyncExternalStore(subscribeComposerDrafts, composerDrafts.left);
+  const copies = useMemo(() => left.filter((d) => d.threadId === threadId), [left, threadId]);
   const boxEmpty = useSyncExternalStore(subscribeComposerDrafts, () => getComposerDraft(threadId).text === '');
   const said = useSyncExternalStore(announcer.subscribe, () => announcer.get(threadId));
+  // Only a thread with turns in flight listens to what they do.
+  const activity = useTurnActivity(turns, store);
   const thread = messages ?? NONE;
   const busy = request !== null || turns.length > 0;
-  const storedIds = new Set(thread.map((m) => m.meta.clientId));
-  const repliedTurns = new Set(thread.map((m) => m.meta.turnId));
+
+  // The stored rows are kept while `messages` is the same, so streaming only rebuilds the trailing live rows.
+  const stored = useMemo(() => storedMessages(messages), [messages]);
+  const trailing = useMemo(
+    () => trailingMessages({ messages, outgoing: unsent, copies, turns, activity, request }),
+    [messages, unsent, copies, turns, activity, request],
+  );
+  const chat = useMemo(() => [...stored, ...trailing], [stored, trailing]);
+  const { isFollowing, jumpToBottom, hold } = useStickyFollow(scrollRef, [chat], { resetKey: threadId, threshold: FOLLOW_PX });
 
   /** Also where it failed under the id it had. */
   function settled({ clientId, was }: OutgoingEntry) {
@@ -91,95 +134,89 @@ export function ChatThread({
     for (const m of thread) outgoing.noteStored(m);
   }, [thread, unsent.length]);
 
+  const renderHeader = (message: ChatMessage): ReactNode => {
+    const row = rowOf(message);
+    if (row?.kind === 'live') return <LiveHeader authorId={row.authorId} kind={row.turn} startedAt={row.startedAt} project={project} model={modelOf(row.authorId)} />;
+    if (row?.kind === 'stored' && row.message.authorKind !== 'human') {
+      return <ReplyHeader message={row.message} project={project} canInspect={canInspect} onInspect={onInspect} onFold={hold} />;
+    }
+    return null;
+  };
+
+  const renderFooter = (message: ChatMessage): ReactNode => {
+    const row = rowOf(message);
+    switch (row?.kind) {
+      case 'stored':
+        return <StoredFooter message={row.message} onOpenPlan={onOpenPlan} />;
+      case 'sending':
+        // Not stored yet: nothing to copy or date, only the room they will take.
+        return <div className="h-6" />;
+      case 'unsent': {
+        const e = row.entry;
+        return (
+          <UnsentFooter
+            retry={{
+              off: e.gone ? 'Its side chat was deleted' : busy ? 'Wait for the current reply' : (actions.blocked?.(e) ?? null),
+              run: () => {
+                actions.send(threadId, e);
+                actions.focusBox();
+              },
+            }}
+            edit={{
+              off: boxEmpty ? null : 'The message box has text',
+              run: () => {
+                if (!outgoing.edit(e.clientId)) return;
+                settled(e);
+                actions.focusBox();
+              },
+            }}
+            onDiscard={() => {
+              outgoing.discard(e.clientId);
+              settled(e);
+              actions.focusBox();
+            }}
+          />
+        );
+      }
+      case 'copy': {
+        const d = row.draft;
+        return (
+          <UnsentFooter
+            edit={{
+              off: boxEmpty ? null : 'The message box has text',
+              run: () => {
+                if (composerDrafts.editLeft(d.rev)) actions.focusBox();
+              },
+            }}
+            onDiscard={() => {
+              composerDrafts.discardLeft(d.rev);
+              actions.focusBox();
+            }}
+          />
+        );
+      }
+      default:
+        return null;
+    }
+  };
+
   return (
-    <div className="relative min-h-0 flex-1">
+    <div className="cc-root al-chat relative min-h-0 flex-1">
       <div ref={scrollRef} data-panel-scroll={inPanel ? 'end' : undefined} className={inPanel ? 'h-full overflow-y-auto px-4' : 'h-full overflow-y-auto px-5'}>
-        <div ref={contentRef} className={inPanel ? 'mx-auto w-full max-w-[46rem] space-y-7 pb-6 pt-5' : 'mx-auto w-full max-w-[46rem] space-y-7 pb-8 pt-8'}>
+        <div className={inPanel ? 'mx-auto w-full max-w-[46rem] space-y-7 pb-6 pt-5' : 'mx-auto w-full max-w-[46rem] space-y-7 pb-8 pt-8'}>
           {header}
-          {thread.map((m) =>
-            m.authorKind === 'human' ? (
-              <UserMessage key={m.id} text={m.text} message={m} />
-            ) : (
-              <AgentMessage key={m.id} message={m} project={project} canInspect={canInspect} onInspect={onInspect} onOpenPlan={onOpenPlan} onFold={hold} />
-            ),
-          )}
-          {unsent.map((e) =>
-            storedIds.has(e.clientId) ? null : request?.message && isEntry(e, request.message) ? (
-              <UserMessage key={e.clientId} text={e.text} />
-            ) : (
-              // Whether it is stored shows once the thread is loaded.
-              messages !== null && (
-                <UnsentMessage
-                  key={e.clientId}
-                  text={e.text}
-                  retry={{
-                    off: e.gone ? 'Its side chat was deleted' : busy ? 'Wait for the current reply' : (actions.blocked?.(e) ?? null),
-                    run: () => {
-                      actions.send(threadId, e);
-                      actions.focusBox();
-                    },
-                  }}
-                  edit={{
-                    off: boxEmpty ? null : 'The message box has text',
-                    run: () => {
-                      if (!outgoing.edit(e.clientId)) return;
-                      settled(e);
-                      actions.focusBox();
-                    },
-                  }}
-                  onDiscard={() => {
-                    outgoing.discard(e.clientId);
-                    settled(e);
-                    actions.focusBox();
-                  }}
-                />
-              )
-            ),
-          )}
-          {messages !== null &&
-            copies.map((d) => (
-              <UnsentMessage
-                key={d.rev}
-                text={d.text}
-                edit={{
-                  off: boxEmpty ? null : 'The message box has text',
-                  run: () => {
-                    if (composerDrafts.editLeft(d.rev)) actions.focusBox();
-                  },
-                }}
-                onDiscard={() => {
-                  composerDrafts.discardLeft(d.rev);
-                  actions.focusBox();
-                }}
-              />
-            ))}
-          {turns
-            .filter((t) => !repliedTurns.has(t.turnId))
-            .map((t) => (
-              <LiveTurnRow key={t.turnId} {...t} project={project} model={modelOf(t.authorId)} store={store} />
-            ))}
-          {/* Sent, but no turn announced yet (or the event stream is down). */}
-          {request !== null && request.kind !== 'approve' && request.authorId !== null && !request.turnSeen && turns.length === 0 && (
-            <LiveTurnRow
-              turnId={null}
-              authorId={request.authorId}
-              kind={request.kind}
-              startedAt={request.startedAt}
-              project={project}
-              model={modelOf(request.authorId)}
-              store={store}
-            />
-          )}
+          {/* The replies are announced below, once stored: the log itself stays quiet. */}
+          <MessageList messages={chat} streaming={busy} live="off" userMarkdown renderMessageHeader={renderHeader} renderMessageFooter={renderFooter} />
         </div>
       </div>
-      {!following && (
+      {!isFollowing && (
         <div className="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center">
           <Tooltip label="Scroll to bottom" side="top">
             <Button
               size="icon"
               className="pointer-events-auto !rounded-full shadow-[var(--shadow-pop)] [&_svg]:size-4"
               aria-label="Scroll to bottom"
-              onClick={scrollToBottom}
+              onClick={jumpToBottom}
             >
               <ArrowDown />
             </Button>
