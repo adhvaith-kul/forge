@@ -1,5 +1,5 @@
 import type { MessageAttachment, StudioMessage } from '#shared';
-import { attachmentSendBlock, composerAttachments, type ComposerAttachments } from './composerAttachments.ts';
+import { attachmentKey, attachmentKeyParts, attachmentSendBlock, composerAttachments, parseTook, type ComposerAttachments, type TookRecord } from './composerAttachments.ts';
 import {
   composerDrafts,
   isClientId,
@@ -30,7 +30,17 @@ export interface OutgoingEntry extends OutgoingMessage {
   readonly gone?: true;
   /** The id it had, and may have been sent under, until that turned out to be another message's. */
   readonly was?: string;
+  /**
+   * The box records it took when it was made (`TookRecord`): what clears the box for it, in any window, clears only
+   * those records, and only while they are of that generation. The ids their items were added under find their bytes.
+   */
+  readonly took?: readonly TookRecord[];
+  /** Its attachments the server no longer has: it cannot be sent again as it is (`UNAVAILABLE_NOTICE`). */
+  readonly unavailable?: readonly string[];
 }
+
+/** Why a message cannot be sent again: an attachment of it is not on the server any more. */
+export const UNAVAILABLE_NOTICE = 'An attachment is no longer on the server. Edit the message and remove it.';
 
 /** Each message is kept under this and a name of its own (an earlier build: its id), which never changes. */
 export const OUTGOING_PREFIX = 'al.outgoing.v2:';
@@ -64,7 +74,7 @@ export function orphanId(sideChatId: string, rev?: string): string {
 /** A stored message; null when it is not exactly that shape. It has text, attachments, or both. */
 export function parseEntry(value: unknown): OutgoingEntry | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { threadId, clientId, text, targets, at, home, gone, was, attachments } = value as Record<string, unknown>;
+  const { threadId, clientId, text, targets, at, home, gone, was, attachments, took, unavailable } = value as Record<string, unknown>;
   const recipients = readTargets(targets);
   const belongs = readHome(home);
   const sent = attachments === undefined ? [] : parseAttachments(attachments, MAX_KEPT_ATTACHMENTS);
@@ -74,6 +84,12 @@ export function parseEntry(value: unknown): OutgoingEntry | null {
   if (typeof text !== 'string' || (text === '' && sent.length === 0) || recipients === null || belongs === null || (gone !== undefined && gone !== true))
     return null;
   if (was !== undefined && !isClientId(was)) return null;
+  const moved = took === undefined ? [] : parseTook(took, MAX_KEPT_ATTACHMENTS);
+  if (moved === null || (took !== undefined && moved.length === 0)) return null;
+  const missing = unavailable === undefined ? [] : unavailable;
+  if (!Array.isArray(missing) || (unavailable !== undefined && missing.length === 0)) return null;
+  // Each of its attachments, once.
+  if (missing.some((id, i) => typeof id !== 'string' || !sent.some((a) => a.id === id) || missing.indexOf(id) !== i)) return null;
   return {
     threadId,
     clientId,
@@ -84,6 +100,8 @@ export function parseEntry(value: unknown): OutgoingEntry | null {
     ...(belongs ? { home: belongs } : {}),
     ...(gone ? { gone } : {}),
     ...(was ? { was } : {}),
+    ...(moved.length > 0 ? { took: moved } : {}),
+    ...(missing.length > 0 ? { unavailable: missing as string[] } : {}),
   };
 }
 
@@ -170,8 +188,8 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
   /** Every outgoing message, here and in storage. */
   const every = () => [...keyed.values(), ...records.all().values()];
 
-  // Nothing is deleted on the server that an outgoing message holds, here or in storage.
-  attachments.holdBy((id) => every().some((e) => e.attachments?.some((a) => a.id === id) === true));
+  // The bytes of an attachment an outgoing message holds, here or in storage, stay.
+  attachments.holdSourcesBy((from) => every().some((e) => e.took?.some((t) => t.from === from) === true));
 
   /** The id a thread's box is sent under: its draft's, or (attachments only) the one its content gives. */
   function boxId(threadId: string): string | undefined {
@@ -185,11 +203,18 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
     records.remove(key);
   }
 
+  /** The bytes of a message's attachments go (it was stored, discarded, or its thread is gone); see `attachments.release`. */
+  function release(entry: OutgoingEntry): void {
+    if (entry.took !== undefined) attachments.release(entry.took.map((t) => t.from));
+  }
+
   function remove(clientId: string): void {
     const key = keyOf(clientId);
     if (key === undefined) return;
+    const entry = keyed.get(key)!;
     drop(key);
     changed();
+    release(entry);
   }
 
   /** Its id is another message's: it needs its own to be sent. Every window gives it the same one, its record's name. */
@@ -234,9 +259,16 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
 
   /**
    * A message with this id is on its way or stored. A box that is that message (its id, its text, its uploaded
-   * attachments) is emptied of it; any other draft under its id is another message (see `drafts.sent`).
+   * attachments) is emptied of it: of the records it took (`took`; not known: what this window has), and only while
+   * they are of the generation it took. Any other draft under its id is another message (see `drafts.sent`).
+   * `stored`: the message is stored, so what it was made from is done with (the bytes of its attachments go).
+   * `here`: only this window's box is emptied, and the records stay in storage (the window that sent it removes them).
    */
-  function sent(clientId: string, said: Said): void {
+  function sent(
+    clientId: string,
+    said: Said,
+    { took, stored = false, here = false }: { took?: readonly TookRecord[] | undefined; stored?: boolean; here?: boolean } = {},
+  ): void {
     // Each box as it is now: exactly the message's attachments, and nothing that is not uploaded. (An empty box is the
     // box of a message without any.)
     const holds = new Map<string, boolean>();
@@ -248,14 +280,23 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
     for (const [threadId, same] of holds) {
       const draft = drafts.get(threadId);
       const isIt = boxId(threadId) === clientId && draft.text.trim() === said.text && (said.targets === null || sameTargets(draft.targets, said.targets));
-      if (isIt && same) attachments.take(threadId);
+      if (!isIt || !same) continue;
+      const before = attachments.took(threadId);
+      const taken = new Set(attachments.take(threadId, { took, durable: !here }).map((a) => attachmentKey(threadId, a.id)));
+      if (stored) attachments.release(before.filter((t) => taken.has(t.key)).map((t) => t.from));
     }
     drafts.sent(clientId, said.text, said.targets, boxIs);
   }
 
-  /** What is on its way is no draft any more, under whichever id it was begun. */
-  function clearDrafts(entry: OutgoingEntry): void {
-    for (const id of [entry.clientId, entry.was]) if (id !== undefined) sent(id, entry);
+  /**
+   * What is on its way is no draft any more, under whichever id it was begun. `here`: another window just sent it, and
+   * removes the box records it took itself; this window's view of storage may be older than that window's, so it
+   * removes none (a box that window put back meanwhile stays).
+   */
+  function clearDrafts(entry: OutgoingEntry, { here = false } = {}): void {
+    // Without attachments it took none.
+    const took = entry.took ?? (entry.attachments === undefined ? [] : undefined);
+    for (const id of [entry.clientId, entry.was]) if (id !== undefined) sent(id, entry, { took, here });
   }
 
   return {
@@ -284,19 +325,24 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
       const entry: OutgoingEntry = { threadId, clientId, text, targets, at, ...(home ? { home } : {}) };
       // Saved here before it is gone there: the entry with the box's attachments is stored, then the box is emptied.
       // Where it cannot be stored, the box is emptied here only: a reload shows the draft again, so nothing is lost.
-      const sending = box.length > 0 ? { ...entry, attachments: box.map(toMessageAttachment) } : entry;
+      const took = attachments.took(threadId);
+      const sending = box.length > 0 ? { ...entry, attachments: box.map(toMessageAttachment), took } : entry;
       const durable = add(sending) === 'stored';
-      if (box.length > 0) attachments.take(threadId, { durable });
+      if (box.length > 0) attachments.take(threadId, { durable, took });
       drafts.moved(threadId, targets, durable);
       return sending;
     },
-    /** Drops a message the user discarded. Its attachments are not deleted on the server: what no message took expires there. */
+    /**
+     * Drops a message the user discarded, and the bytes of its attachments. Nothing is deleted on the server: what no
+     * message took expires there.
+     */
     discard(clientId: string): void {
       remove(clientId);
     },
     /**
      * Moves a message back into the message box, its text and its attachments; false when the box has either. Only
-     * when they are stored there does it go from storage; otherwise a reload shows it here again.
+     * when they are stored there does it go from storage; otherwise a reload shows it here again. An attachment the
+     * server no longer has comes back as a failed one that says so, which Retry uploads again from its bytes.
      */
     edit(clientId: string): boolean {
       const entry = entries.find((e) => e.clientId === clientId);
@@ -304,7 +350,12 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
       if (!entry || key === undefined || attachments.get(entry.threadId).length > 0) return false;
       const kept = drafts.restore(entry.threadId, entry);
       if (kept === false) return false;
-      const filed = attachments.restore(entry.threadId, entry.attachments ?? [], entry.home);
+      const from = new Map<string, string>();
+      for (const t of entry.took ?? []) {
+        const id = attachmentKeyParts(t.key)?.id;
+        if (id !== undefined && t.from !== undefined) from.set(id, t.from);
+      }
+      const filed = attachments.restore(entry.threadId, entry.attachments ?? [], entry.home, { from, gone: new Set(entry.unavailable ?? []) });
       if (kept === 'stored' && filed) remove(clientId);
       else {
         keyed.delete(key);
@@ -336,9 +387,10 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
       if (full() || moved.length > MAX_KEPT_ATTACHMENTS) return 'full';
       if (text.trim() === '' && moved.length === 0) return 'stored';
       const entry: OutgoingEntry = { threadId: home.initiativeId, clientId: orphanId(threadId, rev), text: text.trim(), targets, at, home, gone: true };
+      const took = moved.length > 0 ? attachments.took(threadId) : [];
       // Saved here before it is gone there.
-      const kept = add(moved.length > 0 ? { ...entry, attachments: moved } : entry);
-      if (moved.length > 0) attachments.take(threadId, { durable: kept === 'stored' });
+      const kept = add(moved.length > 0 ? { ...entry, attachments: moved, took } : entry);
+      if (moved.length > 0) attachments.take(threadId, { durable: kept === 'stored', took });
       return kept;
     },
     /**
@@ -358,14 +410,43 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
         changed();
       }
     },
-    /** Drops every message of a thread that is gone. Their attachments are not deleted on the server (they expire there). */
+    /**
+     * Drops every message of a thread that is gone, and the bytes of their attachments. Nothing is deleted on the
+     * server (they expire there).
+     */
     dropThread(threadId: string): void {
       const gone = [...keyed].filter(([, e]) => e.threadId === threadId);
       for (const [key] of gone) drop(key);
       if (gone.length > 0) changed();
+      for (const [, e] of gone) release(e);
     },
-    /** The ids of every upload an outgoing message holds, here and in storage. */
-    heldIds: (): string[] => [...new Set(every().flatMap((e) => e.attachments?.map((a) => a.id) ?? []))],
+    /**
+     * The uploads an outgoing message holds (here and in storage) to keep on the server, and what to do with those the
+     * server no longer has (`gone`): each message that holds one says so, here and, while it is still there, in
+     * storage. It never creates or brings back a message. (What the server says is claimed changes nothing here: a
+     * message leaves only by being stored, or by what the user does.)
+     */
+    holding(): { ids: string[]; gone: (ids: ReadonlySet<string>) => void } {
+      const ids = [...new Set(every().flatMap((e) => e.attachments?.map((a) => a.id) ?? []))];
+      return {
+        ids,
+        gone(gone: ReadonlySet<string>): void {
+          const stored = records.all();
+          let any = false;
+          for (const [key, here] of [...keyed]) {
+            // As it is stored now, where it is.
+            const e = stored.get(key) ?? here;
+            const missing = (e.attachments ?? []).filter((a) => gone.has(a.id) || e.unavailable?.includes(a.id) === true).map((a) => a.id);
+            if (missing.length === (e.unavailable?.length ?? 0)) continue;
+            const marked: OutgoingEntry = { ...e, unavailable: missing };
+            keyed.set(key, marked);
+            if (stored.has(key)) records.put(key, marked);
+            any = true;
+          }
+          if (any) changed();
+        },
+      };
+    },
     /** A stored message, however it was learned: it is not outgoing any more. Another one under its id needs its own. */
     noteStored(message: StudioMessage): void {
       const { clientId } = message.meta;
@@ -373,12 +454,16 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
       const targets = readTargets(message.meta.targets);
       const said: Said = { text: message.text, targets, attachments: message.attachments };
       const concerned = [...keyed].filter(([, e]) => e.clientId === clientId || e.was === clientId);
+      const done = concerned.filter(([, e]) => sameMessage(e, said));
       for (const [key, e] of concerned) {
         if (sameMessage(e, said)) drop(key);
         else if (e.clientId === clientId) rename(key, e);
       }
       if (concerned.length > 0) changed();
-      sent(clientId, said);
+      // The box records the message took, as far as its entries here say.
+      const took = done.some(([, e]) => e.took !== undefined) ? done.flatMap(([, e]) => e.took ?? []) : undefined;
+      sent(clientId, said, { took, stored: true });
+      for (const [, e] of done) release(e);
     },
     /** Loads saved messages and saves every later change. Called once, after the drafts, before the first render. */
     persist(to: RecordStorage): void {
@@ -410,7 +495,7 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
         settleIds();
       }
       changed();
-      if (entry !== null) clearDrafts(entry);
+      if (entry !== null) clearDrafts(entry, { here: true });
     },
   };
 }

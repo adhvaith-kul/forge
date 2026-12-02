@@ -1,7 +1,8 @@
-// What a file attachment is uploaded from, kept in IndexedDB until it is uploaded, so a reload or another window can
-// upload it again (a pasted text keeps its text in its own record instead; see `composerAttachments.ts`).
+// What a file attachment is uploaded from, kept in IndexedDB until the user removes it or the message holding it is
+// stored or discarded (not only until it is uploaded: the server lets an upload expire), so a reload or another window
+// can upload it again (a pasted text keeps its text in its own record instead; see `composerAttachments.ts`).
 
-/** The sources of the attachments that are not uploaded yet, by attachment id. Every call may fail. */
+/** The sources of file attachments, by the id each was added under. Every call may fail. */
 export interface AttachmentSources {
   put(id: string, file: Blob): Promise<void>;
   /** Undefined when there is none. */
