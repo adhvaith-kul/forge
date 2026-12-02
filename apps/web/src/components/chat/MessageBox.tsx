@@ -1,7 +1,8 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/chat/ChatComposer.tsx
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ChatComposer } from '@chassis/chat';
-import type { Project } from '#shared';
+import { ChatComposer, attachmentBlockReason } from '@chassis/chat';
+import { ATTACHMENT_ACCEPT, type Project } from '#shared';
+import { composerAttachments } from '../../shell/composerAttachments.ts';
 import {
   EMPTY_COMPOSER,
   MAX_DRAFTS,
@@ -68,8 +69,13 @@ export function MessageBox({
   const full = useSyncExternalStore(outgoing.subscribe, outgoing.full);
   /** Why the text would not survive this window. */
   const keptHere = useSyncExternalStore(subscribeComposerDrafts, () => composerDrafts.keptHere(threadId));
-  /** Why nothing can be sent now, whatever the box says. */
-  const wait = running ? 'Wait for the current reply' : full ? 'Too many unsent messages: send or discard one first' : null;
+  // The thread's attachments: the store uploads them, whichever thread is on screen.
+  const attachments = useSyncExternalStore(composerAttachments.subscribe, () => composerAttachments.get(threadId));
+  const attachmentNotice = useSyncExternalStore(composerAttachments.subscribe, () => composerAttachments.notice(threadId));
+  /** Why the uploaded attachments would not survive this window. */
+  const filesKeptHere = useSyncExternalStore(composerAttachments.subscribe, () => composerAttachments.keptHere(threadId));
+  /** Why nothing can be sent now: a reply on its way, a full list, then attachments still uploading or failed. */
+  const wait = running ? 'Wait for the current reply' : full ? 'Too many unsent messages: send or discard one first' : attachmentBlockReason(attachments);
   const boxRef = useRef<HTMLDivElement>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
   const seenFocus = useRef(focusSeq);
@@ -99,6 +105,7 @@ export function MessageBox({
     if (next.length > 0) setComposerDraft(threadId, { text, targets: next }, home);
   }
 
+  /** Text, attachments or both (the composer sends only when there is something and nothing is uploading). */
   function submit() {
     if (wait !== null) return;
     const message = outgoing.send(threadId, new Date().toISOString(), targets);
@@ -147,12 +154,27 @@ export function MessageBox({
         inputRef={ref}
         extras={recipients}
         notice={
-          keptHere !== null && (
+          (keptHere !== null || filesKeptHere !== null) && (
             <p role="status" className="px-4 pb-1.5 text-[11.5px] leading-snug text-[var(--draft)]">
-              Kept in this window only: {keptHere === 'full' ? `${MAX_DRAFTS} unsent messages. Send or discard one.` : 'this browser cannot store it.'}
+              Kept in this window only:{' '}
+              {keptHere === 'full'
+                ? `${MAX_DRAFTS} unsent messages. Send or discard one.`
+                : keptHere !== null
+                  ? 'this browser cannot store it.'
+                  : 'this browser cannot store the attachments.'}
             </p>
           )
         }
+        // The message box shows the thread's attachments; the thread around it takes drops (see `AttachmentDropZone`).
+        attachments={attachments}
+        onAddFiles={(files) => composerAttachments.addFiles(threadId, files)}
+        onAddPastedText={(pasted) => composerAttachments.addPastedText(threadId, pasted)}
+        onRemoveAttachment={(id) => composerAttachments.remove(threadId, id)}
+        onRetryAttachment={(id) => composerAttachments.retry(threadId, id)}
+        attachmentNotice={attachmentNotice}
+        onDismissAttachmentNotice={() => composerAttachments.dismissNotice(threadId)}
+        accept={ATTACHMENT_ACCEPT}
+        acceptDrop={false}
       />
     </div>
   );

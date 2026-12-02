@@ -13,6 +13,7 @@ import type {
   InboxItem,
   Initiative,
   InitiativePatchInput,
+  MessageAttachment,
   MergeStepKind,
   MockupScreen,
   PreviewInfo,
@@ -40,6 +41,7 @@ import type {
   Turn,
   WorktreeContents,
 } from '#shared';
+import { toMessageAttachment, parseAttachment } from './shell/messageAttachments.ts';
 
 /** Mirrors `RepoInspection` from the git layer (the web app only imports `#shared`). */
 export interface RepoInspection {
@@ -91,6 +93,12 @@ export class ApiError extends Error {
   }
 }
 
+/** The error a refusal stands for: the server's text (its code comes on its own), or `fallback`. */
+function refusal(data: unknown, status: number, fallback: string): ApiError {
+  const { error, code } = (typeof data === 'object' && data !== null ? data : {}) as { error?: string; code?: string };
+  return new ApiError(error?.replace(`[Invariant:${code}] `, '') || fallback, status, code ?? null);
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -100,12 +108,96 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const { error, code } = data as { error?: string; code?: string };
-    // The code comes on its own; the text is for the user.
-    throw new ApiError(error?.replace(`[Invariant:${code}] `, '') || `Request failed (${res.status})`, res.status, code ?? null);
-  }
+  if (!res.ok) throw refusal(data, res.status, `Request failed (${res.status})`);
   return data as T;
+}
+
+/** What an upload sends: a file (as it was picked, dropped or pasted), or a pasted text. */
+export interface AttachmentUpload {
+  readonly kind: string;
+  readonly file?: File | undefined;
+  readonly text?: string | undefined;
+}
+
+/** The body of `POST /api/attachments`: a file as form data (its one field `file`), a pasted text as JSON. */
+export function uploadBody(item: AttachmentUpload): { body: FormData | string; contentType: string | null } {
+  if (item.file !== undefined) {
+    const form = new FormData();
+    form.append('file', item.file, item.file.name);
+    // The browser sets the multipart type with its boundary.
+    return { body: form, contentType: null };
+  }
+  if (item.kind === 'pasted-text' && item.text !== undefined) {
+    return { body: JSON.stringify({ kind: 'pasted-text', text: item.text }), contentType: 'application/json' };
+  }
+  throw new Error('Upload failed');
+}
+
+/** The part of `XMLHttpRequest` an upload uses. */
+export type UploadRequest = Pick<XMLHttpRequest, 'open' | 'setRequestHeader' | 'send' | 'abort' | 'status' | 'responseText' | 'onload' | 'onerror' | 'onabort'> & {
+  readonly upload: Pick<XMLHttpRequestUpload, 'onprogress'>;
+};
+
+/**
+ * Uploads one attachment, reporting how much of it is sent (0..1); `signal` stops it. Resolves with the attachment as
+ * the server keeps it; rejects with the server's reason, or "Upload failed", or "Upload stopped".
+ * (`XMLHttpRequest`, since `fetch` does not report the progress of what it sends.)
+ */
+export function uploadAttachment(
+  item: AttachmentUpload,
+  signal: AbortSignal,
+  onProgress: (progress: number) => void,
+  open: () => UploadRequest = () => new XMLHttpRequest(),
+): Promise<MessageAttachment> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error('Upload stopped'));
+      return;
+    }
+    let body: ReturnType<typeof uploadBody>;
+    try {
+      body = uploadBody(item);
+    } catch (e) {
+      reject(e as Error);
+      return;
+    }
+    const xhr = open();
+    const stop = () => xhr.abort();
+    const done = () => signal.removeEventListener('abort', stop);
+    xhr.open('POST', '/api/attachments');
+    if (body.contentType !== null) xhr.setRequestHeader('Content-Type', body.contentType);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onProgress(Math.min(1, e.loaded / e.total));
+    };
+    xhr.onload = () => {
+      done();
+      let data: unknown = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {
+        // not JSON: nothing the server said
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(refusal(data, xhr.status, 'Upload failed'));
+        return;
+      }
+      // Its fields as an attachment has them; an answer that is not one is a failed upload.
+      const fields = typeof data === 'object' && data !== null ? data : {};
+      const attachment = 'id' in fields ? parseAttachment(toMessageAttachment(fields as MessageAttachment)) : null;
+      if (attachment === null) reject(new Error('Upload failed'));
+      else resolve(attachment);
+    };
+    xhr.onerror = () => {
+      done();
+      reject(new Error('Upload failed'));
+    };
+    xhr.onabort = () => {
+      done();
+      reject(new Error('Upload stopped'));
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    xhr.send(body.body);
+  });
 }
 
 export const api = {
@@ -149,6 +241,10 @@ export const api = {
   listSideMessages: (id: string) => request<{ messages: SideChatMessage[] }>(`/api/side-chats/${id}/messages`),
   sendSideMessage: (id: string, message: SideMessageInput) =>
     request<SideMessageResult>(`/api/side-chats/${id}/messages`, { method: 'POST', body: JSON.stringify(message) }),
+  /** Uploads a file or a pasted text for the message box (see `uploadAttachment`). */
+  uploadAttachment: (item: AttachmentUpload, signal: AbortSignal, onProgress: (progress: number) => void) => uploadAttachment(item, signal, onProgress),
+  /** Deletes an upload no message holds (409 `ATTACHMENT_IN_USE` once one does, 404 when it is unknown). */
+  discardAttachment: (id: string) => request<unknown>(`/api/attachments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /**
    * Direct plan edits (phase, UI flag, Verification, brief / draft fields). Brief and draft patches are shallow-merged.
    * `planRevision` is the plan they were made on; the server refuses (409 `PLAN_CHANGED`) when it is another one now.

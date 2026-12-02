@@ -208,3 +208,61 @@ test('a call sent before its turn is announced shows the author as working, once
   // An approval has no author to wait for.
   assert.deepEqual(threadMessages(view({ request: request({ kind: 'approve', authorId: null }) })), []);
 });
+
+// ---------------------------------------------------------------------------
+// Attachments
+// ---------------------------------------------------------------------------
+
+const image = {
+  id: '00000000-0000-4000-8000-000000000001',
+  kind: 'image',
+  name: 'shot.png',
+  mimeType: 'image/png',
+  sizeBytes: 2048,
+  url: '/api/attachments/00000000-0000-4000-8000-000000000001',
+} as const;
+const pasted = {
+  id: '00000000-0000-4000-8000-000000000002',
+  kind: 'pasted-text',
+  name: 'Pasted text',
+  mimeType: 'text/plain',
+  sizeBytes: 12,
+  url: '/api/attachments/00000000-0000-4000-8000-000000000002',
+  text: 'one\ntwo\nthree',
+  lineCount: 3,
+} as const;
+
+test('a stored message’s attachments are the chat message’s, in order; one without has none', () => {
+  const m = storedMessage(stored('m1', 1, { authorKind: 'human', attachments: [pasted, image] }));
+  assert.deepEqual(m.attachments, [pasted, image]);
+  assert.equal('attachments' in storedMessage(stored('m2', 2)), false);
+  assert.equal('attachments' in storedMessage(stored('m3', 3, { attachments: [] })), false);
+});
+
+test('a message being sent and one not sent show their attachments; a copy another window left has none', () => {
+  const sending = entry('c1', { attachments: [image] });
+  const out = threadMessages(
+    view({
+      outgoing: [sending, entry('c2', { attachments: [pasted, image] })],
+      copies: [copy('r1')],
+      request: request({ message: { clientId: 'c1', text: sending.text, targets: ['pm'], attachments: [image] } }),
+    }),
+  );
+  assert.deepEqual(kinds(out.slice(0, 3)), ['sending', 'unsent', 'copy']);
+  assert.deepEqual(
+    out.slice(0, 3).map((m) => m.attachments?.map((a) => a.id)),
+    [[image.id], [pasted.id, image.id], undefined],
+  );
+  // The request for the same id and text with other attachments is not this message.
+  const other = threadMessages(view({ outgoing: [sending], request: request({ message: { clientId: 'c1', text: sending.text, targets: ['pm'] } }) }));
+  assert.equal(rowOf(other[0]!)?.kind, 'unsent');
+});
+
+test('a message of attachments only has them and an empty text (for which MessageItem draws no bubble)', () => {
+  const [m] = threadMessages(view({ messages: [stored('m1', 1, { authorKind: 'human', text: '', attachments: [image] })] }));
+  assert.equal(m!.role, 'user');
+  assert.equal(textOf(m!), '');
+  assert.deepEqual(m!.attachments, [image]);
+  const [unsent] = threadMessages(view({ outgoing: [entry('c1', { text: '', attachments: [pasted] })] }));
+  assert.deepEqual([textOf(unsent!), unsent!.attachments], ['', [pasted]]);
+});

@@ -331,6 +331,16 @@ export function createComposerDrafts(now: () => number = Date.now) {
       const clientId = text === '' ? undefined : keep ? before.clientId : newClientId();
       change(threadId, contentOf({ text, targets, clientId }), { edited: true, tried: false, home });
     },
+    /**
+     * What else the box holds (its attachments) changed, or was sent: a message that may have reached the server is
+     * never changed, so a draft put back from one is another message from now on.
+     */
+    renewId(threadId: string): void {
+      const copy = copies.get(threadId);
+      if (copy === undefined || !copy.tried || copy.draft.clientId === undefined) return;
+      const { text, targets } = copy.draft;
+      change(threadId, contentOf({ text, targets, clientId: text === '' ? undefined : newClientId() }), { edited: true, tried: false });
+    },
     /** Puts a message that was not sent back into an empty box; as it is, it is still that message. */
     restore(threadId: string, { text, targets, clientId, home }: Required<ComposerDraft> & { home?: ThreadHome }): boolean {
       if (get(threadId).text !== '') return false;

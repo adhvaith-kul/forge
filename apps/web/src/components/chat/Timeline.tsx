@@ -23,7 +23,8 @@ export function MessageMeta({ message, className }: { message: StudioMessage; cl
       <time dateTime={message.createdAt} title={at.toLocaleString()}>
         {formatMessageTime(message.createdAt, new Date())}
       </time>
-      <CopyButton text={message.text} label="Copy message" />
+      {/* An attachment-only message has no text to copy. */}
+      {message.text !== '' && <CopyButton text={message.text} label="Copy message" />}
     </div>
   );
 }
