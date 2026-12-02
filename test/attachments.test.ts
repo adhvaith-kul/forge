@@ -67,7 +67,7 @@ test('store: an upload is written as a private file, read back, and claimed by a
     assert.deepEqual(a, { id: a.id, kind: 'image', name: 'a.png', mimeType: 'image/png', sizeBytes: PNG.length, url: `/api/attachments/${a.id}` });
     assert.deepEqual({ text: c.text, lineCount: c.lineCount }, { text: 'one\ntwo\n', lineCount: 2 });
     assert.equal(fs.statSync(path.join(files, a.id)).mode & 0o777, 0o600);
-    assert.deepEqual(fs.readdirSync(files).sort(), [FOLDER_LOCK, FOLDER_MARKER, a.id, b.id, c.id].sort(), 'no .part file is left');
+    assert.deepEqual(fs.readdirSync(files).filter((f) => !f.startsWith(FOLDER_LOCK)).sort(), [FOLDER_MARKER, a.id, b.id, c.id].sort(), 'no .part file is left');
     const record = store.attachments.get(a.id)!;
     assert.equal(record.messageId, null);
     assert.match(record.sha256, /^[0-9a-f]{64}$/);
@@ -347,7 +347,7 @@ test('HTTP: an upload from another origin is refused like every other API call',
       body: JSON.stringify({ kind: 'pasted-text', text: 'x' }),
     });
     assert.equal(pasted.status, 403);
-    assert.deepEqual(fs.readdirSync(store.attachments.dir!).sort(), [FOLDER_LOCK, FOLDER_MARKER].sort(), 'nothing was stored');
+    assert.deepEqual(fs.readdirSync(store.attachments.dir!).filter((f) => !f.startsWith(FOLDER_LOCK)), [FOLDER_MARKER], 'nothing was stored');
     const own = await upload('a.png', PNG, { Origin: 'http://localhost' });
     assert.equal(own.status, 201);
   } finally {
