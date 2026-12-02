@@ -1,0 +1,621 @@
+// Server-side rules for attachments: the context check, the model's window and what is sent, ACP usage, serving,
+// the attachments folder, missing bytes, prompt history and pasted text.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { agent, PROTOCOL_VERSION, type ContentBlock } from '@agentclientprotocol/sdk';
+import { getModels } from '@mariozechner/pi-ai';
+import { estimateTokens } from '#context';
+import {
+  DefaultRuntimeRegistry,
+  attachmentNotes,
+  promptBlocks,
+  promptTokens,
+  resolvePiModel,
+  runAcpClientTurn,
+  toPiMessages,
+  type RuntimeAttachment,
+  type RuntimeRegistry,
+  type RuntimeTurnRequest,
+} from '#runtime';
+import { ATTACHMENT_LIMITS, type MessageAttachment, type SideChat, type SideMessageResult, type StudioMessage, type StudioMessageResult } from '#shared';
+import { FOLDER_ID_SETTING, FOLDER_MARKER, STRAY_FILE_AGE_MS, Store, openDatabase } from '#store';
+import { createApp } from '../apps/server/src/app.ts';
+import { attachmentLoader } from '../packages/studio/src/attachments.ts';
+import { attachmentTokens } from '../packages/studio/src/prompt-budget.ts';
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const utf8 = (s: string) => new TextEncoder().encode(s);
+
+function tempDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function setup(opts: Parameters<typeof createApp>[0] = {}, settings: Record<string, unknown> = {}) {
+  const repo = tempDir('al-att-srv-');
+  const instance = createApp({ dbPath: ':memory:', ...opts });
+  const { app, store, studio, context } = instance;
+  const project = store.createProject({ name: 'A', repoPath: repo, settings });
+  const initiative = studio.createInitiative({ projectId: project.id, title: 'A', intent: 'attachments' });
+  const upload = (name: string, bytes: Uint8Array) => {
+    const form = new FormData();
+    form.append('file', new File([bytes as Uint8Array<ArrayBuffer>], name));
+    return app.request('/api/attachments', { method: 'POST', body: form });
+  };
+  const uploaded = async (name: string, bytes: Uint8Array) => {
+    const res = await upload(name, bytes);
+    assert.equal(res.status, 201, await res.clone().text());
+    return (await res.json()) as MessageAttachment;
+  };
+  const json = async <T>(method: string, url: string, body?: unknown): Promise<{ status: number; json: T & { error: string; code: string } }> => {
+    const res = await app.request(url, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, json: (await res.json()) as T & { error: string; code: string } };
+  };
+  const pasted = async (text: string) => (await json<MessageAttachment>('POST', '/api/attachments', { kind: 'pasted-text', text })).json;
+  const cleanup = async () => {
+    await instance.dispose();
+    fs.rmSync(repo, { recursive: true, force: true });
+  };
+  return { instance, app, store, studio, context, project, initiative, upload, uploaded, pasted, json, cleanup };
+}
+
+type Setup = ReturnType<typeof setup>;
+
+// ---------------------------------------------------------------------------
+// S1: the context check uses the prompt the turn will really have
+// ---------------------------------------------------------------------------
+
+/**
+ * A role's session that is due for rotation (fill over 0.65 of the fake model's 200k window), with a pinned item of
+ * ~50k tokens. Rotation puts that item into the handoff brief and keeps it pinned: what the session carries over
+ * grows from ~50k to ~100k tokens.
+ */
+function dueSession(s: Setup, scope: { agentRole: string; scopeType: string; scopeId: string }) {
+  const session = s.context.ensureSession({ projectId: s.project.id, ...scope, provider: 'fake', model: 'fake-studio-v2', tier: s.instance.runtime.tierOf('fake') });
+  s.context.recordItem({ sessionId: session.id, category: 'task', label: 'Pinned notes', content: 'n'.repeat(190_000), pinned: true });
+  s.context.recordItem({ sessionId: session.id, category: 'conversation', label: 'Earlier talk', content: 'c'.repeat(323_000) });
+  assert.ok(s.context.shouldAutoRotate(session.id), 'due for rotation');
+  const carried = s.context.buildEpochContext(session.id, { excludeCategories: ['system', 'conversation'] }).text;
+  return { session, carriedTokens: estimateTokens(carried) };
+}
+
+/** ~65k tokens: fits beside the ~50k carried before rotation (140k budget), not beside the ~100k after it. */
+const MIDDLING = 'word '.repeat(49_400);
+
+test('S1 studio: a question that fits only before the due rotation is refused before anything is stored', async () => {
+  const s = setup();
+  try {
+    const { session, carriedTokens } = dueSession(s, { agentRole: 'studio:pm', scopeType: 'initiative', scopeId: s.initiative.id });
+    const question = await s.uploaded('q.txt', utf8(MIDDLING));
+    const questionTokens = estimateTokens(attachmentNotes.textBlock({ kind: 'text', name: 'q.txt', mimeType: 'text/plain', path: '/x', text: MIDDLING }));
+    assert.ok(questionTokens + carriedTokens + 5_000 < 140_000, 'it would fit the session as it is before rotating');
+
+    const before = s.store.listStudioMessages(s.initiative.id).length;
+    const url = `/api/initiatives/${s.initiative.id}/messages`;
+    const refused = await s.json('POST', url, { text: '', targets: ['pm'], attachments: [question.id] });
+    assert.deepEqual([refused.status, refused.json.code], [400, 'MESSAGE_TOO_LONG'], JSON.stringify(refused.json));
+    assert.ok(refused.json.error.endsWith('Remove an attachment or shorten the message.'), 'the pre-store wording');
+    assert.equal(s.store.listStudioMessages(s.initiative.id).length, before, 'nothing stored');
+    assert.equal(s.store.attachments.get(question.id)!.messageId, null, 'left unclaimed');
+    assert.equal(s.store.getSession(session.id)!.handoffCount, 1, 'rotated, as the turn would have first');
+    assert.equal((await s.app.request(`/api/attachments/${question.id}`, { method: 'DELETE' })).status, 200, 'so it can be removed');
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('S1 studio: a question that fits a due session is answered, rotating once', async () => {
+  const s = setup();
+  try {
+    const { session } = dueSession(s, { agentRole: 'studio:pm', scopeType: 'initiative', scopeId: s.initiative.id });
+    const note = await s.pasted('a short note');
+    const sent = await s.json<StudioMessageResult>('POST', `/api/initiatives/${s.initiative.id}/messages`, { text: 'hi', targets: ['pm'], attachments: [note.id] });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    assert.equal(sent.json.failed, null);
+    assert.equal(sent.json.replies.length, 1);
+    const after = s.store.getSession(session.id)!;
+    assert.deepEqual([after.handoffCount, after.epoch], [1, 2], 'rotated once, not again by the turn');
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('S1 side chat: refused before storing when only the pre-rotation session would hold it; answered with one rotation otherwise', async () => {
+  const s = setup();
+  try {
+    const chat = (await s.json<{ sideChat: SideChat }>('POST', `/api/initiatives/${s.initiative.id}/side-chats`, { role: 'architect' })).json.sideChat;
+    const { session } = dueSession(s, { agentRole: 'side:architect', scopeType: 'side_chat', scopeId: chat.id });
+    const url = `/api/side-chats/${chat.id}/messages`;
+    const question = await s.uploaded('q.txt', utf8(MIDDLING));
+    const refused = await s.json('POST', url, { text: '', attachments: [question.id] });
+    assert.deepEqual([refused.status, refused.json.code], [400, 'MESSAGE_TOO_LONG'], JSON.stringify(refused.json));
+    assert.equal(s.store.sideChats.messages(chat.id).length, 0, 'nothing stored');
+    assert.equal(s.store.attachments.get(question.id)!.messageId, null);
+    assert.equal((await s.app.request(`/api/attachments/${question.id}`, { method: 'DELETE' })).status, 200);
+    assert.equal(s.store.getSession(session.id)!.handoffCount, 1);
+
+    // Another chat whose session is due: a question that fits is answered, and the session rotates once, not twice.
+    const other = (await s.json<{ sideChat: SideChat }>('POST', `/api/initiatives/${s.initiative.id}/side-chats`, { role: 'architect' })).json.sideChat;
+    const due = dueSession(s, { agentRole: 'side:architect', scopeType: 'side_chat', scopeId: other.id });
+    const sent = await s.json<SideMessageResult>('POST', `/api/side-chats/${other.id}/messages`, { text: 'hi' });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    assert.equal(sent.json.failed, null);
+    assert.ok(sent.json.reply);
+    assert.deepEqual([s.store.getSession(due.session.id)!.handoffCount, s.store.getSession(due.session.id)!.epoch], [1, 2]);
+  } finally {
+    await s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S2: the budget follows the resolved model and what is really sent
+// ---------------------------------------------------------------------------
+
+test('S2 registry: a pi-ai model window is the one the runtime resolves; other providers have none', () => {
+  const registry = new DefaultRuntimeRegistry();
+  const gpt4 = getModels('openai').find((m) => m.id === 'gpt-4')!;
+  assert.equal(registry.contextWindowOf('pi-openai', 'gpt-4'), gpt4.contextWindow);
+  assert.equal(registry.contextWindowOf('pi-openai', 'gpt-4'), 8_192);
+  const fallback = resolvePiModel('pi-openai', 'no-such-model')!;
+  assert.equal(fallback.id, 'gpt-5', "an unknown id resolves to the provider's default");
+  assert.equal(registry.contextWindowOf('pi-openai', 'no-such-model'), fallback.contextWindow);
+  assert.deepEqual(registry.modelInputOf('pi-openai', 'gpt-4'), { modelId: 'gpt-4', images: false });
+  assert.equal(registry.contextWindowOf('claude-acp', 'claude-sonnet-4-6'), null);
+  assert.equal(registry.contextWindowOf('fake', 'fake-studio-v2'), null);
+  assert.equal(registry.modelInputOf('codex-acp', 'x'), null);
+});
+
+/** The real registry's model knowledge, but a turn that only records what it was asked. */
+function recordingRegistry(tier?: 'managed_cli') {
+  const inner = new DefaultRuntimeRegistry();
+  const turns: RuntimeTurnRequest[] = [];
+  const runtime: RuntimeRegistry = {
+    detectProviders: (k) => inner.detectProviders(k),
+    familyOf: (p) => inner.familyOf(p),
+    tierOf: (p) => tier ?? inner.tierOf(p),
+    contextWindowOf: (p, m) => inner.contextWindowOf(p, m),
+    modelInputOf: (p, m) => inner.modelInputOf(p, m),
+    runTurn: async (req) => {
+      turns.push(req);
+      return { text: 'ok', provider: req.provider, model: req.model, tier: 'owned', family: 'openai', usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 }, toolCalls: [], durationMs: 0 };
+    },
+  };
+  return { runtime, turns };
+}
+
+test("S2 studio: the fit check and the session use the resolved model's window (gpt-4: 8,192 tokens)", async () => {
+  const { runtime, turns } = recordingRegistry();
+  const s = setup({ runtime }, { roles: { pm: { provider: 'pi-openai', model: 'gpt-4' } } });
+  try {
+    const url = `/api/initiatives/${s.initiative.id}/messages`;
+    // ~6,600 tokens: far inside the 200k the model's name would suggest, over 0.7 of 8,192.
+    const long = await s.pasted('x'.repeat(25_000));
+    const refused = await s.json('POST', url, { text: 'read', targets: ['pm'], attachments: [long.id] });
+    assert.deepEqual([refused.status, refused.json.code], [400, 'MESSAGE_TOO_LONG'], JSON.stringify(refused.json));
+    assert.equal(turns.length, 0);
+
+    const sent = await s.json<StudioMessageResult>('POST', url, { text: 'short', targets: ['pm'] });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    const session = s.store.findSession(s.project.id, 'initiative', s.initiative.id, 'studio:pm')!;
+    assert.equal(session.modelWindow, 8_192, 'the session is accounted against the same window');
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('S2 cost: each attachment counts as what the runtime sends for it', () => {
+  const textual: RuntimeAttachment = { kind: 'text', name: 'n.md', mimeType: 'text/markdown', path: '/x/n', text: 'T'.repeat(400) };
+  const image: RuntimeAttachment = { kind: 'image', name: 'i.png', mimeType: 'image/png', path: '/x/i', sizeBytes: 10, data: () => assert.fail('not read for a cost') };
+  const pdf: RuntimeAttachment = { kind: 'file', name: 's.pdf', mimeType: 'application/pdf', path: '/x/s', sizeBytes: 1536 };
+  const note: RuntimeAttachment = { kind: 'note', name: 'gone.txt', text: attachmentNotes.unavailable('gone.txt') };
+  const vision = { modelId: 'v', images: true };
+  const blind = { modelId: 'b', images: false };
+
+  for (const model of [vision, blind, null]) {
+    assert.equal(attachmentTokens(textual, model), estimateTokens(attachmentNotes.textBlock(textual)), 'a text: its whole <attachment> block');
+    assert.equal(attachmentTokens(note, model), estimateTokens('[Attachment "gone.txt" is no longer available.]'));
+  }
+  assert.equal(attachmentTokens(image, vision), ATTACHMENT_LIMITS.imageTokens);
+  assert.equal(attachmentTokens(image, blind), estimateTokens(attachmentNotes.imageUnreadable('i.png', 'b')), 'a model without image input gets the note');
+  assert.equal(attachmentTokens(image, null), ATTACHMENT_LIMITS.imageTokens, 'not known before the call (ACP): the upper bound');
+  assert.equal(attachmentTokens(pdf, vision), estimateTokens(attachmentNotes.pdfUnreadable(pdf)), 'pi-ai: the PDF note');
+  assert.equal(attachmentTokens(pdf, null), estimateTokens(`s.pdf ${pathToFileURL('/x/s').href}`), 'ACP: the resource link');
+});
+
+function storeWithFiles() {
+  const dir = tempDir('al-att-load-');
+  const store = new Store(openDatabase(':memory:'), { attachmentsDir: path.join(dir, 'files') });
+  return { store, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** Counts each attachment's reads by id. */
+function countReads(store: Store): Map<string, number> {
+  const reads = new Map<string, number>();
+  const readIntact = store.attachments.readIntact.bind(store.attachments);
+  store.attachments.readIntact = (id, size) => {
+    reads.set(id, (reads.get(id) ?? 0) + 1);
+    return readIntact(id, size);
+  };
+  return reads;
+}
+
+test('S2 images: one over 5 MB is a note for every runtime; an image is read only when sent as one, and once', () => {
+  const { store, cleanup } = storeWithFiles();
+  try {
+    assert.equal(ATTACHMENT_LIMITS.maxModelImageBytes, 5 * 1024 * 1024);
+    const bigBytes = new Uint8Array(ATTACHMENT_LIMITS.maxModelImageBytes + 1);
+    bigBytes.set(PNG);
+    const big = store.attachments.create({ kind: 'image', name: 'big.png', mimeType: 'image/png', bytes: bigBytes });
+    const small = store.attachments.create({ kind: 'image', name: 'small.png', mimeType: 'image/png', bytes: PNG });
+    const reads = countReads(store);
+    const load = attachmentLoader(store);
+
+    const tooLarge = load(big);
+    assert.deepEqual(tooLarge, { kind: 'note', name: 'big.png', text: '[Image "big.png" (5 MB) is too large to send to the model. Tell the user if it matters.]' });
+    const messages = [{ role: 'user' as const, content: 'q', attachments: [tooLarge] }];
+    const pi = toPiMessages(messages, { id: 'v', input: ['text', 'image'], api: 'anthropic-messages', provider: 'anthropic' });
+    assert.deepEqual(pi[0]!.role === 'user' && pi[0]!.content[1], { type: 'text', text: tooLarge.kind === 'note' ? tooLarge.text : '' });
+    const acp = promptBlocks({ provider: 'claude-acp', model: 'm', systemPrompt: '', messages } as RuntimeTurnRequest, false, { image: true });
+    assert.deepEqual(acp[1], { type: 'text', text: tooLarge.kind === 'note' ? tooLarge.text : '' });
+
+    const image = load(small);
+    assert.equal(load(small), image, 'the same attachment once per loader');
+    assert.equal(reads.get(small.id) ?? 0, 0, 'not read to be loaded');
+    toPiMessages([{ role: 'user', content: 'q', attachments: [image] }], { id: 'b', input: ['text'], api: 'openai-completions', provider: 'openai' });
+    promptBlocks({ provider: 'claude-acp', model: 'm', systemPrompt: '', messages: [{ role: 'user', content: 'q', attachments: [image] }] } as RuntimeTurnRequest, false, {});
+    assert.equal(reads.get(small.id) ?? 0, 0, 'not read when given as a note');
+    const sent = toPiMessages([{ role: 'user', content: 'q', attachments: [image] }], { id: 'v', input: ['text', 'image'], api: 'anthropic-messages', provider: 'anthropic' });
+    assert.deepEqual(sent[0]!.role === 'user' && sent[0]!.content[1], { type: 'image', data: Buffer.from(PNG).toString('base64'), mimeType: 'image/png' });
+    promptBlocks({ provider: 'claude-acp', model: 'm', systemPrompt: '', messages: [{ role: 'user', content: 'q', attachments: [image] }] } as RuntimeTurnRequest, false, { image: true });
+    assert.equal(reads.get(small.id), 1, 'read once, however often it is sent');
+    assert.equal(reads.get(big.id) ?? 0, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test('S2 turn: the fresh and the resumed prompt share one read of each attachment', async () => {
+  const { runtime, turns } = recordingRegistry('managed_cli');
+  const s = setup({ runtime });
+  try {
+    const reads = countReads(s.store);
+    const session = s.context.ensureSession({ projectId: s.project.id, agentRole: 'studio:pm', scopeType: 'initiative', scopeId: s.initiative.id, provider: 'fake', model: 'fake-studio-v2', tier: 'managed_cli' });
+    s.store.updateSession(session.id, { externalSessionId: 'cli-session' });
+    const note = await s.pasted('notes for the model');
+    const image = await s.uploaded('i.png', PNG);
+    reads.clear();
+    const sent = await s.json<StudioMessageResult>('POST', `/api/initiatives/${s.initiative.id}/messages`, { text: 'see', targets: ['pm'], attachments: [note.id, image.id] });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    const turn = turns.at(-1)!;
+    assert.equal(turn.externalSessionId, 'cli-session');
+    assert.ok(turn.resumeMessages, 'both prompts were assembled');
+    assert.equal(turn.messages.at(-1)!.attachments![0], turn.resumeMessages.at(-1)!.attachments![0], 'one loaded attachment for both');
+    // The fit check reads the text once, storing the message once (for its reply), the turn once.
+    assert.equal(reads.get(note.id), 3);
+    assert.equal(reads.get(image.id) ?? 0, 0, 'an image nobody sent as an image is never read');
+  } finally {
+    await s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S3: ACP usage counts attachment blocks
+// ---------------------------------------------------------------------------
+
+test('S3 ACP: input tokens count every block sent, including those chosen on resume', async () => {
+  const image: RuntimeAttachment = { kind: 'image', name: 'i.png', mimeType: 'image/png', path: '/x/i', sizeBytes: 4, data: () => 'iVBO' };
+  const text: RuntimeAttachment = { kind: 'text', name: 't.md', mimeType: 'text/markdown', path: '/x/t', text: 'T'.repeat(500) };
+  const pdf: RuntimeAttachment = { kind: 'file', name: 's.pdf', mimeType: 'application/pdf', path: '/x/s', sizeBytes: 10 };
+  const blocks: ContentBlock[] = [
+    { type: 'text', text: 'abc' },
+    { type: 'image', data: 'iVBO', mimeType: 'image/png' },
+    { type: 'resource', resource: { uri: 'file:///x/t', text: 'T'.repeat(500) } },
+    { type: 'resource_link', uri: 'file:///x/s', name: 's.pdf' },
+  ];
+  assert.equal(promptTokens(blocks), Math.ceil((3 + 500 + 's.pdf file:///x/s'.length) / 3.8) + ATTACHMENT_LIMITS.imageTokens);
+
+  const sent: ContentBlock[][] = [];
+  const app = (resume: boolean) =>
+    agent({ name: 'a' })
+      .onRequest('initialize', () => ({
+        protocolVersion: PROTOCOL_VERSION,
+        agentCapabilities: { promptCapabilities: { image: true, embeddedContext: true }, sessionCapabilities: resume ? { resume: {} } : {} },
+      }))
+      .onRequest('session/new', () => ({ sessionId: 'new' }))
+      .onRequest('session/resume', () => ({}))
+      .onRequest('session/prompt', (ctx) => {
+        sent.push(ctx.params.prompt);
+        return { stopReason: 'end_turn' };
+      });
+  const req = {
+    provider: 'claude-acp',
+    model: 'm',
+    systemPrompt: 'SYS',
+    messages: [{ role: 'user', content: 'everything', attachments: [text] }],
+    resumeMessages: [{ role: 'user', content: 'only this', attachments: [image, text, pdf] }],
+    externalSessionId: 'old',
+  } as RuntimeTurnRequest;
+  const resumed = await runAcpClientTurn(app(true), req, '/tmp');
+  assert.deepEqual(sent[0]!.map((b) => b.type), ['text', 'image', 'resource', 'resource_link']);
+  assert.equal(resumed.inputTokens, promptTokens(sent[0]!));
+  assert.ok(resumed.inputTokens > ATTACHMENT_LIMITS.imageTokens + 500 / 3.8, 'the attachments are counted');
+  const fresh = await runAcpClientTurn(app(false), req, '/tmp');
+  assert.deepEqual(sent[1]!.map((b) => b.type), ['text', 'resource']);
+  assert.equal(fresh.inputTokens, promptTokens(sent[1]!));
+});
+
+// ---------------------------------------------------------------------------
+// S4: serving opens the file first
+// ---------------------------------------------------------------------------
+
+/** Counts `fs.promises.open` calls while `run` runs; `before` runs first in each. */
+async function countingOpens<T>(run: () => T | Promise<T>, before?: (file: string) => void): Promise<{ result: T; opens: number }> {
+  const open = fs.promises.open;
+  let opens = 0;
+  fs.promises.open = (async (...args: Parameters<typeof open>) => {
+    opens += 1;
+    before?.(String(args[0]));
+    return open(...args);
+  }) as typeof open;
+  try {
+    return { result: await run(), opens };
+  } finally {
+    fs.promises.open = open;
+  }
+}
+
+test('S4 HEAD: the same headers, no body, and no file opened', async () => {
+  const s = setup();
+  try {
+    const png = await s.uploaded('shot.png', PNG);
+    const { result: head, opens } = await countingOpens(() => s.app.request(png.url, { method: 'HEAD' }));
+    assert.equal(head.status, 200);
+    assert.equal(opens, 0, 'nothing opened');
+    assert.equal(head.headers.get('content-length'), String(PNG.length));
+    assert.equal(head.headers.get('content-type'), 'image/png');
+    assert.equal((await head.arrayBuffer()).byteLength, 0);
+    const { result: get, opens: getOpens } = await countingOpens(() => s.app.request(png.url));
+    assert.equal(getOpens, 1);
+    assert.deepEqual(new Uint8Array(await get.arrayBuffer()), PNG);
+    for (const [k, v] of get.headers) assert.equal(head.headers.get(k), v, k);
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('S4 GET: a file deleted between the row lookup and the open is not found, never a broken 200', async () => {
+  const s = setup();
+  try {
+    const png = await s.uploaded('shot.png', PNG);
+    const { result: res } = await countingOpens(
+      () => s.app.request(png.url),
+      (file) => fs.rmSync(file, { force: true }),
+    );
+    assert.equal(res.status, 404);
+    assert.equal(((await res.json()) as { code: string }).code, 'ATTACHMENT_NOT_FOUND');
+    const head = await s.app.request(png.url, { method: 'HEAD' });
+    assert.equal(head.status, 404);
+  } finally {
+    await s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S5: one attachments folder per database
+// ---------------------------------------------------------------------------
+
+test('S5 folder: an empty folder is adopted with a marker naming the database', () => {
+  const dir = tempDir('al-att-folder-');
+  try {
+    const db = openDatabase(':memory:');
+    const files = path.join(dir, 'files');
+    const store = new Store(db, { attachmentsDir: files });
+    assert.equal(store.attachments.folder, 'owned');
+    const id = store.getSetting<string | null>(FOLDER_ID_SETTING, null);
+    assert.ok(id);
+    assert.equal(fs.readFileSync(path.join(files, FOLDER_MARKER), 'utf8').trim(), id);
+    assert.equal(new Store(db, { attachmentsDir: files }).attachments.folder, 'owned', 'and recognised next time');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('S5 folder: two databases pointed at one folder never delete each other’s files', async () => {
+  const data = tempDir('al-att-two-');
+  const shared = path.join(data, 'shared');
+  const errors: unknown[][] = [];
+  const consoleError = console.error;
+  console.error = (...args: unknown[]) => void errors.push(args);
+  try {
+    const first = createApp({ dbPath: path.join(data, 'state.sqlite'), attachmentsDir: shared });
+    const form = new FormData();
+    form.append('file', new File([PNG], 'a.png'));
+    const res = await first.app.request('/api/attachments', { method: 'POST', body: form });
+    assert.equal(res.status, 201);
+    const mine = ((await res.json()) as MessageAttachment).id;
+    const old = new Date(Date.now() - STRAY_FILE_AGE_MS - 60_000);
+    fs.utimesSync(path.join(shared, mine), old, old);
+
+    // Another database: the folder is not its own. It refuses uploads and removes nothing it does not name.
+    const second = createApp({ dbPath: path.join(data, 'state.db'), attachmentsDir: shared });
+    assert.equal(second.store.attachments.folder, 'foreign');
+    assert.equal(errors.filter((e) => String(e[0]).includes('belongs to another database')).length, 1, 'logged once');
+    second.store.attachments.sweep(Date.now() + ATTACHMENT_LIMITS.unclaimedTtlMs * 2);
+    assert.ok(fs.existsSync(path.join(shared, mine)), "the first database's file is kept");
+    assert.ok(fs.existsSync(path.join(shared, FOLDER_MARKER)));
+    const refusedForm = new FormData();
+    refusedForm.append('file', new File([PNG], 'b.png'));
+    const refused = await second.app.request('/api/attachments', { method: 'POST', body: refusedForm });
+    const body = (await refused.json()) as { code: string; error: string };
+    assert.equal(refused.status, 503);
+    assert.equal(body.code, 'ATTACHMENTS_FOLDER_MISMATCH');
+    assert.ok(body.error.endsWith('The attachments folder belongs to another database. Move it or set attachmentsDir.'));
+    const pastedRefused = await second.app.request('/api/attachments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'pasted-text', text: 'x' }) });
+    assert.equal(pastedRefused.status, 503);
+    assert.deepEqual(fs.readdirSync(shared).sort(), [FOLDER_MARKER, mine].sort(), 'nothing written by the second');
+
+    // The first still owns it: it still reads and sweeps (its own row, unclaimed and expired, goes with its file).
+    assert.equal((await first.app.request(`/api/attachments/${mine}`)).status, 200);
+    await second.dispose();
+    await first.dispose();
+  } finally {
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+test('S5 folder: a marker missing from a folder with files, or another id, refuses uploads; existing attachments still read', async () => {
+  const data = tempDir('al-att-mark-');
+  const consoleError = console.error;
+  console.error = () => {};
+  try {
+    const dbPath = path.join(data, 'demo.sqlite');
+    const first = createApp({ dbPath });
+    const folder = path.join(data, 'demo.sqlite.attachments');
+    assert.equal(first.store.attachments.dir, folder);
+    const form = new FormData();
+    form.append('file', new File([PNG], 'a.png'));
+    const id = ((await (await first.app.request('/api/attachments', { method: 'POST', body: form })).json()) as MessageAttachment).id;
+    await first.dispose();
+
+    fs.writeFileSync(path.join(folder, FOLDER_MARKER), 'someone-else\n');
+    const other = createApp({ dbPath });
+    assert.equal(other.store.attachments.folder, 'foreign');
+    assert.equal((await other.app.request(`/api/attachments/${id}`)).status, 200, 'reading still works');
+    await other.dispose();
+
+    fs.rmSync(path.join(folder, FOLDER_MARKER));
+    const unmarked = createApp({ dbPath });
+    assert.equal(unmarked.store.attachments.folder, 'foreign', 'not empty and no marker');
+    assert.ok(!fs.existsSync(path.join(folder, FOLDER_MARKER)), 'not adopted');
+    await unmarked.dispose();
+  } finally {
+    console.error = consoleError;
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S6: a row whose bytes are gone
+// ---------------------------------------------------------------------------
+
+test('S6 send: an upload whose file is missing or the wrong size cannot be claimed', async () => {
+  const s = setup();
+  try {
+    const url = `/api/initiatives/${s.initiative.id}/messages`;
+    const missing = await s.uploaded('a.txt', utf8('aaaa'));
+    fs.rmSync(s.store.attachments.pathOf(missing.id));
+    const gone = await s.json('POST', url, { text: 'x', attachments: [missing.id] });
+    assert.deepEqual([gone.status, gone.json.code], [409, 'ATTACHMENT_GONE']);
+    const cut = await s.uploaded('b.txt', utf8('bbbb'));
+    fs.writeFileSync(s.store.attachments.pathOf(cut.id), 'b');
+    const short = await s.json('POST', url, { text: 'x', attachments: [cut.id] });
+    assert.deepEqual([short.status, short.json.code], [409, 'ATTACHMENT_GONE']);
+    assert.ok(short.json.error.endsWith('An attachment is no longer on the server. Remove it and attach it again.'));
+  } finally {
+    await s.cleanup();
+  }
+});
+
+test('S6 stored: a sent attachment whose bytes are gone is listed unavailable, 404s, and is a note for the model', async () => {
+  const s = setup();
+  try {
+    const text = await s.pasted('the pasted words');
+    const image = await s.uploaded('i.png', PNG);
+    const file = await s.uploaded('n.md', utf8('# notes'));
+    const sent = await s.json<StudioMessageResult>('POST', `/api/initiatives/${s.initiative.id}/messages`, { text: 'see', attachments: [text.id, image.id, file.id] });
+    assert.equal(sent.status, 200);
+    fs.rmSync(s.store.attachments.pathOf(text.id));
+    fs.rmSync(s.store.attachments.pathOf(image.id));
+    fs.writeFileSync(s.store.attachments.pathOf(file.id), '#');
+
+    const thread = await s.json<{ messages: StudioMessage[] }>('GET', `/api/initiatives/${s.initiative.id}`);
+    assert.equal(thread.status, 200, 'the thread still loads');
+    const listed = thread.json.messages.find((m) => m.id === sent.json.userMessage.id)!.attachments!;
+    assert.deepEqual(
+      listed.map((a) => [a.id, a.unavailable, 'text' in a]),
+      [
+        [text.id, true, false],
+        [image.id, true, false],
+        [file.id, true, false],
+      ],
+    );
+    for (const a of [text, image, file]) assert.equal((await s.app.request(a.url)).status, 404, a.name);
+
+    const load = attachmentLoader(s.store);
+    for (const a of listed) assert.deepEqual(load(a), { kind: 'note', name: a.name, text: `[Attachment "${a.name}" is no longer available.]` });
+    // Even without the mark (a file gone since it was listed).
+    const fresh = attachmentLoader(s.store);
+    assert.deepEqual(fresh({ ...listed[2]!, unavailable: undefined }), { kind: 'note', name: 'n.md', text: '[Attachment "n.md" is no longer available.]' });
+  } finally {
+    await s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S7: history does not read old pasted texts
+// ---------------------------------------------------------------------------
+
+test('S7 prompt: building a prompt reads no attachment but the question’s; the thread still shows pasted text', async () => {
+  const s = setup();
+  try {
+    const url = `/api/initiatives/${s.initiative.id}/messages`;
+    const old = await s.pasted('an old paste');
+    assert.equal((await s.json('POST', url, { text: 'first', attachments: [old.id] })).status, 200);
+    const chat = (await s.json<{ sideChat: SideChat }>('POST', `/api/initiatives/${s.initiative.id}/side-chats`, { role: 'pm' })).json.sideChat;
+    const sideOld = await s.pasted('an old side paste');
+    assert.equal((await s.json('POST', `/api/side-chats/${chat.id}/messages`, { text: 'side first', attachments: [sideOld.id] })).status, 200);
+
+    const dir = s.store.attachments.dir!;
+    const readFileSync = fs.readFileSync;
+    const read: string[] = [];
+    fs.readFileSync = ((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (typeof file === 'string' && file.startsWith(dir)) read.push(path.basename(file));
+      return (readFileSync as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync;
+    let question: MessageAttachment;
+    let sideQuestion: MessageAttachment;
+    try {
+      question = await s.pasted('the new paste');
+      read.length = 0;
+      assert.equal((await s.json('POST', url, { text: 'second', attachments: [question.id] })).status, 200);
+      assert.deepEqual([...new Set(read)], [question.id], 'only the question’s attachment');
+      sideQuestion = await s.pasted('the new side paste');
+      read.length = 0;
+      assert.equal((await s.json('POST', `/api/side-chats/${chat.id}/messages`, { text: 'side second', attachments: [sideQuestion.id] })).status, 200);
+      assert.deepEqual([...new Set(read)], [sideQuestion.id]);
+    } finally {
+      fs.readFileSync = readFileSync;
+    }
+
+    const thread = (await s.json<{ messages: StudioMessage[] }>('GET', `/api/initiatives/${s.initiative.id}`)).json.messages;
+    assert.equal(thread.flatMap((m) => m.attachments ?? []).find((a) => a.id === old.id)!.text, 'an old paste');
+    const side = (await s.json<{ messages: StudioMessage[] }>('GET', `/api/side-chats/${chat.id}/messages`)).json.messages;
+    assert.equal(side.flatMap((m) => m.attachments ?? []).find((a) => a.id === sideOld.id)!.text, 'an old side paste');
+    assert.equal(s.store.listStudioMessages(s.initiative.id, { pastedText: false }).flatMap((m) => m.attachments ?? []).find((a) => a.id === old.id)!.text, undefined);
+  } finally {
+    await s.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// S8: pasted text must be well-formed
+// ---------------------------------------------------------------------------
+
+test('S8 paste: text with U+0000 or a lone surrogate is refused', async () => {
+  const s = setup();
+  try {
+    for (const text of ['a\u0000b', 'a\ud800b', '\udc00']) {
+      const res = await s.json('POST', '/api/attachments', { kind: 'pasted-text', text });
+      assert.deepEqual([res.status, res.json.code], [415, 'ATTACHMENT_CONTENT'], JSON.stringify(text));
+      assert.ok(res.json.error.endsWith("The pasted text contains characters that can't be stored."));
+    }
+    assert.equal((await s.json('POST', '/api/attachments', { kind: 'pasted-text', text: 'emoji 😀 ok' })).status, 201);
+    assert.deepEqual(fs.readdirSync(s.store.attachments.dir!).length, 2, 'the marker and the one accepted');
+  } finally {
+    await s.cleanup();
+  }
+});

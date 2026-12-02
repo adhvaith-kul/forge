@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -83,6 +84,14 @@ export function contentDisposition(disposition: 'inline' | 'attachment', name: s
   return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
+/** Text that can be stored as UTF-8 and read back the same: no U+0000 and no lone surrogate. */
+export function isStorableText(text: string): boolean {
+  // ES2024 (Node 20+); the server's TypeScript lib is ES2023.
+  return !text.includes('\u0000') && (text as string & { isWellFormed(): boolean }).isWellFormed();
+}
+
+const notFound = () => new InvariantError('ATTACHMENT_NOT_FOUND', 'This attachment is no longer on the server.');
+
 const tooLarge = (what: string, limits: AttachmentLimits) =>
   new InvariantError('ATTACHMENT_TOO_LARGE', `${what} is larger than ${formatBytes(limits.maxFileBytes)}. Attach a smaller file.`);
 
@@ -100,6 +109,7 @@ export function mountAttachmentRoutes(app: Hono, { store, limits }: { store: Sto
       const contentType = c.req.header('content-type');
       if (isJsonContentType(contentType)) {
         const { text } = PastedTextUploadSchema.parse(await optionalJson(c));
+        assert(isStorableText(text), 'ATTACHMENT_CONTENT', "The pasted text contains characters that can't be stored.");
         const attachment = store.attachments.create({
           kind: 'pasted-text',
           name: 'Pasted text',
@@ -145,15 +155,29 @@ export function mountAttachmentRoutes(app: Hono, { store, limits }: { store: Sto
     },
   );
 
-  app.get('/api/attachments/:id', (c) => {
+  // Hono answers HEAD with this handler (its body dropped): HEAD only looks at the file, GET opens it once and sends
+  // what it opened. A file that is missing, or not the size its row says, is not found.
+  app.get('/api/attachments/:id', async (c) => {
     const record = store.attachments.get(c.req.param('id'));
-    assert(record, 'ATTACHMENT_NOT_FOUND', 'This attachment is no longer on the server.');
+    if (!record) throw notFound();
     const file = store.attachments.pathOf(record.id);
+    let handle: FileHandle | null = null;
     let size: number;
     try {
-      size = fs.statSync(file).size;
-    } catch {
-      throw new InvariantError('ATTACHMENT_NOT_FOUND', 'This attachment is no longer on the server.');
+      if (c.req.method === 'HEAD') {
+        size = (await fs.promises.stat(file)).size;
+      } else {
+        handle = await fs.promises.open(file, 'r');
+        size = (await handle.stat()).size;
+      }
+    } catch (err) {
+      await handle?.close();
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw notFound();
+      throw err;
+    }
+    if (size !== record.sizeBytes) {
+      await handle?.close();
+      throw notFound();
     }
     const format = formatOf(record);
     const headers = new Headers({
@@ -165,7 +189,8 @@ export function mountAttachmentRoutes(app: Hono, { store, limits }: { store: Sto
       'Cache-Control': 'private, max-age=31536000, immutable',
       'Content-Length': String(size),
     });
-    const body = Readable.toWeb(fs.createReadStream(file)) as ReadableStream<Uint8Array>;
+    if (handle === null) return new Response(null, { status: 200, headers });
+    const body = Readable.toWeb(handle.createReadStream()) as ReadableStream<Uint8Array>;
     return new Response(body, { status: 200, headers });
   });
 

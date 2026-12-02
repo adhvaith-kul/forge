@@ -16,6 +16,8 @@ export const ATTACHMENT_LIMITS = {
   unclaimedTtlMs: 7 * 24 * 60 * 60 * 1000,
   /** Tokens an image is counted as in a prompt's budget. */
   imageTokens: 1_600,
+  /** Bytes of an image sent to a model as an image; a larger one is given as a note saying so. */
+  maxModelImageBytes: 5 * 1024 * 1024,
 } as const;
 
 export type AttachmentKind = 'image' | 'file' | 'pasted-text';

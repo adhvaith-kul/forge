@@ -5,9 +5,28 @@ import { attachmentNotes } from './attachment-notes.ts';
 import type { AgentRuntime, RuntimeMessage, RuntimeTurnRequest, RuntimeTurnResult, TurnUsage } from './types.ts';
 
 /**
+ * The model a pi-ai call with this provider and model id uses: the provider's catalog entry with that id, else the
+ * provider's default model, else the catalog's first. Null for a provider pi-ai does not run. The runtime and the
+ * prompt budget both resolve through this, so they never disagree.
+ */
+export function resolvePiModel(provider: ProviderKind, modelId: string): Model<Api> | null {
+  const spec = PI_AI_PROVIDERS.find((p) => p.id === provider);
+  if (!spec) return null;
+  const catalog = getModels(spec.piProvider);
+  return (
+    catalog.find((m) => m.id === modelId) ??
+    catalog.find((m) => m.id === spec.defaultModel) ??
+    catalog[0] ??
+    getModel(spec.piProvider, spec.defaultModel as never) ??
+    null
+  );
+}
+
+/**
  * The call's messages as pi-ai takes them. A user message is its text, then one block per attachment in order: an
  * image as itself when the model reads images (else a note saying it cannot), a text inside `<attachment>`, a PDF as a
- * note (only text and images are given to these models).
+ * note (only text and images are given to these models), a note as text. An image's bytes are read only when it is
+ * sent as an image.
  */
 export function toPiMessages(messages: readonly RuntimeMessage[], model: Pick<Model<Api>, 'id' | 'input' | 'api' | 'provider'>): Message[] {
   const readsImages = model.input.includes('image');
@@ -16,9 +35,11 @@ export function toPiMessages(messages: readonly RuntimeMessage[], model: Pick<Mo
       const content: Array<TextContent | ImageContent> = [{ type: 'text', text: m.content }];
       for (const a of m.attachments ?? []) {
         if (a.kind === 'image') {
-          content.push(readsImages ? { type: 'image', data: a.data, mimeType: a.mimeType } : { type: 'text', text: attachmentNotes.imageUnreadable(a.name, model.id) });
+          content.push(readsImages ? { type: 'image', data: a.data(), mimeType: a.mimeType } : { type: 'text', text: attachmentNotes.imageUnreadable(a.name, model.id) });
         } else if (a.kind === 'text') {
           content.push({ type: 'text', text: attachmentNotes.textBlock(a) });
+        } else if (a.kind === 'note') {
+          content.push({ type: 'text', text: a.text });
         } else {
           content.push({ type: 'text', text: attachmentNotes.pdfUnreadable(a) });
         }
@@ -62,12 +83,7 @@ export class PiAiRuntime implements AgentRuntime {
     const apiKey = req.apiKeys?.[spec.id] || req.apiKeys?.[spec.envVar] || process.env[spec.envVar];
     assert(apiKey && apiKey.trim().length > 0, 'PI_MISSING_API_KEY', `Missing API key for ${spec.label} (${spec.envVar})`);
 
-    const catalog = getModels(spec.piProvider);
-    const model =
-      catalog.find((m) => m.id === req.model) ??
-      catalog.find((m) => m.id === spec.defaultModel) ??
-      catalog[0] ??
-      getModel(spec.piProvider, spec.defaultModel as never);
+    const model = resolvePiModel(req.provider, req.model);
     assert(model, 'PI_MODEL_NOT_FOUND', `No model found for ${spec.piProvider}/${req.model}`);
 
     const toolsByName = new Map((req.tools ?? []).map((t) => [t.name, t]));

@@ -8,6 +8,7 @@ import { agent, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
 import { estimateTokens } from '#context';
 import {
   FakeRuntime,
+  attachmentNotes,
   promptBlocks,
   runAcpClientTurn,
   toPiMessages,
@@ -24,9 +25,10 @@ import {
   type StudioMessage,
   type StudioMessageResult,
 } from '#shared';
-import { STRAY_FILE_AGE_MS, Store, openDatabase, sanitizeAttachmentName } from '#store';
+import { FOLDER_MARKER, STRAY_FILE_AGE_MS, Store, openDatabase, sanitizeAttachmentName } from '#store';
 import { createApp, defaultAttachmentsDir } from '../apps/server/src/app.ts';
 import { contentDisposition } from '../apps/server/src/attachment-routes.ts';
+import type { StoredAttachment } from '../packages/studio/src/attachments.ts';
 import { assemblePrompt, assertQuestionFits } from '../packages/studio/src/prompt-budget.ts';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
@@ -65,7 +67,7 @@ test('store: an upload is written as a private file, read back, and claimed by a
     assert.deepEqual(a, { id: a.id, kind: 'image', name: 'a.png', mimeType: 'image/png', sizeBytes: PNG.length, url: `/api/attachments/${a.id}` });
     assert.deepEqual({ text: c.text, lineCount: c.lineCount }, { text: 'one\ntwo\n', lineCount: 2 });
     assert.equal(fs.statSync(path.join(files, a.id)).mode & 0o777, 0o600);
-    assert.deepEqual(fs.readdirSync(files).sort(), [a.id, b.id, c.id].sort(), 'no .part file is left');
+    assert.deepEqual(fs.readdirSync(files).sort(), [FOLDER_MARKER, a.id, b.id, c.id].sort(), 'no .part file is left');
     const record = store.attachments.get(a.id)!;
     assert.equal(record.messageId, null);
     assert.match(record.sha256, /^[0-9a-f]{64}$/);
@@ -343,7 +345,7 @@ test('HTTP: an upload from another origin is refused like every other API call',
       body: JSON.stringify({ kind: 'pasted-text', text: 'x' }),
     });
     assert.equal(pasted.status, 403);
-    assert.equal(fs.readdirSync(store.attachments.dir!).length, 0, 'nothing was stored');
+    assert.deepEqual(fs.readdirSync(store.attachments.dir!), [FOLDER_MARKER], 'nothing was stored');
     const own = await upload('a.png', PNG, { Origin: 'http://localhost' });
     assert.equal(own.status, 201);
   } finally {
@@ -352,8 +354,9 @@ test('HTTP: an upload from another origin is refused like every other API call',
 });
 
 test('HTTP: the attachments directory sits beside the database, or is temporary for an in-memory one', async () => {
-  assert.equal(defaultAttachmentsDir('/data/demo.sqlite'), '/data/demo-attachments');
-  assert.equal(defaultAttachmentsDir('/data/assembly-line.sqlite'), '/data/assembly-line-attachments');
+  assert.equal(defaultAttachmentsDir('/data/demo.sqlite'), '/data/demo.sqlite.attachments');
+  assert.equal(defaultAttachmentsDir('/data/assembly-line.sqlite'), '/data/assembly-line.sqlite.attachments');
+  assert.equal(defaultAttachmentsDir('/data/state.db'), '/data/state.db.attachments', 'state.sqlite and state.db never share one');
   assert.equal(defaultAttachmentsDir(':memory:'), null);
   assert.equal(defaultAttachmentsDir(undefined), null);
   const instance = createApp({ dbPath: ':memory:' });
@@ -365,9 +368,9 @@ test('HTTP: the attachments directory sits beside the database, or is temporary 
   const data = tempDir('al-att-db-');
   try {
     const onDisk = createApp({ dbPath: path.join(data, 'demo.sqlite') });
-    assert.equal(onDisk.store.attachments.dir, path.join(data, 'demo-attachments'));
+    assert.equal(onDisk.store.attachments.dir, path.join(data, 'demo.sqlite.attachments'));
     await onDisk.dispose();
-    assert.ok(fs.existsSync(path.join(data, 'demo-attachments')), 'kept');
+    assert.ok(fs.existsSync(path.join(data, 'demo.sqlite.attachments')), 'kept');
   } finally {
     fs.rmSync(data, { recursive: true, force: true });
   }
@@ -470,7 +473,7 @@ test('side chat send: the same rules, and deleting the chat removes its attachme
 // Models
 // ---------------------------------------------------------------------------
 
-const image: RuntimeAttachment = { kind: 'image', name: 'diagram.png', mimeType: 'image/png', path: '/data/att/1', data: 'iVBO' };
+const image: RuntimeAttachment = { kind: 'image', name: 'diagram.png', mimeType: 'image/png', path: '/data/att/1', sizeBytes: 3, data: () => 'iVBO' };
 const text: RuntimeAttachment = { kind: 'text', name: 'say "hi".md', mimeType: 'text/markdown', path: '/data/att/2', text: '# Notes' };
 const file: RuntimeAttachment = { kind: 'file', name: 'spec.pdf', mimeType: 'application/pdf', path: '/data/att/3', sizeBytes: 1536 };
 const withAll: RuntimeMessage[] = [
@@ -558,8 +561,10 @@ const attached = (id: string, over: Partial<MessageAttachment> = {}): MessageAtt
 let seq = 0;
 const message = (id: string, text: string, attachments?: MessageAttachment[]): StudioMessage =>
   ({ id, seq: ++seq, authorKind: 'human', authorName: 'Founder', role: null, text, meta: {}, ...(attachments ? { attachments } : {}) }) as StudioMessage;
-const load = (a: MessageAttachment): RuntimeAttachment =>
-  a.kind === 'image' ? { kind: 'image', name: a.name, mimeType: a.mimeType, path: `/x/${a.id}`, data: `DATA-${a.id}` } : { kind: 'text', name: a.name, mimeType: a.mimeType, path: `/x/${a.id}`, text: 'T'.repeat(380) };
+const load = (a: StoredAttachment): RuntimeAttachment =>
+  a.kind === 'image'
+    ? { kind: 'image', name: a.name, mimeType: a.mimeType, path: `/x/${a.id}`, sizeBytes: a.sizeBytes, data: () => `DATA-${a.id}` }
+    : { kind: 'text', name: a.name, mimeType: a.mimeType, path: `/x/${a.id}`, text: 'T'.repeat(380) };
 
 test('prompt budget: earlier messages name their attachments; only the question carries their content', () => {
   const m1 = message('m1', 'here', [attached('a'), attached('b', { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', sizeBytes: 10 })]);
@@ -570,7 +575,7 @@ test('prompt budget: earlier messages name their attachments; only the question 
     content: '[Founder]: here\n[Attached: a.png (image/png, 2 KB)]\n[Attached: Pasted text (text/plain, 10 B)]',
   });
   assert.equal(messages[1]!.content, '[Founder]: ');
-  assert.deepEqual(messages[1]!.attachments!.map((a) => a.kind === 'image' ? a.data : a.kind), ['DATA-c', 'text']);
+  assert.deepEqual(messages[1]!.attachments!.map((a) => a.kind === 'image' ? a.data() : a.kind), ['DATA-c', 'text']);
 
   // Asked again after later messages: the repeat carries the content, the earlier copy names it.
   const later = message('later', 'meanwhile');
@@ -583,20 +588,27 @@ test('prompt budget: earlier messages name their attachments; only the question 
   assert.throws(() => assemblePrompt({ threads: [[q]], question: q }, 100_000), { code: 'ATTACHMENTS_UNREADABLE' });
 });
 
-test('prompt budget: the question costs its text, its texts, a fixed amount per image and a line per PDF', () => {
+test('prompt budget: the question costs its text and what is sent for each attachment', () => {
   const q = message('q', 'x', [attached('c'), attached('d', { kind: 'file', name: 'd.md', mimeType: 'text/markdown' })]);
   const asked = estimateTokens('[Founder]: x');
-  const needs = asked + ATTACHMENT_LIMITS.imageTokens + 100;
+  const block = estimateTokens(attachmentNotes.textBlock({ kind: 'text', name: 'd.md', mimeType: 'text/markdown', path: '/x/d', text: 'T'.repeat(380) }));
+  const needs = asked + ATTACHMENT_LIMITS.imageTokens + block;
   assert.equal(assemblePrompt({ threads: [[q]], question: q }, needs, load).length, 1);
-  assert.throws(() => assemblePrompt({ threads: [[q]], question: q }, needs - 1, load), /attachments do not fit/);
+  assert.throws(() => assemblePrompt({ threads: [[q]], question: q }, needs - 1, load), {
+    code: 'MESSAGE_TOO_LONG',
+    message: /This message no longer fits into the model's context window\. Send a shorter message\./,
+  });
 
   const again = estimateTokens('Reply to this message:\n[Founder]: x');
-  const pdf = { kind: 'file' as const, name: 's.pdf', mimeType: 'application/pdf', sizeBytes: 1536 };
-  const pdfLine = estimateTokens('[Attached: s.pdf (application/pdf, 1.5 KB)]');
-  assertQuestionFits('x', again + ATTACHMENT_LIMITS.imageTokens + pdfLine + 100, [{ kind: 'image' }, pdf, { kind: 'text', text: 'T'.repeat(380) }]);
-  assert.throws(
-    () => assertQuestionFits('x', again + ATTACHMENT_LIMITS.imageTokens + pdfLine + 99, [{ kind: 'image' }, pdf, { kind: 'text', text: 'T'.repeat(380) }]),
-    { code: 'MESSAGE_TOO_LONG', message: /This message and its attachments do not fit into the model’s context window\. Remove an attachment or shorten the message\./ },
-  );
+  const pdf: RuntimeAttachment = { kind: 'file', name: 's.pdf', mimeType: 'application/pdf', path: '/x/s', sizeBytes: 1536 };
+  const link = estimateTokens(`s.pdf ${pathToFileURL('/x/s').href}`);
+  const textual: RuntimeAttachment = { kind: 'text', name: 't.md', mimeType: 'text/markdown', path: '/x/t', text: 'T'.repeat(380) };
+  const all = [image, pdf, textual];
+  const room = again + ATTACHMENT_LIMITS.imageTokens + link + estimateTokens(attachmentNotes.textBlock(textual));
+  assertQuestionFits('x', room, all);
+  assert.throws(() => assertQuestionFits('x', room - 1, all), {
+    code: 'MESSAGE_TOO_LONG',
+    message: /This message and its attachments do not fit into the model’s context window\. Remove an attachment or shorten the message\./,
+  });
   assert.throws(() => assertQuestionFits('x'.repeat(400), 10), { message: /This message does not fit into the model’s context window\. Shorten it\./ });
 });
