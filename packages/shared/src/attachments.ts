@@ -12,8 +12,13 @@ export const ATTACHMENT_LIMITS = {
   maxPastedTextBytes: 512 * 1024,
   /** Characters of a file name as it is kept (longer ones are cut, the extension kept). */
   maxNameChars: 200,
-  /** An upload no message has taken is deleted after this long. */
-  unclaimedTtlMs: 7 * 24 * 60 * 60 * 1000,
+  /**
+   * An upload no message has taken is deleted this long after it was uploaded or last kept (`POST /api/attachments/keep`),
+   * whichever is later. Browsers keep what their drafts and unsent messages hold, each time they load and once a day.
+   */
+  unclaimedTtlMs: 30 * 24 * 60 * 60 * 1000,
+  /** Ids in one `POST /api/attachments/keep`. */
+  maxKeepIds: 1_000,
   /** Tokens an image is counted as in a prompt's budget. */
   imageTokens: 1_600,
   /** Bytes of an image sent to a model as an image; a larger one is given as a note saying so. */
@@ -126,4 +131,13 @@ export const PastedTextUploadSchema = z
       .min(1)
       .refine((t) => new TextEncoder().encode(t).length <= ATTACHMENT_LIMITS.maxPastedTextBytes, 'The pasted text is too long'),
   })
+  .strict();
+
+/**
+ * `POST /api/attachments/keep`: the uploads a browser's drafts and unsent messages still hold. Each one that exists and
+ * no message has taken is kept for another `unclaimedTtlMs`. Answer: `{ kept: string[] }` (those ids; the others are
+ * gone or belong to a message).
+ */
+export const KeepAttachmentsSchema = z
+  .object({ ids: z.array(AttachmentIdSchema).max(ATTACHMENT_LIMITS.maxKeepIds) })
   .strict();
