@@ -41,7 +41,7 @@ import type {
   Turn,
   WorktreeContents,
 } from '#shared';
-import { toMessageAttachment, parseAttachment } from './shell/messageAttachments.ts';
+import { parseUploaded } from './shell/messageAttachments.ts';
 
 /** Mirrors `RepoInspection` from the git layer (the web app only imports `#shared`). */
 export interface RepoInspection {
@@ -95,8 +95,11 @@ export class ApiError extends Error {
 
 /** The error a refusal stands for: the server's text (its code comes on its own), or `fallback`. */
 function refusal(data: unknown, status: number, fallback: string): ApiError {
-  const { error, code } = (typeof data === 'object' && data !== null ? data : {}) as { error?: string; code?: string };
-  return new ApiError(error?.replace(`[Invariant:${code}] `, '') || fallback, status, code ?? null);
+  const fields = (typeof data === 'object' && data !== null ? data : {}) as Record<string, unknown>;
+  // Only what has the right type counts: anything else in an error body is no reason.
+  const code = typeof fields.code === 'string' ? fields.code : null;
+  const error = typeof fields.error === 'string' ? fields.error : '';
+  return new ApiError(error.replace(`[Invariant:${code}] `, '') || fallback, status, code);
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -138,9 +141,25 @@ export type UploadRequest = Pick<XMLHttpRequest, 'open' | 'setRequestHeader' | '
   readonly upload: Pick<XMLHttpRequestUpload, 'onprogress'>;
 };
 
+/** An upload that hears nothing (no progress, no answer) for this long is stopped, to be retried. */
+export const UPLOAD_STALL_MS = 60_000;
+export const UPLOAD_STALLED = 'Upload stalled. Retry it.';
+
+/** The timers an upload uses (the browser's by default). */
+export interface UploadClock {
+  readonly setTimeout: (run: () => void, ms: number) => unknown;
+  readonly clearTimeout: (timer: unknown) => void;
+}
+
+const BROWSER_CLOCK: UploadClock = {
+  setTimeout: (run, ms) => setTimeout(run, ms),
+  clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+};
+
 /**
  * Uploads one attachment, reporting how much of it is sent (0..1); `signal` stops it. Resolves with the attachment as
- * the server keeps it; rejects with the server's reason, or "Upload failed", or "Upload stopped".
+ * the server keeps it; rejects with the server's reason, or "Upload failed", or "Upload stopped", or (nothing heard for
+ * `UPLOAD_STALL_MS`) "Upload stalled. Retry it.". It always settles.
  * (`XMLHttpRequest`, since `fetch` does not report the progress of what it sends.)
  */
 export function uploadAttachment(
@@ -148,6 +167,7 @@ export function uploadAttachment(
   signal: AbortSignal,
   onProgress: (progress: number) => void,
   open: () => UploadRequest = () => new XMLHttpRequest(),
+  clock: UploadClock = BROWSER_CLOCK,
 ): Promise<MessageAttachment> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -162,41 +182,65 @@ export function uploadAttachment(
       return;
     }
     const xhr = open();
+    let timer: unknown = null;
+    let stalled = false;
+    let settled = false;
     const stop = () => xhr.abort();
-    const done = () => signal.removeEventListener('abort', stop);
+    const finish = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clock.clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      outcome();
+    };
+    /** Heard from it: the stall timeout starts again. */
+    const heard = () => {
+      if (settled) return;
+      if (timer !== null) clock.clearTimeout(timer);
+      timer = clock.setTimeout(() => {
+        stalled = true;
+        xhr.abort();
+        // An abort that reports nothing still ends it.
+        finish(() => reject(new Error(UPLOAD_STALLED)));
+      }, UPLOAD_STALL_MS);
+    };
     xhr.open('POST', '/api/attachments');
     if (body.contentType !== null) xhr.setRequestHeader('Content-Type', body.contentType);
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && e.total > 0) onProgress(Math.min(1, e.loaded / e.total));
+      heard();
+      try {
+        if (e.lengthComputable && e.total > 0) onProgress(Math.min(1, e.loaded / e.total));
+      } catch {
+        // what shows the progress never stops the upload
+      }
     };
     xhr.onload = () => {
-      done();
-      let data: unknown = {};
+      let outcome: () => void;
       try {
-        data = JSON.parse(xhr.responseText);
+        let data: unknown = {};
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch {
+          // not JSON: nothing the server said
+        }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          const error = refusal(data, xhr.status, 'Upload failed');
+          outcome = () => reject(error);
+        } else {
+          // Exactly an attachment as the server keeps it; anything else is a failed upload.
+          const attachment = parseUploaded(data);
+          outcome = attachment === null ? () => reject(new Error('Upload failed')) : () => resolve(attachment);
+        }
       } catch {
-        // not JSON: nothing the server said
+        outcome = () => reject(new Error('Upload failed'));
       }
-      if (xhr.status < 200 || xhr.status >= 300) {
-        reject(refusal(data, xhr.status, 'Upload failed'));
-        return;
-      }
-      // Its fields as an attachment has them; an answer that is not one is a failed upload.
-      const fields = typeof data === 'object' && data !== null ? data : {};
-      const attachment = 'id' in fields ? parseAttachment(toMessageAttachment(fields as MessageAttachment)) : null;
-      if (attachment === null) reject(new Error('Upload failed'));
-      else resolve(attachment);
+      finish(outcome);
     };
-    xhr.onerror = () => {
-      done();
-      reject(new Error('Upload failed'));
-    };
-    xhr.onabort = () => {
-      done();
-      reject(new Error('Upload stopped'));
-    };
+    xhr.onerror = () => finish(() => reject(new Error('Upload failed')));
+    xhr.onabort = () => finish(() => reject(new Error(stalled ? UPLOAD_STALLED : 'Upload stopped')));
     signal.addEventListener('abort', stop, { once: true });
     xhr.send(body.body);
+    heard();
   });
 }
 

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ComposerAttachment } from '@chassis/chat/attachments';
 import { ATTACHMENT_LIMITS, type MessageAttachment } from '#shared';
-import { ApiError, uploadAttachment, uploadBody, type UploadRequest } from '../apps/web/src/api.ts';
+import { ApiError, UPLOAD_STALL_MS, uploadAttachment, uploadBody, type UploadClock, type UploadRequest } from '../apps/web/src/api.ts';
+import type { AttachmentSources } from '../apps/web/src/shell/attachmentSources.ts';
 import {
   ATTACHMENTS_PREFIX,
   OLD_ATTACHMENTS_PREFIX,
@@ -12,8 +13,10 @@ import {
   createComposerAttachments,
   parseStoredAttachment,
   parseStoredAttachments,
+  parseWaitingAttachment,
+  UPLOAD_STOPPED,
 } from '../apps/web/src/shell/composerAttachments.ts';
-import { parseAttachment } from '../apps/web/src/shell/messageAttachments.ts';
+import { parseAttachment, parseUploaded } from '../apps/web/src/shell/messageAttachments.ts';
 
 // ---------------------------------------------------------------------------
 // A browser: one storage for its windows, uploads the test answers, object URLs it counts
@@ -41,7 +44,20 @@ const served = (n: number, over: Partial<MessageAttachment> = {}): MessageAttach
 /** A file as the composer hands it over (only its name, type and size are read before it is uploaded). */
 const fileLike = (name: string, type: string, size = 10) => ({ name, type, size }) as File;
 
-function browser() {
+/** IndexedDB as the store uses it: a map of sources, every call answered later (or refused, `broken`). */
+function fakeSources(broken = false) {
+  const kept = new Map<string, Blob>();
+  const later = <T>(run: () => T) => new Promise<T>((resolve, reject) => setImmediate(() => (broken ? reject(new Error('IndexedDB failed')) : resolve(run()))));
+  const sources: AttachmentSources = {
+    put: (id, file) => later(() => void kept.set(id, file)),
+    get: (id) => later(() => kept.get(id)),
+    delete: (id) => later(() => void kept.delete(id)),
+  };
+  return { kept, sources };
+}
+
+/** `sources`: where files that are not uploaded keep their bytes (none: in their window only). */
+function browser({ sources }: { sources?: AttachmentSources } = {}) {
   const items = new Map<string, string>();
   const uploads: Upload[] = [];
   const discarded: string[] = [];
@@ -76,15 +92,18 @@ function browser() {
       else items.set(k, v);
       for (const w of windows) if (w !== self) events.push(() => w.follow(k, v));
     };
-    self.persist({
-      get length() {
-        return items.size;
+    self.persist(
+      {
+        get length() {
+          return items.size;
+        },
+        key: (i: number) => [...items.keys()][i] ?? null,
+        getItem: (k: string) => items.get(k) ?? null,
+        setItem: (k: string, v: string) => write(k, v),
+        removeItem: (k: string) => write(k, null),
       },
-      key: (i: number) => [...items.keys()][i] ?? null,
-      getItem: (k: string) => items.get(k) ?? null,
-      setItem: (k: string, v: string) => write(k, v),
-      removeItem: (k: string) => write(k, null),
-    });
+      sources,
+    );
     windows.push(self);
     return self;
   }
@@ -107,12 +126,13 @@ function browser() {
     block: (on: boolean | ((key: string) => boolean)) => {
       blocked = typeof on === 'function' ? on : () => on;
     },
-    /** The thread's stored attachments, in their order; null when there are none. */
+    /** The thread's stored uploaded attachments, in their order; null when there are none. */
     stored: (threadId: string): MessageAttachment[] | null => {
       const records = [...items]
         .map(([k, v]) => [attachmentKeyParts(k), v] as const)
         .filter(([parts]) => parts?.threadId === threadId)
-        .map(([parts, v]) => parseStoredAttachment(v, parts!.id)!)
+        .map(([parts, v]) => parseStoredAttachment(v, parts!.id))
+        .filter((r) => r !== null)
         .sort((x, y) => x.at - y.at || (x.attachment.id < y.attachment.id ? -1 : 1));
       return records.length === 0 ? null : records.map((r) => r.attachment);
     },
@@ -695,4 +715,264 @@ test('an upload the server refuses fails with its reason; one that fails or is s
   assert.equal(FakeRequest.last.aborted, true);
   await assert.rejects(stopped, { message: 'Upload stopped' });
   await assert.rejects(upload({ kind: 'file', file: new File(['x'], 'a.md') }, controller.signal), { message: 'Upload stopped' });
+});
+
+// ---------------------------------------------------------------------------
+// What is not uploaded survives a reload, and the first finished upload wins
+// ---------------------------------------------------------------------------
+
+const pastedServed = (n: number, text: string) => served(n, { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', sizeBytes: text.length, text, lineCount: 1 });
+
+test('a paste that failed, or was uploading, survives a reload, and Retry uploads it', async () => {
+  const b = browser();
+  const w = b.open();
+  w.addPastedText('t1', 'kept text');
+  w.addPastedText('t1', 'on its way');
+  await b.uploads[0]!.fail('The server is busy');
+  assert.equal(w.keptHere('t1'), null, 'stored, with its text');
+  const reloaded = b.open();
+  assert.deepEqual(
+    reloaded.get('t1').map((i) => [i.text, i.status, i.error]),
+    [
+      ['kept text', 'error', 'The server is busy'],
+      ['on its way', 'error', UPLOAD_STOPPED],
+    ],
+  );
+  assert.equal(b.uploads[1]!.signal.aborted, false, 'the window that uploads it goes on');
+  reloaded.retry('t1', reloaded.get('t1')[0]!.id);
+  assert.deepEqual([b.uploads[2]!.item.text, reloaded.get('t1')[0]!.status], ['kept text', 'uploading']);
+  await b.uploads[2]!.done(pastedServed(1, 'kept text'));
+  assert.deepEqual(
+    reloaded.get('t1').map((i) => [i.id, i.status]),
+    [
+      [uuid(1), 'ready'],
+      [w.get('t1')[1]!.id, 'error'],
+    ],
+  );
+  assert.deepEqual(b.stored('t1'), [pastedServed(1, 'kept text')]);
+  // Its record from before is gone; the other one's is there.
+  const waiting = [...b.items].filter(([k, v]) => parseWaitingAttachment(v, attachmentKeyParts(k)!.id) !== null);
+  assert.deepEqual(
+    waiting.map(([, v]) => JSON.parse(v).text),
+    ['on its way'],
+  );
+  assert.deepEqual(b.discarded, []);
+});
+
+test('a file that is not uploaded keeps its bytes in IndexedDB until it is, and is uploaded from there after a reload', async () => {
+  const idb = fakeSources();
+  const b = browser({ sources: idb.sources });
+  const w = b.open();
+  const file = new File(['# notes'], 'notes.md', { type: 'text/markdown' });
+  w.addFiles('t1', [file]);
+  const [item] = w.get('t1');
+  await tick();
+  assert.equal(idb.kept.get(item!.id), file);
+  assert.equal(w.keptHere('t1'), null);
+  await b.uploads[0]!.fail('Upload failed');
+  const reloaded = b.open();
+  assert.deepEqual(
+    reloaded.get('t1').map((i) => [i.id, i.name, i.status, i.error]),
+    [[item!.id, 'notes.md', 'error', 'Upload failed']],
+  );
+  reloaded.retry('t1', item!.id);
+  await tick();
+  await tick();
+  const again = b.uploads[1]!;
+  assert.ok(again.item.file instanceof File);
+  assert.deepEqual([again.item.file!.name, await again.item.file!.text()], ['notes.md', '# notes']);
+  await again.done(served(1, { name: 'notes.md', sizeBytes: 7 }));
+  await tick();
+  assert.equal(idb.kept.has(item!.id), false, 'uploaded: its bytes go');
+  assert.deepEqual(b.stored('t1'), [served(1, { name: 'notes.md', sizeBytes: 7 })]);
+
+  // Removed before it is uploaded, its bytes go too.
+  w.addFiles('t2', [new File(['x'], 'x.md', { type: 'text/markdown' })]);
+  await tick();
+  const [x] = w.get('t2');
+  assert.equal(idb.kept.has(x!.id), true);
+  w.remove('t2', x!.id);
+  await tick();
+  assert.deepEqual([idb.kept.has(x!.id), b.items.has(attachmentKey('t2', x!.id))], [false, false]);
+});
+
+test('without IndexedDB a file that is not uploaded is in its window only, and says so', async () => {
+  for (const sources of [undefined, fakeSources(true).sources]) {
+    const b = browser(sources ? { sources } : {});
+    const w = b.open();
+    w.addFiles('t1', [new File(['x'], 'x.md', { type: 'text/markdown' })]);
+    await tick();
+    await tick();
+    assert.equal(w.keptHere('t1'), 'unavailable');
+    assert.deepEqual(b.open().get('t1'), []);
+    await b.uploads[0]!.done(served(1));
+    assert.equal(w.keptHere('t1'), null);
+  }
+});
+
+test('two windows that retry one item end with one ready item, and the later upload is deleted', async () => {
+  const b = browser();
+  const first = b.open();
+  first.addPastedText('t1', 'twice');
+  await b.uploads[0]!.fail('Upload failed');
+  const [x, y] = [b.open(), b.open()];
+  const id = x.get('t1')[0]!.id;
+  x.retry('t1', id);
+  y.retry('t1', id);
+  await b.uploads[1]!.done(pastedServed(1, 'twice'));
+  // The other one finishes before it hears of the first.
+  await b.uploads[2]!.done(pastedServed(2, 'twice'));
+  b.settle();
+  for (const w of [first, x, y, b.open()]) {
+    assert.deepEqual(
+      w.get('t1').map((i) => [i.id, i.status]),
+      [[uuid(1), 'ready']],
+    );
+  }
+  assert.deepEqual(b.discarded, [uuid(2)]);
+  assert.deepEqual([...b.items.keys()], [attachmentKey('t1', uuid(1))]);
+  // Heard of first: the later upload is deleted when it is answered.
+  const c = browser();
+  const one = c.open();
+  one.addPastedText('t1', 'again');
+  await c.uploads[0]!.fail('Upload failed');
+  const [p, q] = [c.open(), c.open()];
+  p.retry('t1', p.get('t1')[0]!.id);
+  q.retry('t1', q.get('t1')[0]!.id);
+  await c.uploads[1]!.done(pastedServed(3, 'again'));
+  c.settle();
+  assert.deepEqual(
+    q.get('t1').map((i) => [i.id, i.status]),
+    [[uuid(3), 'ready']],
+  );
+  assert.equal(c.uploads[2]!.signal.aborted, false, 'it is not stopped half way');
+  await c.uploads[2]!.done(pastedServed(4, 'again'));
+  assert.deepEqual(c.discarded, [uuid(4)]);
+  assert.deepEqual(
+    q.get('t1').map((i) => i.id),
+    [uuid(3)],
+  );
+});
+
+test('a record of what is not uploaded is read only when it is exactly that', () => {
+  const id = 'a1b2c3d4-0000-4000-8000-000000000001';
+  const pasted = { status: 'pending', kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', sizeBytes: 3, text: 'abc', lineCount: 1, at: 5 };
+  const file = { status: 'error', kind: 'file', name: 'a.md', mimeType: 'text/markdown', sizeBytes: 3, at: 5, error: 'Upload failed', home: { projectId: 'p', initiativeId: 'i' } };
+  assert.deepEqual(parseWaitingAttachment(JSON.stringify(pasted), id), pasted);
+  assert.deepEqual(parseWaitingAttachment(JSON.stringify(file), id), file);
+  for (const bad of [
+    { ...pasted, status: 'ready' },
+    { ...pasted, text: undefined },
+    { ...pasted, text: '' },
+    { ...pasted, lineCount: undefined },
+    { ...file, text: 'x' },
+    { ...file, kind: 'video' },
+    { ...file, error: 3 },
+    { ...file, home: 'p' },
+    { ...file, extra: true },
+  ]) {
+    assert.equal(parseWaitingAttachment(JSON.stringify(bad), id), null, JSON.stringify(bad));
+  }
+  assert.equal(parseWaitingAttachment(JSON.stringify(file), 'has:colon'), null);
+  assert.equal(parseStoredAttachment(JSON.stringify(file), id), null, 'not an uploaded one');
+});
+
+// ---------------------------------------------------------------------------
+// The upload request: strict answers, malformed errors, stalls
+// ---------------------------------------------------------------------------
+
+test('an upload’s answer is exactly an attachment, or the upload failed', async () => {
+  const pasted = served(1, { kind: 'pasted-text', name: 'Pasted text', mimeType: 'text/plain', text: 'hi', lineCount: 1 });
+  assert.deepEqual(parseUploaded({ ...served(1), createdAt: 'ignored' }), served(1));
+  assert.deepEqual(parseUploaded(pasted), pasted);
+  const { url: _url, ...noUrl } = served(1);
+  const { text: _text, ...noText } = pasted;
+  const { lineCount: _lines, ...noLines } = pasted;
+  for (const bad of [
+    noUrl,
+    { ...served(1), url: '/api/attachments/elsewhere' },
+    { ...served(1), url: `/api/attachments/${uuid(2)}` },
+    { ...served(1), url: `/api/attachments/${uuid(1)}/x` },
+    noText,
+    noLines,
+    { ...served(1), text: 'a file has no text' },
+    { ...served(1), lineCount: 1 },
+    { ...served(1), unavailable: true },
+    null,
+    [served(1)],
+  ]) {
+    assert.equal(parseUploaded(bad), null, JSON.stringify(bad));
+    const sent = upload({ kind: 'file', file: new File(['x'], 'a.md') });
+    FakeRequest.last.answer(201, bad);
+    await assert.rejects(sent, { message: 'Upload failed' });
+  }
+});
+
+test('an error answer of any shape fails the upload with what can be read of it', async () => {
+  for (const [body, message, code] of [
+    [{ error: { nested: true }, code: 'X' }, 'Upload failed', 'X'],
+    [{ error: 'Too large', code: 7 }, 'Too large', null],
+    [{ error: null }, 'Upload failed', null],
+    [null, 'Upload failed', null],
+    ['"just a string"', 'Upload failed', null],
+  ] as const) {
+    const sent = upload({ kind: 'file', file: new File(['x'], 'a.md') });
+    FakeRequest.last.answer(400, body);
+    await assert.rejects(sent, (e: unknown) => e instanceof ApiError && e.message === message && e.code === code && e.status === 400);
+  }
+  // What shows the progress never stops it.
+  const sent = uploadAttachment(
+    { kind: 'pasted-text', text: 'x' },
+    new AbortController().signal,
+    () => {
+      throw new Error('broken view');
+    },
+    () => new FakeRequest(),
+  );
+  FakeRequest.last.progress(1, 2);
+  FakeRequest.last.answer(201, pastedServed(1, 'x'));
+  assert.deepEqual(await sent, pastedServed(1, 'x'));
+});
+
+test('an upload that hears nothing for a minute is stopped as stalled, and can be retried', async () => {
+  const timers: Array<{ run: () => void; ms: number; cleared: boolean }> = [];
+  const clock: UploadClock = {
+    setTimeout: (run, ms) => {
+      const timer = { run, ms, cleared: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => void ((timer as { cleared: boolean }).cleared = true),
+  };
+  const live = () => timers.filter((t) => !t.cleared);
+  const sent = uploadAttachment({ kind: 'pasted-text', text: 'x' }, new AbortController().signal, () => undefined, () => new FakeRequest(), clock);
+  const xhr = FakeRequest.last;
+  assert.deepEqual(
+    live().map((t) => t.ms),
+    [UPLOAD_STALL_MS],
+  );
+  xhr.progress(1, 2);
+  assert.equal(live().length, 1, 'progress starts it again');
+  assert.notEqual(live()[0], timers[0]);
+  live()[0]!.run();
+  assert.equal(xhr.aborted, true);
+  await assert.rejects(sent, { message: 'Upload stalled. Retry it.' });
+  assert.equal(live().length, 0);
+  // An answer clears it.
+  const answered = uploadAttachment({ kind: 'pasted-text', text: 'x' }, new AbortController().signal, () => undefined, () => new FakeRequest(), clock);
+  FakeRequest.last.answer(201, pastedServed(1, 'x'));
+  await answered;
+  assert.equal(live().length, 0);
+
+  // In the box: it fails as stalled, and is uploaded again on Retry.
+  const b = browser();
+  const w = b.open();
+  w.addPastedText('t1', 'stalls');
+  await b.uploads[0]!.fail('Upload stalled. Retry it.');
+  assert.deepEqual(
+    w.get('t1').map((i) => [i.status, i.error]),
+    [['error', 'Upload stalled. Retry it.']],
+  );
+  w.retry('t1', w.get('t1')[0]!.id);
+  assert.equal(b.uploads[1]!.item.text, 'stalls');
 });
