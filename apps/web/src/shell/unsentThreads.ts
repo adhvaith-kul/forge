@@ -28,7 +28,10 @@ export function createUnsentThreads(drafts: ComposerDrafts, out: Outgoing, now: 
       const isGone = (threadId: string, home: ThreadHome | undefined) =>
         home?.projectId === projectId && known.has(threadId) && !homes.has(threadId) && !discarding.has(threadId);
       for (const threadId of new Set([...drafts.threads(), ...attachments.threads()])) {
-        const { draft, home, edited } = drafts.details(threadId);
+        const details = drafts.details(threadId);
+        const { draft, edited } = details;
+        // A box of attachments only has no draft to say where it belongs: its attachments do.
+        const home = details.home ?? attachments.home(threadId);
         if (!isGone(threadId, home)) continue;
         const reachable = home !== undefined && home.initiativeId !== threadId && homes.has(home.initiativeId);
         const something = draft.text.trim() !== '' || attachments.get(threadId).some((i) => i.status === 'ready');

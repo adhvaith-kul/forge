@@ -1,6 +1,5 @@
-import { attachmentBlockReason } from '@chassis/chat/attachments';
 import type { MessageAttachment, StudioMessage } from '#shared';
-import { composerAttachments, type ComposerAttachments } from './composerAttachments.ts';
+import { attachmentSendBlock, composerAttachments, type ComposerAttachments } from './composerAttachments.ts';
 import {
   composerDrafts,
   isClientId,
@@ -14,7 +13,7 @@ import {
   type ThreadHome,
 } from './composerDrafts.ts';
 import { createEmitter } from './emitter.ts';
-import { parseAttachments, sameAttachmentIds } from './messageAttachments.ts';
+import { parseAttachments, sameAttachmentIds, toMessageAttachment } from './messageAttachments.ts';
 import type { OutgoingMessage } from './studioRequests.ts';
 import { createRecords, type RecordStorage } from './unsentRecords.ts';
 
@@ -203,12 +202,13 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
     full: () => entries.length >= MAX_OUTGOING,
     /**
      * Moves the thread's draft here, its text and its uploaded attachments, for `targets`, and empties its box. Null
-     * when there is nothing to send, an attachment is still uploading or failed, or there is no room.
+     * when there is nothing to send, an attachment is still uploading or failed, there are more than a message takes, or
+     * there is no room.
      */
     send(threadId: string, at: string, targets: readonly ComposerTarget[] = drafts.get(threadId).targets): OutgoingEntry | null {
       const text = drafts.get(threadId).text.trim();
       const box = attachments.get(threadId);
-      if ((text === '' && box.length === 0) || attachmentBlockReason(box) !== null || full()) return null;
+      if ((text === '' && box.length === 0) || attachmentSendBlock(box) !== null || full()) return null;
       drafts.set(threadId, { text: drafts.get(threadId).text, targets });
       const draft = drafts.get(threadId);
       const said = { text, targets, attachments: box };
@@ -217,9 +217,10 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
       const { home } = drafts.details(threadId);
       const clientId = draft.clientId === undefined || taken ? newClientId() : draft.clientId;
       const entry: OutgoingEntry = { threadId, clientId, text, targets, at, ...(home ? { home } : {}) };
-      // Saved here before it is gone there: the entry with the attachments it takes, then the box is emptied.
-      const sending = box.length > 0 ? { ...entry, attachments: attachments.take(threadId) } : entry;
+      // Saved here before it is gone there: the entry with the box's attachments is stored, then the box is emptied.
+      const sending = box.length > 0 ? { ...entry, attachments: box.map(toMessageAttachment) } : entry;
       add(sending);
+      if (box.length > 0) attachments.take(threadId);
       drafts.set(threadId, { text: '', targets });
       // An attachment-only draft put back from a message is still that message's: it is not any more.
       drafts.renewId(threadId);
@@ -235,7 +236,7 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
     edit(clientId: string): boolean {
       const entry = entries.find((e) => e.clientId === clientId);
       if (!entry || attachments.get(entry.threadId).length > 0 || !drafts.restore(entry.threadId, entry)) return false;
-      attachments.restore(entry.threadId, entry.attachments ?? []);
+      attachments.restore(entry.threadId, entry.attachments ?? [], entry.home);
       remove(clientId);
       return true;
     },
@@ -245,9 +246,14 @@ export function createOutgoing(drafts: ComposerDrafts, attachments: ComposerAtta
      */
     keepOrphan(threadId: string, home: ThreadHome, { text, targets }: ComposerDraft, at: string): boolean {
       if (full()) return false;
-      const moved = attachments.get(threadId).some((i) => i.status === 'ready') ? attachments.take(threadId) : [];
+      const moved = attachments
+        .get(threadId)
+        .filter((i) => i.status === 'ready')
+        .map(toMessageAttachment);
       const entry: OutgoingEntry = { threadId: home.initiativeId, clientId: newClientId(), text: text.trim(), targets, at, home, gone: true };
+      // Saved here before it is gone there.
       add(moved.length > 0 ? { ...entry, attachments: moved } : entry);
+      if (moved.length > 0) attachments.take(threadId);
       return true;
     },
     /** Drops every message of a thread that is gone. `discard`: the user deleted it here, and their attachments go too. */
