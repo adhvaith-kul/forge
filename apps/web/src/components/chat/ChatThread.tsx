@@ -9,7 +9,7 @@ import { composerAttachments } from '../../shell/composerAttachments.ts';
 import { composerDrafts, subscribeComposerDrafts, getComposerDraft } from '../../shell/composerDrafts.ts';
 import { FOLLOW_PX } from '../../shell/follow.ts';
 import type { TurnActivity } from '../../shell/liveTurns.ts';
-import { outgoing, type OutgoingEntry } from '../../shell/outgoing.ts';
+import { outgoing, UNAVAILABLE_NOTICE, type OutgoingEntry } from '../../shell/outgoing.ts';
 import type { OutgoingMessage, StudioRequest } from '../../shell/studioRequests.ts';
 import { Button, Notice, Tooltip } from '../ui/index.ts';
 import { ErrorNotice } from '../views/common.tsx';
@@ -160,7 +160,13 @@ export function ChatThread({
         return (
           <UnsentFooter
             retry={{
-              off: e.gone ? 'Its side chat was deleted' : busy ? 'Wait for the current reply' : (actions.blocked?.(e) ?? null),
+              off: e.gone
+                ? 'Its side chat was deleted'
+                : e.unavailable !== undefined
+                  ? UNAVAILABLE_NOTICE
+                  : busy
+                    ? 'Wait for the current reply'
+                    : (actions.blocked?.(e) ?? null),
               run: () => {
                 actions.send(threadId, e);
                 actions.focusBox();

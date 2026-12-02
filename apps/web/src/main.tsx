@@ -29,12 +29,26 @@ try {
   // storage blocked: drafts, attachments and outgoing messages live in memory only
 }
 
-// What this browser holds is kept on the server: now, and once a day while the page is open.
+// What this browser holds is kept on the server: now, once a day while the page is open, and when it is back online.
 createAttachmentKeeper({
-  keep: (ids) => api.keepAttachments(ids),
-  held: () => [...composerAttachments.heldIds(), ...outgoing.heldIds()],
-  gone: (ids) => composerAttachments.markGone(ids),
+  keep: (ids, signal) => api.keepAttachments(ids, signal),
+  held: () => {
+    const box = composerAttachments.holding();
+    const out = outgoing.holding();
+    return {
+      ids: [...box.ids, ...out.ids],
+      gone: (ids) => {
+        box.gone(ids);
+        out.gone(ids);
+      },
+    };
+  },
   every: (run, ms) => void setInterval(run, ms),
+  online: (run) => window.addEventListener('online', run),
+  after: (ms, run) => {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
 }).start();
 
 // The app's other windows in this browser: drafts as they are typed there, attachments as they are uploaded there,
