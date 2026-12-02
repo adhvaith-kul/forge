@@ -1,6 +1,7 @@
 export type {
   AgentRuntime,
   PermissionPolicy,
+  RuntimeAttachment,
   RuntimeMessage,
   RuntimeRegistry,
   RuntimeToolSpec,
@@ -9,7 +10,7 @@ export type {
   TurnUsage,
 } from './types.ts';
 export { ACP_DRIVERS, PI_AI_PROVIDERS, detectAllProviders, familyOfProvider, tierOfProvider, type AcpDriverSpec } from './drivers.ts';
-export { PiAiRuntime } from './pi-runtime.ts';
+export { PiAiRuntime, toPiMessages } from './pi-runtime.ts';
 export {
   AcpRuntime,
   ACP_DEFAULT_TURN_TIMEOUT_MS,
@@ -19,7 +20,9 @@ export {
   chooseResumeMode,
   killChildReliably,
   runAcpClientTurn,
+  promptBlocks,
   type AcpTurnOutcome,
 } from './acp-runtime.ts';
-export { FakeRuntime, type FakeResponder } from './fake-runtime.ts';
+export { FakeRuntime, describeAttachments, type FakeResponder } from './fake-runtime.ts';
+export { attachmentNotes } from './attachment-notes.ts';
 export { DefaultRuntimeRegistry } from './registry.ts';

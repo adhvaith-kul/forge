@@ -51,7 +51,9 @@ import {
   SCOPE_BRIEF_PROMPT,
   SECOND_OPINION_PROMPT,
 } from './prompts.ts';
-import { assemblePrompt, assertQuestionFits, promptBudget, type Prompt } from './prompt-budget.ts';
+import { attachmentReference } from '#shared/attachment-text';
+import { attachmentLoader, attachmentSizes } from './attachments.ts';
+import { assemblePrompt, assertQuestionFits, promptBudget, type AttachmentSize, type Prompt } from './prompt-budget.ts';
 import { ROLE_NAMES, agentOf, earlierQuestion, readTargets, unseenBy, type StudioRole } from './questions.ts';
 import { SideChats, type SideChatHooks, type SideReply } from './side-chat.ts';
 import { TurnsInFlight } from './turns.ts';
@@ -330,7 +332,7 @@ export class StudioService {
       store: this.store,
       hooks: this.hooks,
       answer: (initiative, chat, question, turn) => this.answerSideChat(initiative, chat, question, turn),
-      assertFits: (initiative, chat, role, text) => this.assertFits(initiative, role, sideSession(chat.id, role), text, false),
+      assertFits: (initiative, chat, role, text, attachments) => this.assertFits(initiative, role, sideSession(chat.id, role), text, attachments, false),
     });
   }
 
@@ -358,7 +360,7 @@ export class StudioService {
     this.sideChats.delete(sideChatId);
   }
 
-  sendSideMessage(input: { sideChatId: string; text: string; role?: StudioRole; clientId?: string }): Promise<SideMessageResult> {
+  sendSideMessage(input: { sideChatId: string; text: string; role?: StudioRole; clientId?: string; attachments?: string[] }): Promise<SideMessageResult> {
     return this.sideChats.send(input);
   }
 
@@ -423,6 +425,8 @@ export class StudioService {
     targets?: StudioRole[];
     /** Identifies the message across retries. */
     clientId?: string;
+    /** Uploads sent with it, in order (`POST /api/attachments`). */
+    attachments?: string[];
     authorId?: string;
     authorName?: string;
   }): Promise<StudioMessageResult> {
@@ -438,8 +442,11 @@ export class StudioService {
     assert(!earlier || !this.answering.has(earlier.id), 'MESSAGE_IN_PROGRESS', 'This message is being answered');
     const answered = new Map(earlier ? thread.filter((m) => m.meta.replyTo === earlier.id).map((m) => [m.authorId, m]) : []);
     const taken = new Set(targets.map(agentOf).filter((authorId) => !answered.has(authorId)));
+    // Uploads a new message takes must be there and free; a refusal below leaves them so, to be sent again.
+    const attached = earlier ? (earlier.attachments ?? []) : this.store.attachments.assertClaimable(input.attachments ?? []);
+    const sizes = attachmentSizes(this.store, attached);
     for (const role of targets) {
-      if (taken.has(agentOf(role))) this.assertFits(initiative, role, threadSession(initiative.id, role), input.text.trim(), true);
+      if (taken.has(agentOf(role))) this.assertFits(initiative, role, threadSession(initiative.id, role), input.text.trim(), sizes, true);
     }
     this.turns.take(project.id, initiative.id, taken);
     const replies: StudioMessage[] = [];
@@ -474,7 +481,7 @@ export class StudioService {
 
   private storeHumanMessage(
     initiative: Initiative,
-    input: { text: string; clientId?: string; authorId?: string; authorName?: string },
+    input: { text: string; clientId?: string; attachments?: string[]; authorId?: string; authorName?: string },
     targets: StudioRole[],
   ): StudioMessage {
     const message = this.store.appendStudioMessage({
@@ -485,6 +492,7 @@ export class StudioService {
       authorName: input.authorName ?? 'Founder',
       text: input.text.trim(),
       meta: { phase: initiative.phase, targets, ...(input.clientId === undefined ? {} : { clientId: input.clientId }) },
+      attachmentIds: input.attachments ?? [],
     });
     this.hooks.onMessage?.(initiative.projectId, initiative.id, message);
     return message;
@@ -534,12 +542,12 @@ export class StudioService {
   }
 
   /** Refuses a message this role's call could not hold, before anything is stored (and without creating its session). */
-  private assertFits(initiative: Initiative, role: StudioRole, scope: SessionScope, text: string, resumes: boolean): void {
+  private assertFits(initiative: Initiative, role: StudioRole, scope: SessionScope, text: string, attachments: readonly AttachmentSize[], resumes: boolean): void {
     const { provider, model } = this.resolveRole(initiative.projectId, role);
     const session = this.store.findSession(initiative.projectId, scope.scopeType, scope.scopeId, scope.agentRole);
     const resumed = resumes && this.runtime.tierOf(provider) === 'managed_cli' && Boolean(session?.externalSessionId);
     const { systemPrompt } = this.roleSystemPrompt(initiative, role, session && !resumed ? this.carriedOver(session.id) : '');
-    assertQuestionFits(text, promptBudget(modelContextWindow(model), systemPrompt));
+    assertQuestionFits(text, promptBudget(modelContextWindow(model), systemPrompt), attachments);
   }
 
   /**
@@ -620,12 +628,12 @@ export class StudioService {
         provider,
         model,
         systemPrompt,
-        messages: assemblePrompt(input.prompt, budget),
+        messages: assemblePrompt(input.prompt, budget, attachmentLoader(this.store)),
         cwd: project.repoPath,
         // Studio specialists discuss; they never mutate the founder's checkout.
         permissionPolicy: 'read_only',
         externalSessionId: resumeExternal,
-        resumeMessages: resumeExternal && input.resumePrompt ? assemblePrompt(input.resumePrompt(session.id), budget) : undefined,
+        resumeMessages: resumeExternal && input.resumePrompt ? assemblePrompt(input.resumePrompt(session.id), budget, attachmentLoader(this.store)) : undefined,
         mcpServerUrl: mcp?.url,
         mcpBearerToken: mcp?.token,
         apiKeys: this.getApiKeys(),
@@ -1018,7 +1026,7 @@ export class StudioService {
 
     const transcript = this.discoveryMessages(initiative.id)
       .slice(-MAX_HISTORY_MESSAGES)
-      .map((m) => `[${m.authorName}]: ${m.text}`)
+      .map((m) => [`[${m.authorName}]: ${m.text}`, ...(m.attachments ?? []).map(attachmentReference)].join('\n'))
       .join('\n\n');
     const userContent = [
       `# Initiative: ${initiative.title}`,

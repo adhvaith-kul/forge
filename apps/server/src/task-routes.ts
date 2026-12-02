@@ -20,6 +20,8 @@ import { taskDiffPair } from './task-diff.ts';
 
 /** Invariants that mean "not in the current state" rather than "bad request". */
 const CONFLICT_CODES: ReadonlySet<string> = new Set([
+  'ATTACHMENT_GONE',
+  'ATTACHMENT_IN_USE',
   'AUTHOR_BUSY',
   'BASE_BRANCH_MISSING',
   'BASE_CHANGED',
@@ -59,8 +61,17 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'WORKTREE_NOT_VERIFIED',
 ]);
 
-export function statusOfInvariant(code: string): 400 | 409 {
-  return CONFLICT_CODES.has(code) ? 409 : 400;
+/** Invariants with a status of their own. */
+const STATUS_CODES: Readonly<Record<string, 404 | 413 | 415>> = {
+  ATTACHMENT_NOT_FOUND: 404,
+  ATTACHMENT_TOO_LARGE: 413,
+  ATTACHMENT_TYPE: 415,
+  ATTACHMENT_CONTENT: 415,
+  ATTACHMENT_UPLOAD: 415,
+};
+
+export function statusOfInvariant(code: string): 400 | 404 | 409 | 413 | 415 {
+  return STATUS_CODES[code] ?? (CONFLICT_CODES.has(code) ? 409 : 400);
 }
 
 /** A request body that may be absent (`{}`); a body that is not JSON is the client's error, never "absent". */

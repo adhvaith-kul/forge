@@ -1,5 +1,6 @@
 import type { ProviderKind } from '#shared';
-import type { AgentRuntime, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
+import { countLines } from '#shared/attachment-text';
+import type { AgentRuntime, RuntimeAttachment, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
 
 export type FakeResponder = (req: RuntimeTurnRequest) => Promise<string> | string;
 
@@ -36,7 +37,8 @@ export class FakeRuntime implements AgentRuntime {
 
   async runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult> {
     const start = Date.now();
-    const lastUser = [...req.messages].reverse().find((m) => m.role === 'user')?.content ?? '';
+    const lastUserMessage = [...req.messages].reverse().find((m) => m.role === 'user');
+    const lastUser = lastUserMessage?.content ?? '';
     const prompt = `${req.systemPrompt}\n${lastUser}`;
 
     let text: string;
@@ -107,7 +109,8 @@ export class FakeRuntime implements AgentRuntime {
         ],
       });
     } else {
-      text = fakeChatReply();
+      const attached = lastUserMessage?.attachments ?? [];
+      text = attached.length > 0 ? `${describeAttachments(attached)}\n\n${fakeChatReply()}` : fakeChatReply();
     }
 
     const toolCalls = this.live ? await playLive(req, text) : [];
@@ -272,6 +275,18 @@ function fakeSecondOpinion(): Record<string, unknown> {
       },
     ],
   };
+}
+
+/** What a chat reply says it was given: "I can see 2 attachments: diagram.png (image), notes.md (text, 12 lines)." */
+export function describeAttachments(attachments: readonly RuntimeAttachment[]): string {
+  const label = (a: RuntimeAttachment) => {
+    if (a.kind === 'image') return 'image';
+    if (a.kind === 'file') return 'PDF';
+    const lines = countLines(a.text);
+    return `text, ${lines} ${lines === 1 ? 'line' : 'lines'}`;
+  };
+  const n = attachments.length;
+  return `I can see ${n} ${n === 1 ? 'attachment' : 'attachments'}: ${attachments.map((a) => `${a.name} (${label(a)})`).join(', ')}.`;
 }
 
 /** Deterministic, concise colleague-style reply for an ordinary Studio chat turn. */

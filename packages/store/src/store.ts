@@ -48,6 +48,7 @@ import {
   type TaskTrack,
   type VerificationResult,
 } from '#shared';
+import { AttachmentStore } from './attachments.ts';
 import { laterThan, newId, nowIso, tx, type Db } from './db.ts';
 import { DiffStore } from './diffs.ts';
 import { planRevision } from './plan-revision.ts';
@@ -122,12 +123,15 @@ export class Store {
   readonly comments: ReviewCommentStore;
   readonly sideChats: SideChatStore;
   readonly diffs: DiffStore;
+  readonly attachments: AttachmentStore;
 
-  constructor(db: Db) {
+  /** `attachmentsDir`: where uploaded bytes are kept; without it nothing can be uploaded. */
+  constructor(db: Db, opts: { attachmentsDir?: string } = {}) {
     this.db = db;
     this.taskEvents = new TaskEventLog(db);
     this.comments = new ReviewCommentStore(db);
-    this.sideChats = new SideChatStore(db);
+    this.attachments = new AttachmentStore(db, opts.attachmentsDir);
+    this.sideChats = new SideChatStore(db, this.attachments);
     this.diffs = new DiffStore(db);
   }
 
@@ -823,6 +827,8 @@ export class Store {
     model?: string | null;
     text: string;
     meta?: Record<string, unknown>;
+    /** Uploads the message takes, in order (see `AttachmentStore.claim`). */
+    attachmentIds?: readonly string[];
   }): StudioMessage {
     return tx(this.db, () => {
       const row = this.db
@@ -856,7 +862,8 @@ export class Store {
         .prepare('INSERT INTO studio_messages_fts (message_id, project_id, initiative_id, text) VALUES (?, ?, ?, ?)')
         .run(id, input.projectId, input.initiativeId, input.text);
       this.db.prepare('UPDATE initiatives SET updated_at = ? WHERE id = ?').run(now, input.initiativeId);
-      return {
+      this.attachments.claim(input.attachmentIds ?? [], id);
+      const message: StudioMessage = {
         id,
         projectId: input.projectId,
         initiativeId: input.initiativeId,
@@ -871,6 +878,7 @@ export class Store {
         meta: input.meta ?? {},
         createdAt: now,
       };
+      return this.attachments.fill([message])[0]!;
     });
   }
 
@@ -878,7 +886,7 @@ export class Store {
     const rows = this.db
       .prepare('SELECT * FROM studio_messages WHERE initiative_id = ? ORDER BY seq ASC')
       .all(initiativeId) as Row[];
-    return rows.map((r) => ({
+    const messages = rows.map((r): StudioMessage => ({
       id: r.id,
       projectId: r.project_id,
       initiativeId: r.initiative_id,
@@ -893,6 +901,7 @@ export class Store {
       meta: parseJson<Record<string, unknown>>(r.meta_json, {}),
       createdAt: r.created_at,
     }));
+    return this.attachments.fill(messages);
   }
 
   // -------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { NEW_SIDE_CHAT_TITLE, SIDE_CHAT_LIMITS, assert, type SideChat, type SideChatMessage, type SideChatRole } from '#shared';
+import type { AttachmentStore } from './attachments.ts';
 import { laterThan, newId, nowIso, tx, type Db } from './db.ts';
 
 type Row = Record<string, any>;
@@ -6,9 +7,11 @@ type Row = Record<string, any>;
 /** Side chats (`side_chats`) and their messages: bounded per initiative and per chat, never part of `studio_messages`. */
 export class SideChatStore {
   private readonly db: Db;
+  private readonly attachments: AttachmentStore;
 
-  constructor(db: Db) {
+  constructor(db: Db, attachments: AttachmentStore) {
     this.db = db;
+    this.attachments = attachments;
   }
 
   private map(r: Row): SideChat {
@@ -84,7 +87,7 @@ export class SideChatStore {
     const chat = this.get(id);
     if (!chat) return [];
     const rows = this.db.prepare('SELECT * FROM side_chat_messages WHERE side_chat_id = ? ORDER BY seq ASC').all(id) as Row[];
-    return rows.map((r) => this.mapMessage(chat, r));
+    return this.attachments.fill(rows.map((r) => this.mapMessage(chat, r)));
   }
 
   private mapMessage(chat: SideChat, r: Row): SideChatMessage {
@@ -116,7 +119,7 @@ export class SideChatStore {
   append(
     id: string,
     input: Pick<SideChatMessage, 'authorId' | 'authorKind' | 'authorName' | 'text'> &
-      Partial<Pick<SideChatMessage, 'provider' | 'model' | 'meta'>> & { role?: SideChatRole },
+      Partial<Pick<SideChatMessage, 'provider' | 'model' | 'meta'>> & { role?: SideChatRole; attachmentIds?: readonly string[] },
   ): SideChatMessage {
     return tx(this.db, () => {
       const chat = this.get(id);
@@ -145,12 +148,13 @@ export class SideChatStore {
           JSON.stringify(input.meta ?? {}),
           now,
         );
+      this.attachments.claim(input.attachmentIds ?? [], messageId);
       const title = input.authorKind === 'human' ? Array.from(input.text).slice(0, SIDE_CHAT_LIMITS.maxTitle).join('') : '';
       this.db
         .prepare("UPDATE side_chats SET role = ?, title = CASE WHEN title = '' THEN ? ELSE title END, updated_at = ? WHERE id = ?")
         .run(role, title, this.changedAt(chat), id);
       const row = this.db.prepare('SELECT * FROM side_chat_messages WHERE id = ?').get(messageId) as Row;
-      return this.mapMessage({ ...chat, role }, row);
+      return this.attachments.fill([this.mapMessage({ ...chat, role }, row)])[0]!;
     });
   }
 }
