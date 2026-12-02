@@ -36,9 +36,12 @@ export function parseAttachment(value: unknown): MessageAttachment | null {
   };
 }
 
-/** A message's attachments: at most one message's worth, each once, every one exactly that shape; null otherwise. */
-export function parseAttachments(value: unknown): MessageAttachment[] | null {
-  if (!Array.isArray(value) || value.length > ATTACHMENT_LIMITS.maxPerMessage) return null;
+/**
+ * A list of attachments: at most `max` (by default one message's worth), each once, every one exactly that shape; null
+ * otherwise.
+ */
+export function parseAttachments(value: unknown, max: number = ATTACHMENT_LIMITS.maxPerMessage): MessageAttachment[] | null {
+  if (!Array.isArray(value) || value.length > max) return null;
   const out: MessageAttachment[] = [];
   for (const item of value) {
     const attachment = parseAttachment(item);
@@ -46,6 +49,20 @@ export function parseAttachments(value: unknown): MessageAttachment[] | null {
     out.push(attachment);
   }
   return out;
+}
+
+/**
+ * The attachment `POST /api/attachments` answered; null when the answer is not exactly one. Strict, since nothing is
+ * filled in: its url is exactly `/api/attachments/<id>`; a pasted text has both its text and its line count, any other
+ * kind neither; and it is never `unavailable` (only a stored message's attachment can be). Other fields are ignored.
+ */
+export function parseUploaded(value: unknown): MessageAttachment | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const { id, kind, name, mimeType, sizeBytes, url, text, lineCount, unavailable } = value as Record<string, unknown>;
+  if (unavailable !== undefined || typeof id !== 'string' || url !== `${ATTACHMENT_URL_PREFIX}${id}`) return null;
+  const pasted = kind === 'pasted-text';
+  if (pasted ? text === undefined || lineCount === undefined : text !== undefined || lineCount !== undefined) return null;
+  return parseAttachment({ id, kind, name, mimeType, sizeBytes, url, ...(pasted ? { text, lineCount } : {}) });
 }
 
 /** Exactly the fields of a `MessageAttachment`, of anything that has them (an item of the message box, a server answer). */

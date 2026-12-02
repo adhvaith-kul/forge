@@ -47,19 +47,26 @@ function time(iso: string): number {
 
 const text = (value: string): ChatPart => ({ type: 'text', text: value });
 
-/** A message's attachments as the chat shows them (`MessageItem` draws them above its text; no text, no bubble). */
+/**
+ * A message's attachments as the chat shows them (`MessageItem` draws them above its text; no text, no bubble). One
+ * whose bytes are gone from the server says so in its name, and has no url or text, so it opens nothing.
+ */
 function shown(attachments: readonly MessageAttachment[] | undefined): readonly ChatAttachment[] | undefined {
   if (attachments === undefined || attachments.length === 0) return undefined;
-  return attachments.map(({ id, kind, name, mimeType, sizeBytes, url, text, lineCount }) => ({
-    id,
-    kind,
-    name,
-    mimeType,
-    sizeBytes,
-    url,
-    ...(text !== undefined ? { text } : {}),
-    ...(lineCount !== undefined ? { lineCount } : {}),
-  }));
+  return attachments.map(({ id, kind, name, mimeType, sizeBytes, url, text, lineCount, unavailable }) =>
+    unavailable
+      ? { id, kind, name: `${name} (no longer available)`, mimeType, sizeBytes, ...(lineCount !== undefined ? { lineCount } : {}) }
+      : {
+          id,
+          kind,
+          name,
+          mimeType,
+          sizeBytes,
+          url,
+          ...(text !== undefined ? { text } : {}),
+          ...(lineCount !== undefined ? { lineCount } : {}),
+        },
+  );
 }
 
 function chat(
