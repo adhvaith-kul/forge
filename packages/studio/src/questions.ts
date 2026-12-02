@@ -23,10 +23,13 @@ export function readTargets(message: StudioMessage | undefined): StudioRole[] | 
   return Array.isArray(targets) ? (targets as StudioRole[]) : null;
 }
 
-/** The question an earlier attempt with the same `clientId` stored; another question cannot have its id. */
+/**
+ * The question an earlier attempt with the same `clientId` stored; another question cannot have its id. It is the same
+ * question only with the same text, recipients and attachments (the same ids in the same order).
+ */
 export function earlierQuestion<M extends StudioMessage>(
   thread: readonly M[],
-  input: { text: string; targets?: readonly StudioRole[]; clientId?: string },
+  input: { text: string; targets?: readonly StudioRole[]; clientId?: string; attachments?: readonly string[] },
 ): M | undefined {
   const { clientId } = input;
   if (clientId === undefined) return undefined;
@@ -35,7 +38,10 @@ export function earlierQuestion<M extends StudioMessage>(
   const kept = readTargets(earlier);
   const asked = new Set(input.targets?.length ? input.targets : kept);
   const sameRecipients = !kept || (asked.size === kept.length && kept.every((role) => asked.has(role)));
-  assert(earlier.text === input.text.trim() && sameRecipients, 'MESSAGE_MISMATCH', 'Another message was already sent under this id');
+  const keptIds = (earlier.attachments ?? []).map((a) => a.id);
+  const askedIds = input.attachments ?? [];
+  const sameAttachments = keptIds.length === askedIds.length && keptIds.every((id, i) => id === askedIds[i]);
+  assert(earlier.text === input.text.trim() && sameRecipients && sameAttachments, 'MESSAGE_MISMATCH', 'Another message was already sent under this id');
   return earlier;
 }
 

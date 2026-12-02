@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
@@ -28,6 +29,7 @@ import {
 } from '#shared';
 import { openDatabase, Store } from '#store';
 import { StudioService } from '#studio';
+import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, type AttachmentLimits } from './attachment-routes.ts';
 import { seedDemoData } from './demo.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
 import { mountSideChatRoutes } from './side-chat-routes.ts';
@@ -132,11 +134,42 @@ export interface CreateAppOptions {
   previewLimits?: Partial<PreviewTimeLimits>;
   /** Merge time limits, shorter in tests. */
   mergeLimits?: Partial<MergeLimits>;
+  /**
+   * Where uploaded attachments are kept. Default: beside the database, `<name>-attachments/` for `<name>.sqlite`; for an
+   * in-memory database a temporary directory that `dispose()` removes.
+   */
+  attachmentsDir?: string;
+  /** Upload limits, smaller in tests. */
+  attachmentLimits?: Partial<AttachmentLimits>;
+}
+
+/** How often uploads nobody sent, and attachments of deleted messages, are removed. */
+export const ATTACHMENT_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+
+/** The default attachments directory for a database (see `CreateAppOptions.attachmentsDir`); null for an in-memory one. */
+export function defaultAttachmentsDir(dbPath: string | undefined): string | null {
+  if (dbPath === undefined || dbPath === ':memory:') return null;
+  return path.join(path.dirname(dbPath), path.basename(dbPath, path.extname(dbPath)) + '-attachments');
 }
 
 export function createApp(opts: CreateAppOptions = {}) {
   const db = openDatabase(opts.dbPath ?? ':memory:');
-  const store = new Store(db);
+  const besideDb = defaultAttachmentsDir(opts.dbPath);
+  const tempAttachmentsDir = opts.attachmentsDir === undefined && besideDb === null ? fs.mkdtempSync(path.join(os.tmpdir(), 'al-attachments-')) : null;
+  const attachmentsDir = opts.attachmentsDir ?? besideDb ?? tempAttachmentsDir!;
+  const store = new Store(db, { attachmentsDir });
+  const attachmentLimits: AttachmentLimits = { ...DEFAULT_ATTACHMENT_LIMITS, ...opts.attachmentLimits };
+  /** Never fails the request it follows: what is left is removed by the next sweep. */
+  const sweepAttachments = () => {
+    try {
+      store.attachments.sweep(Date.now());
+    } catch (err) {
+      console.error('Attachment sweep failed:', err);
+    }
+  };
+  sweepAttachments();
+  const attachmentSweeper = setInterval(sweepAttachments, ATTACHMENT_SWEEP_INTERVAL_MS);
+  attachmentSweeper.unref();
   const context = new ContextEngine(store);
   const runtime = opts.runtime ?? new DefaultRuntimeRegistry();
   const github = opts.github ?? new GitHubClient();
@@ -283,7 +316,9 @@ export function createApp(opts: CreateAppOptions = {}) {
       return c.json({ error: refused === 'FORBIDDEN_HOST' ? 'Forbidden host' : 'Cross-origin request rejected', code: refused }, 403);
     }
     const method = c.req.method;
-    if (c.req.path.startsWith('/api/') && (method === 'POST' || method === 'PUT' || method === 'PATCH') && c.req.raw.body !== null) {
+    // An upload checks its own body, which may be a file (see attachment-routes.ts); it is not read here.
+    const isUpload = method === 'POST' && c.req.path === '/api/attachments';
+    if (!isUpload && c.req.path.startsWith('/api/') && (method === 'POST' || method === 'PUT' || method === 'PATCH') && c.req.raw.body !== null) {
       // Cached by Hono, so handlers can still call c.req.json().
       const body = await c.req.text();
       if (body.length > 0 && !isJsonContentType(c.req.header('content-type'))) {
@@ -303,7 +338,8 @@ export function createApp(opts: CreateAppOptions = {}) {
   const assertNotBusy = (task: Task) =>
     assert(!build.isTaskBusy(task.id), 'TASK_BUSY', `Task "${task.title}" is building or merging; delete it when that ends`);
   mountTaskRoutes(app, { store, build, previews, broadcast, editors: opts.editors });
-  mountSideChatRoutes(app, { store, studio });
+  mountSideChatRoutes(app, { store, studio, afterDelete: sweepAttachments });
+  mountAttachmentRoutes(app, { store, limits: attachmentLimits });
 
   // -------------------------------------------------------------------------
   // Health, Providers & Settings
@@ -407,6 +443,7 @@ export function createApp(opts: CreateAppOptions = {}) {
     tasks.forEach(assertNotBusy);
     const taskIds = tasks.map((t) => t.id);
     const deleted = store.deleteProject(c.req.param('id'));
+    if (deleted) sweepAttachments();
     if (deleted) await Promise.all(taskIds.map((id) => previews.forget(id)));
     return deleted ? c.json({ ok: true }) : c.json({ error: 'Project not found' }, 404);
   });
@@ -764,6 +801,8 @@ export function createApp(opts: CreateAppOptions = {}) {
      * resolves once their processes are gone), then the temp demo repo they may be running in.
      */
     dispose(): Promise<void> {
+      clearInterval(attachmentSweeper);
+      if (tempAttachmentsDir !== null) fs.rmSync(tempAttachmentsDir, { recursive: true, force: true });
       build.merger.close();
       const stopped = previews.dispose();
       if (previews.activeCount > 0) return stopped.then(() => demoSeed?.dispose());

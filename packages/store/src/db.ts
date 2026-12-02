@@ -195,6 +195,22 @@ CREATE TABLE IF NOT EXISTS side_chat_messages (
   UNIQUE(side_chat_id, seq)
 );
 
+-- Uploaded files, images and pasted texts. The bytes are a file named by the id; message_id is set once a message
+-- (studio_messages or side_chat_messages) takes it, with its place among that message's attachments.
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  line_count INTEGER,
+  sha256 TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  message_id TEXT,
+  position INTEGER,
+  claimed_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -406,6 +422,7 @@ CREATE INDEX IF NOT EXISTS idx_inbox_project ON inbox_items(project_id, status);
 CREATE INDEX IF NOT EXISTS idx_context_vault_session ON context_vault(session_id);
 CREATE INDEX IF NOT EXISTS idx_context_items_session ON context_items(session_id, epoch, pruned);
 CREATE INDEX IF NOT EXISTS idx_obs_project ON obs_events(project_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_attachments_message ON attachments(message_id);
 `;
 
 export function openDatabase(dbPath: string): Db {

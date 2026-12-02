@@ -10,9 +10,20 @@ export interface RuntimeToolSpec {
 
 export type PermissionPolicy = 'read_only' | 'workspace_write';
 
+/**
+ * What a message was sent with, given to the model. `path` is the absolute path of the stored bytes. `text` is a text
+ * file or a pasted text; `file` is a PDF.
+ */
+export type RuntimeAttachment =
+  | { kind: 'image'; name: string; mimeType: string; path: string; /** base64 */ data: string }
+  | { kind: 'text'; name: string; mimeType: string; path: string; text: string }
+  | { kind: 'file'; name: string; mimeType: string; path: string; sizeBytes: number };
+
 export interface RuntimeMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Only on the message being answered; earlier ones name theirs in `content`. */
+  attachments?: RuntimeAttachment[];
 }
 
 export interface TurnUsage {
