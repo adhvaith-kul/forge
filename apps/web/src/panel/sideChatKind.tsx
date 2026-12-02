@@ -7,6 +7,7 @@ import { Modal, ModalFooter } from '../components/Modal.tsx';
 import { Button, Field, Input } from '../components/ui/index.ts';
 import { ErrorNotice, plural, relativeTime, useGuarded } from '../components/views/common.tsx';
 import { useLive, sideLiveStore } from '../live.ts';
+import { composerAttachments } from '../shell/composerAttachments.ts';
 import { getComposerDraft } from '../shell/composerDrafts.ts';
 import { outgoing } from '../shell/outgoing.ts';
 import { applySideChat } from '../shell/sideChatRecords.ts';
@@ -101,7 +102,11 @@ function RenameDialog({ chat, ctx, close }: { chat: SideChat; ctx: PanelContext;
 function DeleteDialog({ chat, ctx, close }: { chat: SideChat; ctx: PanelContext; close: () => void }) {
   const { busy, error, run } = useGuarded();
   const running = useLive((s) => s.turns.some((t) => t.initiativeId === chat.id), sideLiveStore);
-  const unsent = getComposerDraft(chat.id).text.trim() !== '' || outgoing.get().some((e) => e.threadId === chat.id);
+  const sending = outgoing.get().filter((e) => e.threadId === chat.id);
+  // What is not sent yet goes with it: text (in the box, or in a message not sent), and attachments (in the box, any of them, or in such a message).
+  const text = getComposerDraft(chat.id).text.trim() !== '' || sending.some((e) => e.text !== '');
+  const files = composerAttachments.get(chat.id).length > 0 || sending.some((e) => (e.attachments?.length ?? 0) > 0);
+  const unsent = text && files ? 'the text and attachments that are' : text ? 'the text that is' : files ? 'the attachments that are' : null;
 
   function remove() {
     void run(async () => {
@@ -118,7 +123,7 @@ function DeleteDialog({ chat, ctx, close }: { chat: SideChat; ctx: PanelContext;
       open
       onClose={close}
       title="Delete side chat?"
-      description={`“${chat.title}” and its ${plural(chat.messageCount, 'message')} will be deleted${unsent ? ', with the text that is not sent yet' : ''}. This can’t be undone.`}
+      description={`“${chat.title}” and its ${plural(chat.messageCount, 'message')} will be deleted${unsent ? `, with ${unsent} not sent yet` : ''}. This can’t be undone.`}
     >
       <ErrorNotice className="mb-4" message={error} />
       <ModalFooter start={running ? 'Wait for the current reply' : undefined}>

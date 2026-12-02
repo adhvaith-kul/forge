@@ -209,7 +209,7 @@ export function createComposerDrafts(now: () => number = Date.now) {
   }
 
   /** The next content of a draft, made from this window's copy (and from `also`). */
-  function change(threadId: string, draft: ComposerDraft, how: { edited: boolean; tried: boolean; home?: ThreadHome }, also: readonly string[] = []): void {
+  function change(threadId: string, draft: ComposerDraft, how: { edited: boolean; tried: boolean; home?: ThreadHome }, also: readonly string[] = []): Copy {
     const before = copies.get(threadId);
     count += 1;
     const stored = before?.stored ?? null;
@@ -218,6 +218,7 @@ export function createComposerDrafts(now: () => number = Date.now) {
     store(threadId, copy, [...(stored === null ? [] : [stored]), ...also]);
     storeKept();
     emit();
+    return copy;
   }
 
   /** Takes over a saved draft as it is. */
@@ -332,42 +333,67 @@ export function createComposerDrafts(now: () => number = Date.now) {
       change(threadId, contentOf({ text, targets, clientId }), { edited: true, tried: false, home });
     },
     /**
-     * What else the box holds (its attachments) changed, or was sent: a message that may have reached the server is
-     * never changed, so a draft put back from one is another message from now on.
+     * What else the box holds (its attachments) changed: the draft is another message from now on, whether or not it
+     * was sent before. (Its id is that of the text with what the box held.)
      */
     renewId(threadId: string): void {
       const copy = copies.get(threadId);
-      if (copy === undefined || !copy.tried || copy.draft.clientId === undefined) return;
+      if (copy === undefined || copy.draft.clientId === undefined) return;
       const { text, targets } = copy.draft;
       change(threadId, contentOf({ text, targets, clientId: text === '' ? undefined : newClientId() }), { edited: true, tried: false });
     },
-    /** Puts a message that was not sent back into an empty box; as it is, it is still that message. */
-    restore(threadId: string, { text, targets, clientId, home }: Required<ComposerDraft> & { home?: ThreadHome }): boolean {
+    /**
+     * Puts a message that was not sent back into an empty box; as it is, it is still that message. Whether it is stored
+     * (see `Kept`); false when the box has text.
+     */
+    restore(threadId: string, { text, targets, clientId, home }: Required<ComposerDraft> & { home?: ThreadHome }): Kept | false {
       if (get(threadId).text !== '') return false;
-      change(threadId, { text, targets, clientId }, { edited: true, tried: true, home });
-      return true;
+      return change(threadId, { text, targets, clientId }, { edited: true, tried: true, home }).kept;
     },
-    /** Forgets a thread's unsent messages (its side chat was deleted). */
-    drop(threadId: string): void {
+    /**
+     * The draft went elsewhere (it was sent, or kept in its main thread): the box is empty, for `targets`. `durable`:
+     * where it went is stored, and so is the emptied box. Otherwise the stored draft stays as it is (a reload shows it
+     * in the box again, and a stored message that it is clears it then), and the box is empty in this window only.
+     */
+    moved(threadId: string, targets: readonly ComposerTarget[], durable: boolean): void {
+      if (durable) {
+        change(threadId, { text: '', targets }, { edited: true, tried: false });
+        return;
+      }
+      count += 1;
+      const home = copies.get(threadId)?.home;
+      put(threadId, { draft: { text: '', targets }, rev: `${windowId}-${count}`, stored: null, kept: 'unavailable', at: time(), tried: false, home, edited: true });
+      emit();
+    },
+    /**
+     * Forgets a thread's unsent messages (its side chat was deleted). `keepStored`: in this window only; what is stored
+     * stays (where it went could not be stored).
+     */
+    drop(threadId: string, { keepStored = false }: { keepStored?: boolean } = {}): void {
       const had = copies.delete(threadId) || left.some((d) => d.threadId === threadId);
       if (!had) return;
       left = left.filter((d) => d.threadId !== threadId);
-      for (const [id, d] of records.all()) if (d.threadId === threadId) records.remove(id);
+      if (!keepStored) for (const [id, d] of records.all()) if (d.threadId === threadId) records.remove(id);
       storeKept();
       emit();
     },
-    /** A message with this id is on its way or stored: a draft that is that message is gone, any other is another message. */
-    sent(clientId: string, text: string, targets: readonly ComposerTarget[] | null): void {
-      const isIt = (d: ComposerDraft) => d.clientId === clientId && d.text.trim() === text && (targets === null || sameTargets(d.targets, targets));
+    /**
+     * A message with this id is on its way or stored. A draft that is that message is gone: the same id, text and
+     * recipients, and its box (`boxIs`) holds exactly the message's attachments, in order, and nothing that is not
+     * uploaded. Any other draft under its id is another message, and gets an id of its own.
+     */
+    sent(clientId: string, text: string, targets: readonly ComposerTarget[] | null, boxIs: (threadId: string) => boolean): void {
+      const said = (d: ComposerDraft) => d.clientId === clientId && d.text.trim() === text && (targets === null || sameTargets(d.targets, targets));
+      const isIt = (d: ComposerDraft, threadId: string) => said(d) && boxIs(threadId);
       for (const d of left) {
-        if (!isIt(d)) continue;
+        if (!isIt(d, d.threadId)) continue;
         dropLeft(d.threadId, d.rev);
         records.remove(recordId(d.threadId, d.rev));
         emit();
       }
       for (const [threadId, { draft }] of [...copies]) {
         if (draft.clientId !== clientId) continue;
-        if (isIt(draft)) change(threadId, { text: '', targets: draft.targets }, { edited: false, tried: false });
+        if (isIt(draft, threadId)) change(threadId, { text: '', targets: draft.targets }, { edited: false, tried: false });
         else change(threadId, { ...draft, clientId: newClientId() }, { edited: true, tried: false });
       }
     },
