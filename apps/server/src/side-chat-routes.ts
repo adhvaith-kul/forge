@@ -2,6 +2,7 @@ import type { Hono } from 'hono';
 import { SideChatInputSchema, SideChatPatchSchema, SideMessageInputSchema } from '#shared';
 import type { Store } from '#store';
 import type { StudioService } from '#studio';
+import { sendClaiming } from './attachment-routes.ts';
 import { optionalJson } from './task-routes.ts';
 
 /** Side chats: questions to one role beside an initiative's thread. */
@@ -44,6 +45,6 @@ export function mountSideChatRoutes(
   app.post('/api/side-chats/:id/messages', async (c) => {
     const body = SideMessageInputSchema.parse(await optionalJson(c));
     if (!store.sideChats.get(c.req.param('id'))) return c.json(notFound, 404);
-    return c.json(await studio.sendSideMessage({ sideChatId: c.req.param('id'), ...body }));
+    return c.json(await sendClaiming(c, body.attachments, () => studio.sendSideMessage({ sideChatId: c.req.param('id'), ...body })));
   });
 }

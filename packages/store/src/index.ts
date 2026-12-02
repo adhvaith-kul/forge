@@ -9,6 +9,7 @@ export {
   FOLDER_MARKER,
   STRAY_FILE_AGE_MS,
   sanitizeAttachmentName,
+  type Arrival,
   type AttachmentRecord,
   type FillOptions,
   type FolderOwnership,

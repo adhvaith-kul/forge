@@ -1,4 +1,4 @@
-import { ATTACHMENT_LIMITS, InvariantError, assert, attachmentTypeOf, type MessageAttachment } from '#shared';
+import { ATTACHMENT_LIMITS, AttachmentInvariantError, assert, attachmentTypeOf, type MessageAttachment } from '#shared';
 import { attachmentNotes, type RuntimeAttachment } from '#runtime';
 import type { Store } from '#store';
 import type { AttachmentLoader } from './prompt-budget.ts';
@@ -36,7 +36,7 @@ function load(store: Store, a: StoredAttachment): RuntimeAttachment {
       let data: string | undefined;
       const read = (): string => {
         const bytes = store.attachments.readIntact(a.id, a.sizeBytes);
-        if (bytes === null) throw new InvariantError('ATTACHMENT_GONE', `The image ${a.name} is no longer on the server. Send the message again without it.`);
+        if (bytes === null) throw new AttachmentInvariantError('ATTACHMENT_GONE', `The image ${a.name} is no longer on the server. Send the message again without it.`, [a.id]);
         return bytes.toString('base64');
       };
       return { kind: 'image', ...base, sizeBytes: a.sizeBytes, data: () => (data ??= read()) };

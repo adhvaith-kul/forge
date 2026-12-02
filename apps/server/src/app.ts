@@ -15,6 +15,7 @@ import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
 import {
   BlueprintKindSchema,
   InitiativePatchInputSchema,
+  AttachmentInvariantError,
   InvariantError,
   assert,
   MOCKUP_FRAME_CSP,
@@ -29,7 +30,7 @@ import {
 } from '#shared';
 import { ATTACHMENT_DRAIN_MS, openDatabase, Store } from '#store';
 import { StudioService } from '#studio';
-import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, type AttachmentLimits } from './attachment-routes.ts';
+import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, sendClaiming, trackMessageArrival, type AttachmentLimits } from './attachment-routes.ts';
 import { seedDemoData } from './demo.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
 import { mountSideChatRoutes } from './side-chat-routes.ts';
@@ -163,12 +164,37 @@ export function defaultAttachmentsDir(dbPath: string | undefined): string | null
   return path.join(path.dirname(dbPath), `${path.basename(dbPath)}.attachments`);
 }
 
+/**
+ * The server. A start that fails anywhere gives back what it had taken before it rethrows: the attachments folder's
+ * lock and its timers, the database connection, the temporary folders, the demo repo (see `assembleApp`).
+ */
 export function createApp(opts: CreateAppOptions = {}) {
+  const undo: Array<() => void> = [];
+  try {
+    return assembleApp(opts, undo);
+  } catch (err) {
+    for (const step of undo.reverse()) {
+      try {
+        step();
+      } catch (cleanupErr) {
+        console.error('A failed start could not clean up:', cleanupErr);
+      }
+    }
+    throw err;
+  }
+}
+
+/** Builds the server; each resource it takes is given back by a step added to `undo` (run, last first, if it throws). */
+function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   const db = openDatabase(opts.dbPath ?? ':memory:');
+  undo.push(() => db.close());
   const besideDb = defaultAttachmentsDir(opts.dbPath);
   const tempAttachmentsDir = opts.attachmentsDir === undefined && besideDb === null ? fs.mkdtempSync(path.join(os.tmpdir(), 'al-attachments-')) : null;
+  if (tempAttachmentsDir !== null) undo.push(() => fs.rmSync(tempAttachmentsDir, { recursive: true, force: true }));
   const attachmentsDir = opts.attachmentsDir ?? besideDb ?? tempAttachmentsDir!;
   const store = new Store(db, { attachmentsDir, attachmentsLockRetry: { everyMs: opts.attachmentLockRetryMs ?? ATTACHMENT_LOCK_RETRY_MS } });
+  // Gives up the folder's lock and cancels its retry timer.
+  undo.push(() => store.attachments.release());
   const attachmentLimits: AttachmentLimits = { ...DEFAULT_ATTACHMENT_LIMITS, ...opts.attachmentLimits };
   /** Never fails the request it follows: what is left is removed by the next sweep. */
   const sweepAttachments = () => {
@@ -181,6 +207,7 @@ export function createApp(opts: CreateAppOptions = {}) {
   sweepAttachments();
   const attachmentSweeper = setInterval(sweepAttachments, ATTACHMENT_SWEEP_INTERVAL_MS);
   attachmentSweeper.unref();
+  undo.push(() => clearInterval(attachmentSweeper));
   // A server that started read-only and has now taken the folder's lock sweeps at once, then on the schedule above.
   store.attachments.onOwner(sweepAttachments);
   const context = new ContextEngine(store);
@@ -279,6 +306,10 @@ export function createApp(opts: CreateAppOptions = {}) {
     },
   });
 
+  undo.push(() => {
+    build.merger.close();
+    void previews.dispose();
+  });
   // Builds interrupted by a previous process exit are moved to `blocked` (in-memory locks don't survive restarts).
   build.recoverInterruptedTasks();
   // Merges an earlier process began are settled, and what they left to do is done, while the server already answers.
@@ -286,6 +317,7 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   // Demo mode seeds once into an empty database, backed by a real local git repo.
   const demoSeed = opts.demo && store.listProjects().length === 0 ? seedDemoData(store, context, { dbPath: opts.dbPath ?? ':memory:' }) : null;
+  if (demoSeed !== null) undo.push(() => demoSeed.dispose());
 
   // Short-lived opaque tickets for sandboxed HTML mockup iframes (swept on every creation, capped).
   const mockupTickets = new Map<string, { html: string; expiresAt: number }>();
@@ -307,6 +339,10 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   // Error boundary
   app.onError((err, c) => {
+    // The same body as any invariant's, with the ids of the attachments that caused it.
+    if (err instanceof AttachmentInvariantError) {
+      return c.json({ error: err.message, code: err.code, attachmentIds: err.attachmentIds }, statusOfInvariant(err.code));
+    }
     if (err instanceof InvariantError) {
       return c.json({ error: err.message, code: err.code }, statusOfInvariant(err.code));
     }
@@ -318,6 +354,10 @@ export function createApp(opts: CreateAppOptions = {}) {
     }
     return c.json({ error: err.message || 'Internal server error' }, 500);
   });
+
+  // A message may claim uploads: it is tracked from its arrival, before its body is read below (see `sendClaiming`).
+  app.use('/api/initiatives/:id/messages', trackMessageArrival(store));
+  app.use('/api/side-chats/:id/messages', trackMessageArrival(store));
 
   // -------------------------------------------------------------------------
   // Trust boundary: loopback/allowed Host, same-trust Origin, JSON-only API bodies
@@ -493,7 +533,7 @@ export function createApp(opts: CreateAppOptions = {}) {
 
   app.post('/api/initiatives/:id/messages', async (c) => {
     const body = StudioMessageInputSchema.parse(await optionalJson(c));
-    return c.json(await studio.sendMessage({ initiativeId: c.req.param('id'), ...body }));
+    return c.json(await sendClaiming(c, body.attachments, () => studio.sendMessage({ initiativeId: c.req.param('id'), ...body })));
   });
 
   app.patch('/api/initiatives/:id', async (c) => {

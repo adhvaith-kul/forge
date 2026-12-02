@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { Readable } from 'node:stream';
-import type { Hono, MiddlewareHandler } from 'hono';
+import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import {
   ATTACHMENT_LIMITS,
@@ -14,7 +14,7 @@ import {
   type AttachmentType,
 } from '#shared';
 import { countLines, formatBytes } from '#shared/attachment-text';
-import { sanitizeAttachmentName, type AttachmentRecord, type Store } from '#store';
+import { ATTACHMENT_ERRORS, sanitizeAttachmentName, type Arrival, type AttachmentRecord, type Store } from '#store';
 import { optionalJson } from './task-routes.ts';
 import { isJsonContentType } from './trust.ts';
 
@@ -95,6 +95,48 @@ const notFound = () => new InvariantError('ATTACHMENT_NOT_FOUND', 'This attachme
 
 const tooLarge = (what: string, limits: AttachmentLimits) =>
   new InvariantError('ATTACHMENT_TOO_LARGE', `${what} is larger than ${formatBytes(limits.maxFileBytes)}. Attach a smaller file.`);
+
+/** Each message request's arrival (see `trackMessageArrival`), by its request. */
+const arrivals = new WeakMap<Request, Arrival>();
+
+/**
+ * For the routes that send a message (`POST /api/initiatives/:id/messages`, `POST /api/side-chats/:id/messages`),
+ * mounted before anything reads the body: each POST is tracked from the moment it arrives (`AttachmentStore.arrive`),
+ * as its body may claim uploads; `sendClaiming` decides once the body is read. Tracking ends when the request does,
+ * at the latest.
+ */
+export function trackMessageArrival(store: Store): MiddlewareHandler {
+  return async (c, next) => {
+    if (c.req.method !== 'POST') return next();
+    const arrival = store.attachments.arrive();
+    arrivals.set(c.req.raw, arrival);
+    try {
+      await next();
+    } finally {
+      arrival.end();
+    }
+  };
+}
+
+/**
+ * Sends a message whose body has been read. Without attachments it is tracked no longer, and never refused here. With
+ * attachments: one that arrived after the server began to stop is refused (`ATTACHMENTS_FOLDER_BUSY`); one that arrived
+ * before claims them as admitted work, and is tracked until its claim is done. `send` claims before it first awaits
+ * (the studio and side chats store the question, with its claim, synchronously), so tracking ends when it returns.
+ */
+export function sendClaiming<T>(c: Context, attachmentIds: readonly string[] | undefined, send: () => Promise<T>): Promise<T> {
+  const arrival = arrivals.get(c.req.raw);
+  if (arrival === undefined || attachmentIds === undefined || attachmentIds.length === 0) {
+    arrival?.end();
+    return send();
+  }
+  assert(arrival.admitted, 'ATTACHMENTS_FOLDER_BUSY', ATTACHMENT_ERRORS.stopping);
+  try {
+    return arrival.run(send);
+  } finally {
+    arrival.end();
+  }
+}
 
 /** Uploading, reading and removing attachments. Messages take them by id (see the message routes). */
 export function mountAttachmentRoutes(app: Hono, { store, limits }: { store: Store; limits: AttachmentLimits }): void {

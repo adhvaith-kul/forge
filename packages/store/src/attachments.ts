@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ATTACHMENT_LIMITS, assert, type AttachmentKind, type MessageAttachment } from '#shared';
+import { ATTACHMENT_LIMITS, AttachmentInvariantError, InvariantError, assert, type AttachmentKind, type MessageAttachment } from '#shared';
 import { nowIso, tx, type Db } from './db.ts';
 
 type Row = Record<string, any>;
@@ -126,8 +126,9 @@ function isBookkeeping(name: string): boolean {
 }
 
 /**
- * What the folder's marker holds. `missing`: there is none. `blank`: a file that is empty or cannot be read, what a
- * first start that ended while writing it (an earlier build's) leaves. A directory at its place is an error (EISDIR).
+ * What the folder's marker holds. `missing`: there is none. `blank`: a file that was read and is zero bytes long, what
+ * a first start that ended while writing it (an earlier build's) leaves. A marker that cannot be read (EACCES, a
+ * directory at its place, ...) is an error (`ATTACHMENTS_FOLDER_MARKER`) that stops the start: it is never replaced.
  */
 type MarkerState = { kind: 'missing' } | { kind: 'blank' } | { kind: 'id'; id: string };
 
@@ -138,8 +139,12 @@ function readMarker(marker: string): MarkerState {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') return { kind: 'missing' };
-    if (code === 'EISDIR') throw err;
-    return { kind: 'blank' };
+    const failure = new InvariantError(
+      'ATTACHMENTS_FOLDER_MARKER',
+      `The attachments folder's marker ${marker} cannot be read (${code ?? 'unknown error'}). Fix its permissions, or set attachmentsDir.`,
+    );
+    (failure as Error & { cause?: unknown }).cause = err;
+    throw failure;
   }
   return bytes.length === 0 ? { kind: 'blank' } : { kind: 'id', id: bytes.toString('utf8').trim() };
 }
@@ -172,7 +177,8 @@ function publishMarker(dir: string, id: string): boolean {
  * Whether this database may write to and clean its attachments folder. `owned`: the folder's marker holds this
  * database's id (or the folder was empty and was adopted). `foreign`: the marker is missing from a folder that has
  * files, is blank there (see `MarkerState`), or holds another id: uploads, removals, claims and `keep` are refused and
- * nothing is swept; existing attachments are still read.
+ * nothing is swept; existing attachments are still read. A store that finds its folder foreign (a mismatch) holds the
+ * folder's lock no longer, and never tries to take it again until it is made anew (the server restarts).
  */
 export type FolderOwnership = 'owned' | 'foreign';
 
@@ -183,6 +189,18 @@ export type FolderOwnership = 'owned' | 'foreign';
  */
 export interface LockRetry {
   everyMs: number;
+}
+
+/**
+ * One request tracked from the moment it arrives (see `AttachmentStore.arrive`). `admitted`: it arrived before the
+ * server began to stop; stopping then waits for it (up to `ATTACHMENT_DRAIN_MS`) until `end` is called.
+ */
+export interface Arrival {
+  readonly admitted: boolean;
+  /** Runs `fn` as admitted work where `admitted` (its writes are not refused for the server stopping); else just runs it. */
+  run<T>(fn: () => T): T;
+  /** Stopping waits for this request no longer. Calling it again does nothing. */
+  end(): void;
 }
 
 /** How a message's attachments are listed. `pastedText: false` leaves out pasted texts' bodies (nothing is read). */
@@ -204,6 +222,8 @@ export class AttachmentStore {
   /** Set by `stopAccepting` (the server is stopping) or `release`: no new operation starts, and the lock is never retaken. */
   private closing = false;
   private released = false;
+  /** The folder was found to be another database's (`claimFolder` decided `foreign`): the lock is never taken again. */
+  private mismatch = false;
   /** Operations admitted by `admit` that have not ended; stopping waits for them before it gives up the lock. */
   private inFlight = 0;
   private readonly idle = new Set<() => void>();
@@ -223,13 +243,13 @@ export class AttachmentStore {
       if (this.lock !== null) removeLegacyLock(dir);
       const claimed = this.claimFolder(dir);
       this.ownership = claimed.folder;
-      if (claimed.folder === 'foreign' && claimed.decided) console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderMismatch}`);
+      if (claimed.folder === 'foreign' && claimed.decided) this.foundMismatch(dir);
     } catch (err) {
       // A start that fails gives the lock back: the folder is free for the next try, in this process or another.
       this.release();
       throw err;
     }
-    if (this.lock === null) {
+    if (this.lock === null && !this.mismatch) {
       console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderBusy}`);
       if (retry !== undefined) this.scheduleRetry(dir, startedAt, retry);
     }
@@ -258,18 +278,35 @@ export class AttachmentStore {
     this.ownerListeners.add(listener);
   }
 
+  /**
+   * The folder is another database's: the lock, if held, is given up at once, so the folder's owner can take it; it is
+   * never tried again (no retry is scheduled, and one that is pending is cancelled). Logged here, once.
+   */
+  private foundMismatch(dir: string): void {
+    this.mismatch = true;
+    this.ownership = 'foreign';
+    this.lock?.close();
+    this.lock = null;
+    if (this.retryTimer !== null) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderMismatch}`);
+  }
+
   private scheduleRetry(dir: string, startedAt: number, retry: LockRetry): void {
-    if (this.released) return;
+    if (this.released || this.mismatch) return;
     const delay = Date.now() - startedAt < LOCK_RETRY_FAST_FOR_MS ? LOCK_RETRY_FAST_MS : retry.everyMs;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      if (this.released || this.closing) return;
+      if (this.released || this.closing || this.mismatch) return;
       if (!this.retakeLock(dir)) this.scheduleRetry(dir, startedAt, retry);
     }, delay);
     this.retryTimer.unref();
   }
 
-  /** One try at the lock, without waiting. On success the folder is set up as at a start that took it. */
+  /**
+   * One try at the lock, without waiting. On success the folder is set up as at a start that took it. True when no
+   * further try is needed: the lock is held, or the folder was found to be another database's (and the lock given up).
+   */
   private retakeLock(dir: string): boolean {
     let lock: DatabaseSync | null;
     try {
@@ -280,17 +317,23 @@ export class AttachmentStore {
     }
     if (lock === null) return false;
     this.lock = lock;
+    let folder: FolderOwnership;
     try {
       removeLegacyLock(dir);
-      this.ownership = this.claimFolder(dir).folder;
+      folder = this.claimFolder(dir).folder;
     } catch (err) {
       this.lock.close();
       this.lock = null;
       console.error(`Attachments folder ${dir}: the folder could not be set up:`, err);
       return false;
     }
+    // Holding the lock, `claimFolder` always decides: `foreign` is a mismatch.
+    if (folder === 'foreign') {
+      this.foundMismatch(dir);
+      return true;
+    }
+    this.ownership = folder;
     console.log(`Attachments folder ${dir}: this server now holds the folder's lock and uses the folder.`);
-    if (this.ownership === 'foreign') console.error(`Attachments folder ${dir}: ${ATTACHMENT_ERRORS.folderMismatch}`);
     for (const listener of this.ownerListeners) {
       try {
         listener();
@@ -307,13 +350,33 @@ export class AttachmentStore {
    */
   async admit<T>(run: () => Promise<T>): Promise<T> {
     assert(!this.closing, 'ATTACHMENTS_FOLDER_BUSY', ATTACHMENT_ERRORS.stopping);
-    this.inFlight += 1;
+    const arrival = this.arrive();
     try {
-      return await this.admitted.run(true, run);
+      return await arrival.run(run);
     } finally {
-      this.inFlight -= 1;
-      if (this.inFlight === 0) for (const done of [...this.idle]) done();
+      arrival.end();
     }
+  }
+
+  /**
+   * Tracks a request from the moment it arrives, before it is known whether it will write (a message, whose body says
+   * whether it claims uploads). One that arrives before the server begins to stop is `admitted`: stopping waits for it
+   * until `end`. One that arrives after is not tracked, and runs as any other request.
+   */
+  arrive(): Arrival {
+    const admitted = !this.closing;
+    if (admitted) this.inFlight += 1;
+    let ended = !admitted;
+    return {
+      admitted,
+      run: <T>(fn: () => T): T => (admitted ? this.admitted.run(true, fn) : fn()),
+      end: () => {
+        if (ended) return;
+        ended = true;
+        this.inFlight -= 1;
+        if (this.inFlight === 0) for (const done of [...this.idle]) done();
+      },
+    };
   }
 
   /** The server is stopping: no new operation starts, and the lock is not tried again. */
@@ -538,18 +601,26 @@ export class AttachmentStore {
 
   /**
    * Refuses ids that are not uploads a new message can take: unknown, or without their whole file (`ATTACHMENT_GONE`),
-   * or taken (`ATTACHMENT_IN_USE`). Any ids at all are refused where this store does not own the folder or another
-   * server holds it (`assertAuthoritative`): the owner's sweep could remove them; a message with none is not refused.
+   * or taken (`ATTACHMENT_IN_USE`). The refusal's code is that of the first refused id, in the order given; its
+   * `attachmentIds` are every id refused for that code, in that order (see `AttachmentInvariantError`). Any ids at all
+   * are refused where this store does not own the folder or another server holds it (`assertAuthoritative`): the
+   * owner's sweep could remove them; a message with none is not refused.
    */
   assertClaimable(ids: readonly string[]): AttachmentRecord[] {
     if (ids.length === 0) return [];
     this.assertAuthoritative();
     const records = this.many(ids);
+    const refused: Array<{ id: string; code: 'ATTACHMENT_GONE' | 'ATTACHMENT_IN_USE' }> = [];
     for (const id of ids) {
       const record = records.get(id);
-      assert(record, 'ATTACHMENT_GONE', ATTACHMENT_ERRORS.gone);
-      assert(record.messageId === null, 'ATTACHMENT_IN_USE', ATTACHMENT_ERRORS.inUse);
-      assert(this.isIntact(record.id, record.sizeBytes), 'ATTACHMENT_GONE', ATTACHMENT_ERRORS.gone);
+      if (!record) refused.push({ id, code: 'ATTACHMENT_GONE' });
+      else if (record.messageId !== null) refused.push({ id, code: 'ATTACHMENT_IN_USE' });
+      else if (!this.isIntact(record.id, record.sizeBytes)) refused.push({ id, code: 'ATTACHMENT_GONE' });
+    }
+    if (refused.length > 0) {
+      const code = refused[0]!.code;
+      const attachmentIds = [...new Set(refused.filter((r) => r.code === code).map((r) => r.id))];
+      throw new AttachmentInvariantError(code, code === 'ATTACHMENT_GONE' ? ATTACHMENT_ERRORS.gone : ATTACHMENT_ERRORS.inUse, attachmentIds);
     }
     return ids.map((id) => records.get(id)!);
   }

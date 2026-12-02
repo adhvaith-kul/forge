@@ -9,6 +9,19 @@ export class InvariantError extends Error {
   }
 }
 
+/**
+ * An invariant about particular attachments a message names (`ATTACHMENT_GONE`, `ATTACHMENT_IN_USE`): `attachmentIds`
+ * are the ids that caused it. An error response carries them beside `error` and `code`.
+ */
+export class AttachmentInvariantError extends InvariantError {
+  readonly attachmentIds: string[];
+  constructor(code: string, message: string, attachmentIds: readonly string[]) {
+    super(code, message);
+    this.name = 'AttachmentInvariantError';
+    this.attachmentIds = [...attachmentIds];
+  }
+}
+
 export function assert(condition: unknown, code: string, message: string): asserts condition {
   if (!condition) {
     throw new InvariantError(code, message);
