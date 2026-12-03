@@ -47,7 +47,7 @@ export interface Specialists {
    */
   security: { enabled: boolean; reviewer: ReviewerSetting | null; securityGlobs: string[] };
   /** Technical writer: after merges, updates docs (docsGlobs only) as a docs ticket that is checked, reviewed and merged. */
-  writer: { enabled: boolean; model: string; effort: string | null; docsGlobs: string[] };
+  writer: { enabled: boolean; kind?: 'claude' | 'gpt'; model: string; effort: string | null; docsGlobs: string[] };
 }
 
 export const DEFAULT_TEST_GLOBS = ['test/**', 'tests/**', '**/*.test.*', '**/*.spec.*'];
@@ -209,9 +209,20 @@ function applySpecialists(before: Specialists, patch: unknown, ctx: { openrouter
     if (q.securityGlobs !== undefined) out.security.securityGlobs = stringList(q.securityGlobs, 'securityGlobs', 200, GLOB);
   }
   if (p.writer !== undefined) {
-    const q = obj(p.writer, 'specialists.writer'); onlyKeys(q, ['enabled', 'model', 'effort', 'docsGlobs'], 'writer');
+    const q = obj(p.writer, 'specialists.writer'); onlyKeys(q, ['enabled', 'kind', 'model', 'effort', 'docsGlobs'], 'writer');
     if (q.enabled !== undefined) out.writer.enabled = bool(q.enabled, 'Writer enabled');
-    if (q.model !== undefined) out.writer.model = claudeModel(q.model, 'technical writer');
+    if (q.kind !== undefined) {
+      if (q.kind !== 'claude' && q.kind !== 'gpt') throw new SettingsError('Writer kind must be claude or gpt.');
+      if (q.kind === 'gpt') out.writer.kind = 'gpt'; else delete out.writer.kind;
+    }
+    const writerKind = out.writer.kind ?? 'claude';
+    if (q.model !== undefined) {
+      if (writerKind === 'claude') out.writer.model = claudeModel(q.model, 'technical writer');
+      else {
+        if (typeof q.model !== 'string' || !MODEL_ID.test(q.model)) throw new SettingsError('Technical writer needs an explicit model id.');
+        out.writer.model = q.model;
+      }
+    }
     if (q.effort !== undefined) out.writer.effort = effortOrNull(q.effort, 'Writer');
     if (q.docsGlobs !== undefined) out.writer.docsGlobs = stringList(q.docsGlobs, 'docsGlobs', 50, GLOB);
   }

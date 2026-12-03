@@ -27,7 +27,7 @@ import type { TicketController, OutputRow, SpecialistHooks } from '../controller
 import type { CtoEventKind } from '../cto/memory.ts';
 import { matchesAny } from '../glob.ts';
 import { runSandboxed, sandboxAvailable, type CheckRun } from '../sandbox.ts';
-import { DOCS_REPORT, QA_REPORT, QA_REPORT_SCHEMA, validateDocsReport, validateQaReport, type DocsReport, type QaReport } from '../contracts.ts';
+import { DOCS_REPORT, DOCS_REPORT_SCHEMA, QA_REPORT, QA_REPORT_SCHEMA, validateDocsReport, validateQaReport, type DocsReport, type QaReport } from '../contracts.ts';
 import { QA_SYSTEM_PROMPT, WRITER_SYSTEM_PROMPT } from './prompts.ts';
 
 type J = Record<string, any>;
@@ -442,6 +442,24 @@ export class Specialists implements SpecialistHooks {
       const changed = await this.o.worktrees.changedSince(wt, a.baseSha);
       const outside = changed.filter(p => matchesAny(p, s.specialists.writer.docsGlobs) === undefined);
       if (outside.length) return { action: 'fail', reason: `The writer changed files outside the documentation paths: ${outside.join(', ')}.` };
+      if (!this.docsReports.get(`${t.id}:${a.number}`) && a.workerNodeId) {
+        const node = this.o.agents.node(a.workerNodeId);
+        if (node?.harness === 'codex') {
+          const rows = this.o.db.prepare("SELECT payload FROM agent_events WHERE root_id=? AND type='codex' AND subtype='item/completed' ORDER BY seq DESC LIMIT 20")
+            .all(a.workerNodeId) as { payload: string }[];
+          for (const row of rows) {
+            const p = json(row.payload, {} as J);
+            if (p.threadId === node.sessionId && p.item?.type === 'agentMessage' && typeof p.item?.text === 'string') {
+              try {
+                const merges = t.docsSources.map(x => x.mergeCommit);
+                const isDocs = (path: string) => matchesAny(path, s.specialists.writer.docsGlobs) !== undefined;
+                this.docsReports.set(`${t.id}:${a.number}`, validateDocsReport(JSON.parse(p.item.text), merges, isDocs));
+              } catch { /* resend below */ }
+              break;
+            }
+          }
+        }
+      }
       if (!this.docsReports.get(`${t.id}:${a.number}`)) {
         return resend('You ended your turn without a valid docs_report. Call docs_report with the files you changed and the merge commits they describe, then end your turn.',
           'The writer ended its turns without a valid docs_report.');
@@ -505,8 +523,9 @@ export class Specialists implements SpecialistHooks {
     if (!repo?.syncedSha || !controller) return { ok: false, code: 'no_repository', message: 'No project repository is set, or it was never cloned.' };
     const sb = sandboxAvailable();
     if (!sb.ok) return { ok: false, code: 'sandbox_unavailable', message: sb.reason };
-    const g = this.o.gate('claude_code');
-    if (!g.allowed) return { ok: false, code: 'rate_limited', message: g.reason ?? 'Claude reports a usage limit.' };
+    const harness: Harness = s.specialists.writer.kind === 'gpt' ? 'codex' : 'claude_code';
+    const g = this.o.gate(harness);
+    if (!g.allowed) return { ok: false, code: 'rate_limited', message: g.reason ?? `${harness === 'codex' ? 'ChatGPT' : 'Claude'} reports a usage limit.` };
     const attempt = event.type === 'start' ? 1 : t.state.attempt + 1;
     let base = repo.syncedSha;
     try { base = (await controller.base(t.projectId))?.tip ?? repo.syncedSha; } catch { /* the synced commit */ }
@@ -514,13 +533,13 @@ export class Specialists implements SpecialistHooks {
     try { wt = await this.o.worktrees.create({ repoPath: repo.clonePath, projectId: t.projectId, ticketId: t.id, attempt, baseRef: base }); }
     catch (e) { return { ok: false, code: 'invalid', message: `Could not create the worktree: ${(e as Error).message}` }; }
     const discard = () => this.o.worktrees.discard(repo.clonePath, wt).catch(() => {});
-    const prompt = await this.writerPrompt(t, repo.clonePath, s.specialists.writer.docsGlobs);
+    const prompt = await this.writerPrompt(t, repo.clonePath, s.specialists.writer.docsGlobs, harness);
     const profile = this.workerProfile(t, attempt, wt)!;
     const { cleanup, ...fields } = profile.fields;
     let node: AgentNode;
     try {
       node = await this.o.supervisor.spawn({
-        projectId: t.projectId, kind: 'worker', harness: 'claude_code', name: profile.name, role: profile.role, model: s.specialists.writer.model,
+        projectId: t.projectId, kind: 'worker', harness, name: profile.name, role: profile.role, model: s.specialists.writer.model,
         effort: s.specialists.writer.effort ?? undefined, ticketAttempt: attempt, taskLabel: t.title, ticketId: t.id, worktreePath: wt.path, branch: wt.branch, cwd: wt.path,
         prompt, profile: 'worktree_write', systemPrompt: profile.systemPrompt, ...fields, deferPrompt: true,
       });
@@ -529,7 +548,7 @@ export class Specialists implements SpecialistHooks {
     try {
       this.o.tickets.apply(t.id, event, by);
       this.o.tickets.recordAttempt(t.id, attempt, { workerNodeId: node.id, worktreePath: wt.path, branch: wt.branch, baseSha: wt.baseSha });
-      controller.workerStarted(t.id, attempt, node, wt, { harness: 'claude_code', model: s.specialists.writer.model, effort: s.specialists.writer.effort ?? undefined, prompt }, fields);
+      controller.workerStarted(t.id, attempt, node, wt, { harness, model: s.specialists.writer.model, effort: s.specialists.writer.effort ?? undefined, prompt }, fields);
       if (!this.o.supervisor.send(node.id, prompt)) throw new Error('The writer ended before its first message.');
     } catch (e) {
       await this.o.supervisor.stop(node.id);
@@ -545,7 +564,15 @@ export class Specialists implements SpecialistHooks {
     const controller = this.o.controller()!;
     const merges = t.docsSources.map(x => x.mergeCommit);
     const isDocs = (p: string) => matchesAny(p, s.specialists.writer.docsGlobs) !== undefined;
+    const harness: Harness = s.specialists.writer.kind === 'gpt' ? 'codex' : 'claude_code';
     const key = `${t.id}:${attempt}`;
+    if (harness === 'codex') {
+      return {
+        name: `Writer · ${t.id}-${attempt}`, role: 'writer',
+        systemPrompt: `${WRITER_SYSTEM_PROMPT}\nYou may change only files matching: ${s.specialists.writer.docsGlobs.map(g => `\`${g}\``).join(', ')}.\nReturn your final answer as JSON matching the docs_report schema (files, citesCommits).`,
+        fields: { outputSchema: DOCS_REPORT_SCHEMA as J, cleanup: () => {} },
+      };
+    }
     const tools = controller.agentTools([DOCS_REPORT], async call => {
       if (call.name !== DOCS_REPORT.name) return { callId: call.id, output: `Unknown tool ${call.name}.`, isError: true };
       try { this.docsReports.set(key, validateDocsReport(call.arguments, merges, isDocs)); return { callId: call.id, output: 'Report recorded. End your turn; the app commits your changes.' }; }
@@ -561,7 +588,7 @@ export class Specialists implements SpecialistHooks {
     };
   }
 
-  private async writerPrompt(t: Ticket, clonePath: string, docsGlobs: string[]): Promise<string> {
+  private async writerPrompt(t: Ticket, clonePath: string, docsGlobs: string[], harness: Harness = 'claude_code'): Promise<string> {
     const parts: string[] = [`# Documentation update: ${t.title}`, `Ticket ${t.id}. Update the docs (${docsGlobs.map(g => `\`${g}\``).join(', ')}) for these merged changes:`];
     for (const src of t.docsSources) {
       const st = this.o.tickets.get(src.ticketId);
@@ -576,7 +603,7 @@ export class Specialists implements SpecialistHooks {
         `### The change\n${untrusted('diff', diff)}`,
       ].filter(Boolean).join('\n\n'));
     }
-    parts.push(`Finish each turn with docs_report, citing the merge commits above (${t.docsSources.map(s => s.mergeCommit.slice(0, 12)).join(', ')}).`);
+    parts.push(`Finish each turn with ${harness === 'codex' ? 'JSON matching the docs_report schema' : 'docs_report'}, citing the merge commits above (${t.docsSources.map(s => s.mergeCommit.slice(0, 12)).join(', ')}).`);
     return parts.join('\n\n');
   }
 }

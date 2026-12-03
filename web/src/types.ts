@@ -389,7 +389,7 @@ export interface Specialists {
   qa: { enabled: boolean; kind?: 'claude' | 'gpt'; model: string; effort: string | null; testGlobs: string[] };
   /** reviewer null = the default: the selected GPT reviewer's model, else Claude (the designer's model). */
   security: { enabled: boolean; reviewer: ReviewerSetting | null; securityGlobs: string[] };
-  writer: { enabled: boolean; model: string; effort: string | null; docsGlobs: string[] };
+  writer: { enabled: boolean; kind?: 'claude' | 'gpt'; model: string; effort: string | null; docsGlobs: string[] };
 }
 
 export interface TicketLogEntry { seq: number; event: { type: string } & Record<string, unknown>; before: TicketState; after: TicketState; at: string }

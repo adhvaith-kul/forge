@@ -218,7 +218,7 @@ export interface OrchForm {
   designerKind: ReviewerKind; designerModel: string; designerEffort: string;
   qaOn: boolean; qaKind: 'claude' | 'gpt'; qaModel: string; qaEffort: string; testGlobs: string;
   secOn: boolean; secKind: '' | 'gpt' | 'claude'; secModel: string; securityGlobs: string;
-  writerOn: boolean; writerModel: string; writerEffort: string; docsGlobs: string;
+  writerOn: boolean; writerKind: 'claude' | 'gpt'; writerModel: string; writerEffort: string; docsGlobs: string;
 }
 export function toOrchForm(x: Omit<OrchSettings, 'notes'>): OrchForm {
   const on = { gpt: false, claude: false, openrouter: false, gemini: false }, model = { gpt: '', claude: '', openrouter: '', gemini: '' }, effort = { gpt: '', claude: '', openrouter: '', gemini: '' };
@@ -240,7 +240,7 @@ function specialistsForm(sp: OrchSettings['specialists'] | undefined) {
     qaOn: s.qa.enabled, qaKind: s.qa.kind ?? 'claude', qaModel: s.qa.model, qaEffort: s.qa.effort ?? '', testGlobs: s.qa.testGlobs.join('\n'),
     secOn: s.security.enabled, secKind: (rk === 'gpt' || rk === 'claude' ? rk : '') as OrchForm['secKind'], secModel: s.security.reviewer?.model ?? '',
     securityGlobs: s.security.securityGlobs.join('\n'),
-    writerOn: s.writer.enabled, writerModel: s.writer.model, writerEffort: s.writer.effort ?? '', docsGlobs: s.writer.docsGlobs.join('\n'),
+    writerOn: s.writer.enabled, writerKind: s.writer.kind ?? 'claude', writerModel: s.writer.model, writerEffort: s.writer.effort ?? '', docsGlobs: s.writer.docsGlobs.join('\n'),
   };
 }
 export function fromOrchForm(f: OrchForm): Omit<OrchSettings, 'notes'> {
@@ -251,7 +251,7 @@ export function fromOrchForm(f: OrchForm): Omit<OrchSettings, 'notes'> {
     specialists: {
       qa: { enabled: f.qaOn, ...(f.qaKind !== 'claude' ? { kind: f.qaKind } : {}), model: f.qaModel.trim(), effort: f.qaEffort || null, testGlobs: lines(f.testGlobs) },
       security: { enabled: f.secOn, reviewer: f.secKind && f.secModel.trim() ? { kind: f.secKind, model: f.secModel.trim() } : null, securityGlobs: lines(f.securityGlobs) },
-      writer: { enabled: f.writerOn, model: f.writerModel.trim(), effort: f.writerEffort || null, docsGlobs: lines(f.docsGlobs) },
+      writer: { enabled: f.writerOn, ...(f.writerKind !== 'claude' ? { kind: f.writerKind } : {}), model: f.writerModel.trim(), effort: f.writerEffort || null, docsGlobs: lines(f.docsGlobs) },
     } };
 }
 
@@ -382,9 +382,16 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
           {form.writerOn && (
             <>
               <div className="row orch-reviewer-model">
-                <Select label="Writer model" value={form.writerModel} onChange={v => set({ writerModel: v })} options={modelOptions('claude', form.writerModel)} showSecondary mono />
+                <Select label="Writer provider" value={form.writerKind}
+                  onChange={v => {
+                    const nextKind = v as 'claude' | 'gpt';
+                    const nextModel = models[nextKind][0]?.id ?? '';
+                    set({ writerKind: nextKind, writerModel: nextModel, writerEffort: '' });
+                  }}
+                  options={[{ value: 'claude', label: 'Claude' }, { value: 'gpt', label: 'GPT' }]} />
+                <Select label="Writer model" value={form.writerModel} onChange={v => set({ writerModel: v })} options={modelOptions(form.writerKind, form.writerModel)} showSecondary mono />
                 <Select label="Writer effort" value={form.writerEffort} onChange={v => set({ writerEffort: v })}
-                  options={effortOptions('claude', form.writerModel)} />
+                  options={effortOptions(form.writerKind, form.writerModel)} />
               </div>
               <label className="field">
                 <span className="field-label">Documentation paths · one per line; the only files the writer may change</span>
