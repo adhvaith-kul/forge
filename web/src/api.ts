@@ -183,6 +183,7 @@ export const api = {
   setWorkMode: (projectId: string, on: boolean) => call<{ workMode: boolean; stopped: number }>('POST', `/projects/${projectId}/work-mode`, { on }),
   tickets: (projectId: string) => call<{ tickets: Ticket[] }>('GET', `/projects/${projectId}/tickets`),
   ticket: (id: string) => call<TicketDetail>('GET', `/tickets/${id}`),
+  cancelTicket: (id: string) => call<{ ticket: Ticket }>('POST', `/tickets/${id}/cancel`),
   // Workers, reviews and merging (server/http/api-workers.ts).
   orchSettings: (projectId: string) => call<OrchSettings>('GET', `/projects/${projectId}/orchestrator/settings`),
   updateOrchSettings: (projectId: string, b: Partial<Omit<OrchSettings, 'notes'>>) => call<OrchSettings>('PATCH', `/projects/${projectId}/orchestrator/settings`, b),

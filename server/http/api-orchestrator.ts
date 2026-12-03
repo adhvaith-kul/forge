@@ -100,4 +100,18 @@ export function registerOrchestratorRoutes(r: Router, deps: {
     const view = deps.view;
     return { ticket: view ? view.ticket(t) : t, attempts: tickets.attempts(t.id), log: tickets.log(t.id), ...(view?.detail ? view.detail(t) : {}) };
   });
+  r.post('/tickets/:id/cancel', async ({ params }) => {
+    const t = tickets.get(params.id);
+    if (!t) throw new HttpError(404, 'ticket not found');
+    if (t.state.phase === 'merged' || t.state.phase === 'cancelled') throw new HttpError(409, `Ticket is already ${t.state.phase}.`);
+    const { ticket, effects } = tickets.apply(t.id, { type: 'cancel' }, 'owner');
+    for (const fx of effects) {
+      if (fx.type === 'stop_worker') {
+        const a = tickets.attempt(t.id, fx.attempt);
+        if (a?.workerNodeId && supervisor.isRunning(a.workerNodeId)) await supervisor.stop(a.workerNodeId);
+      }
+    }
+    bus.emit({ type: 'ticket.updated', projectId: t.projectId, ticketId: t.id });
+    return { ticket: deps.view ? deps.view.ticket(ticket) : ticket };
+  });
 }

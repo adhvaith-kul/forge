@@ -1,13 +1,13 @@
 // Build › Tickets: every ticket with its progress, and one ticket's details (CTO instructions, attempts, merge, log).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api.ts';
-import { attempt, openTicket, selectWorkNode, useStore } from '../../store.ts';
+import { attempt, loadWork, openTicket, selectWorkNode, toast, useStore } from '../../store.ts';
 import type { AgentNode, Ticket, TicketDetail } from '../../types.ts';
 import { timeLabel } from '../../lib.ts';
 import { scrollMotion } from '../../theme.ts';
 import { Markdown } from '../Markdown.tsx';
 import { MergeCardView } from '../Merge.tsx';
-import { Card, LinkButton, MetaLine, RowButton, Twisty, cx } from '../../ui/index.ts';
+import { Button, Card, LinkButton, MetaLine, RowButton, Twisty, confirmAction, cx } from '../../ui/index.ts';
 import { NO_MERGES, PHASE_LABEL, TicketProgress } from './shared.tsx';
 
 /** Build › Tickets (the open ticket is in the store, so Needs you and other tabs can open one). */
@@ -50,6 +50,17 @@ function TicketDetailView({ id, updatedAt, nodes }: { id: string; updatedAt: str
   useEffect(() => { void attempt(async () => setD(await api.ticket(id))); }, [id, updatedAt]);
   if (!d) return <p className="hint tk-detail">Loading…</p>;
   const t = d.ticket;
+  const canCancel = t.state.phase !== 'merged' && t.state.phase !== 'cancelled';
+  const cancel = async () => {
+    if (!await confirmAction({
+      title: `Cancel "${t.title}"?`,
+      body: 'Cancelling closes this ticket so the CTO can cut a fresh ticket for the Ready roadmap step.',
+      confirmLabel: 'Cancel ticket',
+      danger: true,
+    })) return;
+    const r = await attempt(() => api.cancelTicket(t.id));
+    if (r) { toast('Ticket cancelled — you can ask the CTO to start a fresh ticket', 'info'); void loadWork(); }
+  };
   return (
     <div className="tk-detail">
       {t.escalation && (
@@ -59,6 +70,14 @@ function TicketDetailView({ id, updatedAt, nodes }: { id: string; updatedAt: str
             <li key={a.number}>Attempt {a.number}: {a.outcome ?? 'no outcome'}{a.failureReason ? ` — ${a.failureReason}` : ''}{a.findings.length ? ` (${a.findings.length} findings)` : ''}
               {a.branch && <code> {a.branch}</code>}</li>
           ))}</ul>
+          <div className="settings-actions start">
+            <Button size="sm" variant="danger" onClick={() => void cancel()}>Cancel ticket</Button>
+          </div>
+        </div>
+      )}
+      {!t.escalation && canCancel && (
+        <div className="settings-actions start">
+          <Button size="sm" variant="danger" onClick={() => void cancel()}>Cancel ticket</Button>
         </div>
       )}
       <div className="rm-section">
