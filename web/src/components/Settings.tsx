@@ -242,22 +242,24 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
         ...(d.roleProviders ? { roleProviders: d.roleProviders } : {}) });
       await loadSettings();
       toast('Discussion defaults saved', 'info');
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { const msg = (e as Error).message; setError(msg); toast(msg); }
     finally { setBusy(false); }
   };
   const available = PROVIDERS.filter(p => providers.some(x => x.provider === p));
   const rp = d.roleProviders ?? { pm: 'chatgpt' as DefaultsProvider, techLead: 'claude-cli' as DefaultsProvider };
   const roleOptions = available.map(p => ({ value: p, label: providerLabel(p) }));
   const discussionActions = (
-    <div className="settings-actions">
-      <Button size="sm" disabled={!dirty || busy} onClick={() => setD(value)}>Discard changes</Button>
-      <Button variant="primary" size="sm" loading={busy} disabled={!dirty || Object.values(d.models).some(m => m && !m.model)} onClick={() => void save()}>
-        Save group defaults</Button>
-    </div>
+    <>
+      {error && <Banner tone="danger">{error}</Banner>}
+      <div className="settings-actions">
+        <Button size="sm" disabled={!dirty || busy} onClick={() => setD(value)}>Discard changes</Button>
+        <Button variant="primary" size="sm" loading={busy} disabled={!dirty || Object.values(d.models).some(m => m && !m.model)} onClick={() => void save()}>
+          Save group defaults</Button>
+      </div>
+    </>
   );
   return (
     <Card title="New rooms" footer={discussionActions}>
-      {error && <Banner tone="danger">{error}</Banner>}
       <fieldset className="settings-section">
         <legend className="subhead">Default providers for room roles</legend>
         <p className="hint">Every project has three rooms with fixed roles: <strong>Product</strong> (the product manager leads, with the tech lead),
@@ -328,18 +330,20 @@ function WorkDefaultsCard({ value }: { value: WorkDefaults }) {
   const save = async () => {
     setBusy(true); setError(null);
     try { await api.updateWorkDefaults(next); await loadSettings(); toast('Work defaults saved', 'info'); }
-    catch (e) { setError((e as Error).message); }
+    catch (e) { const msg = (e as Error).message; setError(msg); toast(msg); }
     finally { setBusy(false); }
   };
   const workActions = (
-    <div className="settings-actions">
-      <Button size="sm" disabled={!dirty || busy} onClick={() => { setForm(toOrchForm(value)); setCto({ harness: value.ctoHarness ?? 'claude_code', model: value.ctoModel, effort: value.ctoEffort }); }}>Discard changes</Button>
-      <Button variant="primary" size="sm" loading={busy} disabled={!dirty} onClick={() => void save()}>Save project defaults</Button>
-    </div>
+    <>
+      {error && <Banner tone="danger">{error}</Banner>}
+      <div className="settings-actions">
+        <Button size="sm" disabled={!dirty || busy} onClick={() => { setForm(toOrchForm(value)); setCto({ harness: value.ctoHarness ?? 'claude_code', model: value.ctoModel, effort: value.ctoEffort }); }}>Discard changes</Button>
+        <Button variant="primary" size="sm" loading={busy} disabled={!dirty || !cto.model.trim()} onClick={() => void save()}>Save project defaults</Button>
+      </div>
+    </>
   );
   return (
     <Card title="New projects · Work" footer={workActions}>
-      {error && <Banner tone="danger">{error}</Banner>}
       <div className="settings-section">
         <h3 className="subhead">CTO</h3>
         <div className="field">
