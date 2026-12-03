@@ -63,8 +63,9 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         }, ['level', 'title', 'reason']),
       },
       run(a, ctx) {
-        const item = roadmap.add(ctx.projectId, actor(ctx), { level: a.level as Level, parentId: a.parent_id ?? null, title: String(a.title ?? ''),
-          summary: a.summary, acceptance: a.acceptance, afterId: a.after_id, reason: a.reason });
+        const opt = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+        const item = roadmap.add(ctx.projectId, actor(ctx), { level: a.level as Level, parentId: opt(a.parent_id) ?? null, title: String(a.title ?? ''),
+          summary: a.summary, acceptance: a.acceptance, afterId: opt(a.after_id), reason: a.reason });
         return `Added ${item.level} [${item.id}] "${item.title}" (planned).`;
       },
     },
@@ -96,10 +97,13 @@ export function roadmapTools(deps: { roadmap: Roadmap; artifacts: Artifacts; kb:
         }, ['item_id', 'reason']),
       },
       run(a, ctx) {
+        const opt = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
         const cur = roadmap.item(String(a.item_id));
+        const newParent = opt(a.new_parent_id);
+        const after = opt(a.after_id);
         const i = roadmap.move(String(a.item_id), actor(ctx), {
-          parentId: a.new_parent_id !== undefined ? a.new_parent_id : cur?.parentId,
-          afterId: a.after_id === 'start' ? null : a.after_id,
+          parentId: newParent !== undefined ? newParent : cur?.parentId,
+          afterId: after === 'start' ? null : after,
         }, a.reason);
         return `Moved [${i.id}] "${i.title}".`;
       },
