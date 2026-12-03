@@ -8,8 +8,8 @@
 		"node": ">=26"
 	},
 	"scripts": {
-		"start-app": "npm run build:web && npm run start",
-		"start": "node server/main.ts",
+		"start": "npm run build:web && npm run start-server",
+		"start-server": "node server/main.ts",
 		"dev": "node --watch server/main.ts",
 		"typecheck": "tsc -p tsconfig.json",
 		"test": "node --test --test-concurrency=1 'test/**/*.test.ts'",
