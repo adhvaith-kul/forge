@@ -111,6 +111,7 @@ export class CtoService {
   private readonly blocked = new Set<string>();
   /** Worker root → token cap set by the CTO. */
   private readonly tokenCaps = new Map<string, number>();
+  private readonly lastMessage = new Map<string, string>();
   private closed = false;
   /** Project → the pending batched wake (WAKE_POLICY 'batched'). */
   private readonly wakeTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -179,14 +180,18 @@ export class CtoService {
     this.changed(projectId, 'state');
   }
 
-  async updateSettings(projectId: string, p: { model?: string; effort?: string; maxCompactions?: number | null; repoId?: string | null }): Promise<CtoState> {
-    checkCtoChoice(p);
+  async updateSettings(projectId: string, p: { harness?: 'claude_code' | 'codex'; model?: string; effort?: string; maxCompactions?: number | null; repoId?: string | null }): Promise<CtoState> {
+    const cur = this.o.memory.state(projectId);
+    checkCtoChoice({ harness: p.harness ?? cur.harness, model: p.model, effort: p.effort });
     if (p.maxCompactions !== undefined && p.maxCompactions !== null && !(Number.isInteger(p.maxCompactions) && p.maxCompactions >= 1)) throw new CtoError('maxCompactions must be a positive integer or null.');
     if (p.repoId) { const r = this.o.repos.get(p.repoId); if (!r || r.projectId !== projectId) throw new CtoError('Repository not found in this project.', 404); }
-    const cur = this.o.memory.state(projectId);
-    const st = this.o.memory.patchState(projectId, { model: p.model, effort: p.effort, maxCompactions: p.maxCompactions, repoId: p.repoId });
+    const harnessChanged = p.harness !== undefined && p.harness !== cur.harness;
+    const st = this.o.memory.patchState(projectId, {
+      harness: p.harness, model: p.model, effort: p.effort, maxCompactions: p.maxCompactions, repoId: p.repoId,
+      ...(harnessChanged ? { sessionId: null, compactions: 0, rotateReason: 'provider changed' } : {}),
+    });
     // The running process was started with the old settings: stop it while idle; the next wake resumes with the new ones.
-    if (st.model !== cur.model || st.effort !== cur.effort || st.repoId !== cur.repoId) await this.stopIfIdle(projectId);
+    if (harnessChanged || st.model !== cur.model || st.effort !== cur.effort || st.repoId !== cur.repoId) await this.stopIfIdle(projectId);
     this.changed(projectId, 'state');
     return st;
   }
@@ -200,8 +205,8 @@ export class CtoService {
     // Events that will start a turn (immediate/batched); the rest wait for the next wake (§3.4).
     const waking = pendingEvents.filter(e => wakeRule(e) !== 'queued').length;
     return {
-      blocked: this.blockedState(projectId, st.lastError, waking),
-      settings: { model: st.model, effort: st.effort, maxCompactions: st.maxCompactions, repoId: st.repoId },
+      blocked: this.blockedState(projectId, st.lastError, waking, st.harness),
+      settings: { harness: st.harness, model: st.model, effort: st.effort, maxCompactions: st.maxCompactions, repoId: st.repoId },
       session: { sessionId: st.sessionId, generation: st.generation, compactions: st.compactions, rotatePending: st.rotateReason, lastError: st.lastError,
         running: !!proc && this.o.supervisor.isRunning(proc.rootId), rootId: proc?.rootId ?? null, busy: this.busy.has(projectId) || this.starting.has(projectId) },
       pendingEvents: pending,
@@ -220,11 +225,11 @@ export class CtoService {
    * Why the CTO cannot run right now, from explicit sources only: Work mode, the provider's own limit fields (the same
    * gate every start goes through), or the last start/turn error the app recorded. Null when nothing blocks it.
    */
-  blockedState(projectId: string, lastError: string | null, pending: number): AgentBlocked | null {
+  blockedState(projectId: string, lastError: string | null, pending: number, harness: 'claude_code' | 'codex' = this.o.memory.state(projectId).harness): AgentBlocked | null {
     if (this.o.store.project(projectId)?.workMode !== true) return { reason: 'work_mode_off', detail: 'Work mode is off for this project.' };
     const running = this.procs.get(projectId) && this.o.supervisor.isRunning(this.procs.get(projectId)!.rootId);
     if (!running && (pending > 0 || lastError)) {
-      const g = this.o.gate('claude_code');
+      const g = this.o.gate(harness);
       if (!g.allowed) return { reason: g.code ?? 'rate_limited', detail: g.reason ?? 'The provider reports a usage limit.' };
     }
     return lastError ? { reason: 'error', detail: lastError } : null;
@@ -328,9 +333,11 @@ export class CtoService {
     let node: AgentNode;
     try {
       node = await this.o.supervisor.spawn({
-        projectId, kind: 'cto', harness: 'claude_code', name: 'CTO', role: 'cto', model: st.model, effort: st.effort, taskLabel: 'CTO',
+        projectId, kind: 'cto', harness: st.harness, name: 'CTO', role: 'cto', model: st.model, effort: st.effort, taskLabel: 'CTO',
         cwd: this.ctoCwd(projectId, st), prompt, profile: 'read_only', systemPrompt: CTO_SYSTEM_PROMPT,
-        mcp: { configFile: cfg, tools: this.toolSpecs().map(s => mcpToolName(s.name)) },
+        ...(st.harness === 'claude_code'
+          ? { mcp: { configFile: cfg, tools: this.toolSpecs().map(s => mcpToolName(s.name)) } }
+          : { mcpServer: { name: MCP_SERVER_NAME, url: this.o.mcpUrl(), bearerToken: token } }),
         resumeSessionId: fresh ? undefined : st.sessionId ?? undefined,
       });
     } catch (e) {
@@ -401,8 +408,25 @@ export class CtoService {
     if (this.closed) return;
     const projectId = this.ctoProject(ev.rootId);
     if (!projectId) return;
+    if (ev.type === 'codex' && ev.subtype === 'item/completed') {
+      const it = (ev.payload.item ?? {}) as Record<string, any>;
+      if (it.type === 'agentMessage' && typeof it.text === 'string') this.lastMessage.set(`${ev.rootId}:${ev.payload.threadId}`, it.text);
+      return;
+    }
     const turn = this.busy.get(projectId);
-    if (ev.type === 'result' && turn?.rootId === ev.rootId) {
+    if (ev.type === 'codex' && ev.subtype === 'turn/completed' && turn?.rootId === ev.rootId) {
+      const proc = this.procs.get(projectId);
+      if (!proc || ev.payload.threadId !== proc.sessionId) return;
+      const t = (ev.payload.turn ?? {}) as Record<string, any>;
+      if (t.status === 'interrupted') return;
+      const key = `${ev.rootId}:${ev.payload.threadId}`;
+      const text = (this.lastMessage.get(key) ?? '').trim();
+      this.lastMessage.delete(key);
+      const ok = t.status === 'completed';
+      if (text) this.o.memory.addMessage(projectId, 'cto', text, turn.id);
+      if (!ok) this.o.memory.addMessage(projectId, 'app', `The CTO's turn ended with an error (${String(t.error?.message ?? t.status ?? 'unknown')}).`, turn.id);
+      this.endTurn(projectId, turn, ok ? 'done' : 'failed');
+    } else if (ev.type === 'result' && turn?.rootId === ev.rootId) {
       const text = typeof ev.payload.result === 'string' ? ev.payload.result.trim() : '';
       const ok = ev.payload.is_error !== true && ev.subtype === 'success';
       if (text) this.o.memory.addMessage(projectId, 'cto', text, turn.id);

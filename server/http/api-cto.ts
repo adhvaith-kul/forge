@@ -23,12 +23,13 @@ export function registerCtoRoutes(r: Router, deps: { store: Store; bus: EventBus
   r.patch('/projects/:id/cto/settings', ({ params, body }) => wrap(async () => {
     const pid = project(params.id);
     const st = await cto.updateSettings(pid, {
+      harness: body?.harness === undefined ? undefined : text(body.harness, 'harness') as 'claude_code' | 'codex',
       model: body?.model === undefined ? undefined : text(body.model, 'model'),
       effort: body?.effort === undefined ? undefined : text(body.effort, 'effort'),
       maxCompactions: body?.maxCompactions,
       repoId: body?.repoId === undefined ? undefined : body.repoId === null ? null : text(body.repoId, 'repoId'),
     });
-    return { model: st.model, effort: st.effort, maxCompactions: st.maxCompactions, repoId: st.repoId };
+    return { harness: st.harness, model: st.model, effort: st.effort, maxCompactions: st.maxCompactions, repoId: st.repoId };
   }));
 
   // Questions: answered from the Review / Needs you inbox; the answer wakes the CTO.

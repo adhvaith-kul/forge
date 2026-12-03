@@ -79,8 +79,10 @@ export interface RoomsDeps {
   kb: Knowledge;
   /** The model (and effort) a new participant on a provider starts with; null when nothing explicit is known. */
   modelFor: (provider: ProviderId) => Promise<{ model: string; effort: Effort | null } | null>;
-  /** The project's designer model/effort (Build settings). */
-  designer: (projectId: string) => { model: string; effort: string | null };
+  /** The project's designer provider/model/effort (Build settings). */
+  designer: (projectId: string) => { provider?: ProviderId; model: string; effort: string | null };
+  /** Settings → Defaults → Discussions: which provider each default room role starts with. */
+  roleProviders?: () => { pm: ProviderId; techLead: ProviderId };
   /** Settings → Defaults → Discussions (copied into a new room). */
   groupDefaults?: () => { mode?: 'manual' | 'auto' | 'settle'; autoLimit?: number; settleCeiling?: number; maxToolRounds?: number };
   /** Ask the room's lead for the chapter's title and summary (the engine runs one 'chapter' turn). */
@@ -140,14 +142,15 @@ export class Rooms {
   private async createRoom(projectId: string, stage: RoomStage): Promise<Group> {
     const { store } = this.d;
     const def = this.d.groupDefaults?.() ?? {};
-    const gpt = await this.d.modelFor('chatgpt');
-    const claude = await this.d.modelFor('claude-cli');
-    const pm = gpt ? { name: 'PM', handle: 'PM', provider: 'chatgpt' as ProviderId, model: gpt.model, effort: gpt.effort, roleTitle: 'Product Manager', rolePrompt: PM_PROMPT, color: colors.pm } : null;
-    const tl = (prompt: string) => (claude ? { name: 'Tech Lead', handle: 'TechLead', provider: 'claude-cli' as ProviderId, model: claude.model, effort: claude.effort, roleTitle: 'Technical Lead', rolePrompt: prompt, color: colors.tl } : null);
+    const rp = this.d.roleProviders?.() ?? { pm: 'chatgpt' as ProviderId, techLead: 'claude-cli' as ProviderId };
+    const pmChoice = await this.d.modelFor(rp.pm);
+    const tlChoice = rp.techLead === rp.pm ? pmChoice : await this.d.modelFor(rp.techLead);
+    const pm = pmChoice ? { name: 'PM', handle: 'PM', provider: rp.pm, model: pmChoice.model, effort: pmChoice.effort, roleTitle: 'Product Manager', rolePrompt: PM_PROMPT, color: colors.pm } : null;
+    const tl = (prompt: string) => (tlChoice ? { name: 'Tech Lead', handle: 'TechLead', provider: rp.techLead, model: tlChoice.model, effort: tlChoice.effort, roleTitle: 'Technical Lead', rolePrompt: prompt, color: colors.tl } : null);
     const designer = this.d.designer(projectId);
     // Lead first (position 0); members after.
     const people = stage === 'define' ? [pm, tl(TL_PROMPT)]
-      : stage === 'design' ? [designerParticipant(designer.model, designer.effort), pm]
+      : stage === 'design' ? [designerParticipant(designer.model, designer.effort, designer.provider ?? 'claude-cli'), pm]
         : [tl(ENGINEERING_TL_PROMPT), pm];
     return store.tx(() => {
       const g = store.createGroup({ projectId, name: ROOM_INFO[stage].name, stage, defaultMode: def.mode, autoLimit: def.autoLimit,

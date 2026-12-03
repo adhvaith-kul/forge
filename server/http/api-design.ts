@@ -43,11 +43,13 @@ export function registerDesignRoutes(r: Router, deps: DesignDeps) {
       return p;
     });
     const s = deps.settings.get(project.id).designer;
+    const providerMap = { gpt: 'chatgpt', claude: 'claude-cli', openrouter: 'openrouter', gemini: 'gemini' } as const;
+    const designerProvider = providerMap[s.kind ?? 'claude'];
     const defaults = deps.groupDefaults?.() ?? {};
     return store.tx(() => {
       const g = store.createGroup({ projectId: project.id, name, stage: 'design', defaultMode: defaults.mode, autoLimit: defaults.autoLimit,
         settleCeiling: defaults.settleCeiling, maxToolRounds: defaults.maxToolRounds });
-      store.addParticipant({ groupId: g.id, ...designerParticipant(s.model, s.effort) });
+      store.addParticipant({ groupId: g.id, ...designerParticipant(s.model, s.effort, designerProvider) });
       for (const p of copies) {
         store.addParticipant({ groupId: g.id, name: p.name, handle: p.handle, provider: p.provider, model: p.model, effort: p.effort,
           roleTitle: p.roleTitle, rolePrompt: p.rolePrompt, color: p.color });

@@ -27,10 +27,10 @@ export interface OrchSettings {
    */
   readablePaths: string[];
   /**
-   * The UI/UX designer (Claude Code): the Design stage's preset participant and, by the explicit rule "the ticket's roadmap
+   * The UI/UX designer (defaults to Claude Code): the Design stage's preset participant and, by the explicit rule "the ticket's roadmap
    * item has a UI", a required reviewer of every output in Build (review rules, ./reviewRules.ts).
    */
-  designer: { model: string; effort: string | null };
+  designer: { kind?: ReviewerKind; model: string; effort: string | null };
   /**
    * The specialists (docs/ORCHESTRATOR.md §3.7b). Each is enforced by the app: what it may write, when it runs, what it is
    * given and the typed report it must return. See ./specialists/.
@@ -40,7 +40,7 @@ export interface OrchSettings {
 
 export interface Specialists {
   /** QA / test engineer: writes acceptance tests (test files only) before the worker starts; the tests must fail on the base. */
-  qa: { enabled: boolean; model: string; effort: string | null; testGlobs: string[] };
+  qa: { enabled: boolean; kind?: 'claude' | 'gpt'; model: string; effort: string | null; testGlobs: string[] };
   /**
    * Security reviewer: a required reviewer when the output changes a path matching securityGlobs (or the CTO asked).
    * `reviewer` null = the default: the selected GPT reviewer's model if GPT is selected, else Claude (the designer's model).
@@ -143,12 +143,18 @@ export function applyOrchPatch(before: OrchSettings, patch: Record<string, unkno
   }
   if (patch.designer !== undefined) {
     const d = patch.designer as Record<string, unknown> | null;
-    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new SettingsError('designer must be { model, effort }.');
-    for (const k of Object.keys(d)) if (k !== 'model' && k !== 'effort') throw new SettingsError(`Unknown designer setting "${k}".`);
-    if (typeof d.model !== 'string' || !MODEL_ID.test(d.model)) throw new SettingsError('The designer needs an explicit Claude model id.');
-    if (isCreditModel(d.model)) throw new SettingsError(`Model ${d.model} may bill usage credits; it cannot be the designer.`);
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new SettingsError('designer must be { kind?, model, effort }.');
+    for (const k of Object.keys(d)) if (k !== 'kind' && k !== 'model' && k !== 'effort') throw new SettingsError(`Unknown designer setting "${k}".`);
+    const kind = (d.kind ?? before.designer?.kind ?? 'claude') as ReviewerKind;
+    if (kind !== 'gpt' && kind !== 'claude' && kind !== 'openrouter' && kind !== 'gemini') {
+      throw new SettingsError('designer kind must be gpt, claude, openrouter or gemini.');
+    }
+    if (kind === 'openrouter' && !ctx.openrouterReady) throw new SettingsError('Add an OpenRouter API key in Providers before selecting an OpenRouter designer.', 409);
+    if (kind === 'gemini' && !ctx.geminiReady) throw new SettingsError('Add a Gemini API key in Providers before selecting a Gemini designer.', 409);
+    if (typeof d.model !== 'string' || !MODEL_ID.test(d.model)) throw new SettingsError('The designer needs an explicit model id.');
+    if (kind === 'claude' && isCreditModel(d.model)) throw new SettingsError(`Model ${d.model} may bill usage credits; it cannot be the designer.`);
     if (d.effort !== null && d.effort !== undefined && (typeof d.effort !== 'string' || !EFFORTS.includes(d.effort))) throw new SettingsError(`designer effort must be one of ${EFFORTS.join(', ')}, or null.`);
-    after.designer = { model: d.model, effort: (d.effort as string | null | undefined) ?? null };
+    after.designer = { ...(kind !== 'claude' ? { kind } : {}), model: d.model, effort: (d.effort as string | null | undefined) ?? null };
   }
   if (patch.specialists !== undefined) after.specialists = applySpecialists(before.specialists ?? DEFAULT_SPECIALISTS, patch.specialists, ctx);
   return after;
@@ -178,9 +184,20 @@ function applySpecialists(before: Specialists, patch: unknown, ctx: { openrouter
   onlyKeys(p, ['qa', 'security', 'writer'], 'specialists');
   const out: Specialists = { qa: { ...before.qa }, security: { ...before.security }, writer: { ...before.writer } };
   if (p.qa !== undefined) {
-    const q = obj(p.qa, 'specialists.qa'); onlyKeys(q, ['enabled', 'model', 'effort', 'testGlobs'], 'QA');
+    const q = obj(p.qa, 'specialists.qa'); onlyKeys(q, ['enabled', 'kind', 'model', 'effort', 'testGlobs'], 'QA');
     if (q.enabled !== undefined) out.qa.enabled = bool(q.enabled, 'QA enabled');
-    if (q.model !== undefined) out.qa.model = claudeModel(q.model, 'QA engineer');
+    if (q.kind !== undefined) {
+      if (q.kind !== 'claude' && q.kind !== 'gpt') throw new SettingsError('QA kind must be claude or gpt.');
+      if (q.kind === 'gpt') out.qa.kind = 'gpt'; else delete out.qa.kind;
+    }
+    const qaKind = out.qa.kind ?? 'claude';
+    if (q.model !== undefined) {
+      if (qaKind === 'claude') out.qa.model = claudeModel(q.model, 'QA engineer');
+      else {
+        if (typeof q.model !== 'string' || !MODEL_ID.test(q.model)) throw new SettingsError('QA engineer needs an explicit model id.');
+        out.qa.model = q.model;
+      }
+    }
     if (q.effort !== undefined) out.qa.effort = effortOrNull(q.effort, 'QA');
     if (q.testGlobs !== undefined) out.qa.testGlobs = stringList(q.testGlobs, 'testGlobs', 50, GLOB);
     if (!out.qa.testGlobs.length) throw new SettingsError('QA needs at least one test path pattern.');
@@ -207,7 +224,7 @@ export function securityReviewer(s: OrchSettings): ReviewerSetting {
   if (set) return set;
   const gpt = s.reviewers.find(r => r.kind === 'gpt');
   if (gpt) return { kind: 'gpt', model: gpt.model, ...(gpt.effort ? { effort: gpt.effort } : {}) };
-  return { kind: 'claude', model: s.designer.model, ...(s.designer.effort ? { effort: s.designer.effort } : {}) };
+  return { kind: s.designer.kind ?? 'claude', model: s.designer.model, ...(s.designer.effort ? { effort: s.designer.effort } : {}) };
 }
 
 function stringList(v: unknown, name: string, max: number, ok: (s: string) => boolean): string[] {

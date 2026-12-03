@@ -215,8 +215,8 @@ const lines = (s: string) => s.split('\n').map(x => x.trim()).filter(Boolean);
 export interface OrchForm {
   on: Record<ReviewerKind, boolean>; model: Record<ReviewerKind, string>; effort: Record<ReviewerKind, string>;
   policy: OrchSettings['mergePolicy']; globs: string; checks: string; domains: string; readable: string; turnsOn: boolean; turns: number;
-  designerModel: string; designerEffort: string;
-  qaOn: boolean; qaModel: string; qaEffort: string; testGlobs: string;
+  designerKind: ReviewerKind; designerModel: string; designerEffort: string;
+  qaOn: boolean; qaKind: 'claude' | 'gpt'; qaModel: string; qaEffort: string; testGlobs: string;
   secOn: boolean; secKind: '' | 'gpt' | 'claude'; secModel: string; securityGlobs: string;
   writerOn: boolean; writerModel: string; writerEffort: string; docsGlobs: string;
 }
@@ -225,7 +225,7 @@ export function toOrchForm(x: Omit<OrchSettings, 'notes'>): OrchForm {
   for (const r of x.reviewers) { on[r.kind] = true; model[r.kind] = r.model; effort[r.kind] = r.effort ?? ''; }
   return { on, model, effort, policy: x.mergePolicy, globs: x.protectedGlobs.join('\n'), checks: x.checkCommands.join('\n'),
     domains: x.allowedDomains.join('\n'), readable: (x.readablePaths ?? []).join('\n'), turnsOn: x.workerMaxTurns !== null, turns: x.workerMaxTurns ?? 40,
-    designerModel: x.designer?.model ?? 'claude-opus-5-5', designerEffort: x.designer?.effort ?? '',
+    designerKind: x.designer?.kind ?? 'claude', designerModel: x.designer?.model ?? 'claude-opus-5-5', designerEffort: x.designer?.effort ?? '',
     ...specialistsForm(x.specialists) };
 }
 const SPECIALIST_DEFAULTS: OrchSettings['specialists'] = {
@@ -237,7 +237,7 @@ function specialistsForm(sp: OrchSettings['specialists'] | undefined) {
   const s = sp ?? SPECIALIST_DEFAULTS;
   const rk = s.security.reviewer?.kind;
   return {
-    qaOn: s.qa.enabled, qaModel: s.qa.model, qaEffort: s.qa.effort ?? '', testGlobs: s.qa.testGlobs.join('\n'),
+    qaOn: s.qa.enabled, qaKind: s.qa.kind ?? 'claude', qaModel: s.qa.model, qaEffort: s.qa.effort ?? '', testGlobs: s.qa.testGlobs.join('\n'),
     secOn: s.security.enabled, secKind: (rk === 'gpt' || rk === 'claude' ? rk : '') as OrchForm['secKind'], secModel: s.security.reviewer?.model ?? '',
     securityGlobs: s.security.securityGlobs.join('\n'),
     writerOn: s.writer.enabled, writerModel: s.writer.model, writerEffort: s.writer.effort ?? '', docsGlobs: s.writer.docsGlobs.join('\n'),
@@ -247,9 +247,9 @@ export function fromOrchForm(f: OrchForm): Omit<OrchSettings, 'notes'> {
   const reviewers = KINDS.filter(k => f.on[k]).map(k => ({ kind: k, model: f.model[k].trim(), ...(k !== 'openrouter' && f.effort[k] ? { effort: f.effort[k] } : {}) }));
   return { reviewers, mergePolicy: f.policy, protectedGlobs: lines(f.globs), checkCommands: lines(f.checks), allowedDomains: lines(f.domains),
     readablePaths: lines(f.readable), workerMaxTurns: f.turnsOn ? f.turns : null,
-    designer: { model: f.designerModel.trim(), effort: f.designerEffort || null },
+    designer: { ...(f.designerKind !== 'claude' ? { kind: f.designerKind } : {}), model: f.designerModel.trim(), effort: f.designerKind === 'openrouter' ? null : (f.designerEffort || null) },
     specialists: {
-      qa: { enabled: f.qaOn, model: f.qaModel.trim(), effort: f.qaEffort || null, testGlobs: lines(f.testGlobs) },
+      qa: { enabled: f.qaOn, ...(f.qaKind !== 'claude' ? { kind: f.qaKind } : {}), model: f.qaModel.trim(), effort: f.qaEffort || null, testGlobs: lines(f.testGlobs) },
       security: { enabled: f.secOn, reviewer: f.secKind && f.secModel.trim() ? { kind: f.secKind, model: f.secModel.trim() } : null, securityGlobs: lines(f.securityGlobs) },
       writer: { enabled: f.writerOn, model: f.writerModel.trim(), effort: f.writerEffort || null, docsGlobs: lines(f.docsGlobs) },
     } };
@@ -312,12 +312,25 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
         <p className="field-hint">Any model may review, including the one a worker uses. A reviewer from another provider usually catches more.</p>
       </fieldset>
       <fieldset className="orch-group">
-        <legend className="field-label">UI/UX designer · Claude on your Claude plan</legend>
+        <legend className="field-label">UI/UX designer · {REVIEWER_LABEL[form.designerKind]}</legend>
         <p className="field-hint">Leads design discussions in the Design stage, and reviews every output of a ticket whose roadmap item has a user interface (in addition to the reviewers above).</p>
         <div className="row orch-reviewer-model">
-          <Select label="Designer model" value={form.designerModel} onChange={v => set({ designerModel: v })} options={modelOptions('claude', form.designerModel)} showSecondary mono />
-          <Select label="Designer effort" value={form.designerEffort} onChange={v => set({ designerEffort: v })}
-            options={effortOptions('claude', form.designerModel)} />
+          <Select label="Designer provider" value={form.designerKind}
+            onChange={v => {
+              const nextKind = v as ReviewerKind;
+              const nextModel = nextKind === 'openrouter' ? '' : (models[nextKind as 'gpt' | 'claude' | 'gemini'][0]?.id ?? '');
+              set({ designerKind: nextKind, designerModel: nextModel, designerEffort: '' });
+            }}
+            options={KINDS.map(k => ({ value: k, label: REVIEWER_LABEL[k] }))} />
+          {form.designerKind === 'openrouter'
+            ? <input className="control" value={form.designerModel} placeholder="provider/model" aria-label="Designer OpenRouter model"
+                onChange={e => set({ designerModel: e.target.value })} />
+            : <Select label="Designer model" value={form.designerModel} onChange={v => set({ designerModel: v })}
+                options={modelOptions(form.designerKind as 'gpt' | 'claude' | 'gemini', form.designerModel)} showSecondary mono />}
+          {form.designerKind !== 'openrouter' && (
+            <Select label="Designer effort" value={form.designerEffort} onChange={v => set({ designerEffort: v })}
+              options={effortOptions(form.designerKind as 'gpt' | 'claude' | 'gemini', form.designerModel)} />
+          )}
         </div>
       </fieldset>
       <fieldset className="orch-group">
@@ -328,9 +341,16 @@ export function OrchSettingsFields({ form, onChange }: { form: OrchForm; onChang
           {form.qaOn && (
             <>
               <div className="row orch-reviewer-model">
-                <Select label="QA model" value={form.qaModel} onChange={v => set({ qaModel: v })} options={modelOptions('claude', form.qaModel)} showSecondary mono />
+                <Select label="QA provider" value={form.qaKind}
+                  onChange={v => {
+                    const nextKind = v as 'claude' | 'gpt';
+                    const nextModel = models[nextKind][0]?.id ?? '';
+                    set({ qaKind: nextKind, qaModel: nextModel, qaEffort: '' });
+                  }}
+                  options={[{ value: 'claude', label: 'Claude' }, { value: 'gpt', label: 'GPT' }]} />
+                <Select label="QA model" value={form.qaModel} onChange={v => set({ qaModel: v })} options={modelOptions(form.qaKind, form.qaModel)} showSecondary mono />
                 <Select label="QA effort" value={form.qaEffort} onChange={v => set({ qaEffort: v })}
-                  options={effortOptions('claude', form.qaModel)} />
+                  options={effortOptions(form.qaKind, form.qaModel)} />
               </div>
               <label className="field">
                 <span className="field-label">Test paths · one per line; the only files QA may write</span>

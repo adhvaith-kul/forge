@@ -13,7 +13,7 @@ import { IS_MAC, SHORTCUTS, is, keysOf, type Shortcut, type ShortcutGroup } from
 import { MODE_DESC, MODE_LABEL, providerLabel } from '../lib.ts';
 import { AccountsPanel, ModelPicker, TOOL_ROUNDS_HINT } from './Dialogs.tsx';
 import { OrchSettingsFields, fromOrchForm, toOrchForm, type OrchForm } from './Merge.tsx';
-import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, StateGlyph, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card } from '../ui/index.ts';
+import { Banner, Button, Checkbox, ClaudeStar, IconButton, RadioGroup, Segmented, Select, StateGlyph, Stepper, Tabs, confirmAction, SectionHeader, OptionCard, Card } from '../ui/index.ts';
 import { hasOpenLayer } from '../ui/overlay/layers.ts';
 
 const TABS: { id: SettingsTab; label: string }[] = [
@@ -238,36 +238,69 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
       // Providers whose default was removed are sent as null (the owner then chooses each time).
       const models: Record<string, { model: string; effort: Effort | null } | null> = {};
       for (const p of PROVIDERS) models[p] = d.models[p] ?? null;
-      await api.updateDiscussionDefaults({ template: d.template, mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds, models });
+      await api.updateDiscussionDefaults({ template: d.template, mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds, models,
+        ...(d.roleProviders ? { roleProviders: d.roleProviders } : {}) });
       await loadSettings();
       toast('Discussion defaults saved', 'info');
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
   const available = PROVIDERS.filter(p => providers.some(x => x.provider === p));
+  const rp = d.roleProviders ?? { pm: 'chatgpt' as DefaultsProvider, techLead: 'claude-cli' as DefaultsProvider };
+  const roleOptions = available.map(p => ({ value: p, label: providerLabel(p) }));
+  const discussionActions = (
+    <div className="settings-actions">
+      <Button size="sm" disabled={!dirty || busy} onClick={() => setD(value)}>Discard changes</Button>
+      <Button variant="primary" size="sm" loading={busy} disabled={!dirty || Object.values(d.models).some(m => m && !m.model)} onClick={() => void save()}>
+        Save group defaults</Button>
+    </div>
+  );
   return (
-    <Card title="New rooms">
+    <Card title="New rooms" footer={discussionActions}>
       {error && <Banner tone="danger">{error}</Banner>}
-      <p className="hint">Every project has three rooms with fixed roles: <strong>Product</strong> (the product manager leads, with the tech lead),
-        {' '}<strong>Design</strong> (the designer leads, with the product manager) and <strong>Engineering</strong> (the tech lead leads, with the
-        product manager). The product manager uses the ChatGPT model below, the tech lead the Claude model, and the designer the designer model
-        under Work.</p>
-      <RadioGroup label="Discussion mode" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
-        options={(['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }))} />
-      <div className="settings-row">
-        <span className="field-label">“{MODE_LABEL.auto}” turn limit</span>
-        <Stepper label="Automatic turns per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
-      </div>
-      <div className="settings-row">
-        <span className="field-label">“{MODE_LABEL.settle}” maximum turns</span>
-        <Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
-      </div>
-      <div className="settings-row">
-        <span className="field-label" data-tip={TOOL_ROUNDS_HINT}>Tool rounds per reply</span>
-        <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
+      <fieldset className="settings-section">
+        <legend className="subhead">Default providers for room roles</legend>
+        <p className="hint">Every project has three rooms with fixed roles: <strong>Product</strong> (the product manager leads, with the tech lead),
+          {' '}<strong>Design</strong> (the designer leads, with the product manager) and <strong>Engineering</strong> (the tech lead leads, with the
+          product manager). The product manager and tech lead use the providers and preselected models below, and the designer uses the designer setting
+          under Work.</p>
+        <div className="settings-rows">
+          <div className="settings-row">
+            <span className="field-label">Product Manager (PM)</span>
+            <Select label="Product Manager provider" value={rp.pm}
+              onChange={v => setD({ ...d, roleProviders: { ...rp, pm: v as DefaultsProvider } })}
+              options={roleOptions} />
+          </div>
+          <div className="settings-row">
+            <span className="field-label">Tech Lead</span>
+            <Select label="Tech Lead provider" value={rp.techLead}
+              onChange={v => setD({ ...d, roleProviders: { ...rp, techLead: v as DefaultsProvider } })}
+              options={roleOptions} />
+          </div>
+        </div>
+      </fieldset>
+      <div className="settings-section">
+        <h3 className="subhead">Discussion pace</h3>
+        <RadioGroup label="Discussion mode" value={d.mode} onChange={mode => setD({ ...d, mode: mode as Mode })}
+          options={(['manual', 'auto', 'settle'] as Mode[]).map(m => ({ value: m, label: MODE_LABEL[m], description: MODE_DESC[m] }))} />
+        <div className="settings-rows">
+          <div className="settings-row">
+            <span className="field-label">“{MODE_LABEL.auto}” turn limit</span>
+            <Stepper label="Automatic turns per message" value={d.autoLimit} min={0} max={50} onChange={autoLimit => setD({ ...d, autoLimit })} />
+          </div>
+          <div className="settings-row">
+            <span className="field-label">“{MODE_LABEL.settle}” maximum turns</span>
+            <Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={settleCeiling => setD({ ...d, settleCeiling })} />
+          </div>
+          <div className="settings-row">
+            <span className="field-label" data-tip={TOOL_ROUNDS_HINT}>Tool rounds per reply</span>
+            <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
+          </div>
+        </div>
       </div>
       <fieldset className="orch-group">
-        <legend className="field-label">Models · preselected for a new participant on each provider</legend>
+        <legend className="subhead">Preselected models</legend>
+        <p className="field-hint">Preselected for a new participant on each provider.</p>
         {available.map(p => {
           const m = d.models[p];
           return (
@@ -280,43 +313,48 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
           );
         })}
       </fieldset>
-      <div className="settings-actions">
-        <Button size="sm" disabled={!dirty || busy} onClick={() => setD(value)}>Discard changes</Button>
-        <Button variant="primary" size="sm" loading={busy} disabled={!dirty || Object.values(d.models).some(m => m && !m.model)} onClick={() => void save()}>
-          Save group defaults</Button>
-      </div>
     </Card>
   );
 }
 
 function WorkDefaultsCard({ value }: { value: WorkDefaults }) {
   const [form, setForm] = useState<OrchForm>(() => toOrchForm(value));
-  const [cto, setCto] = useState({ model: value.ctoModel, effort: value.ctoEffort });
+  const [cto, setCto] = useState({ harness: value.ctoHarness ?? 'claude_code', model: value.ctoModel, effort: value.ctoEffort });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setForm(toOrchForm(value)); setCto({ model: value.ctoModel, effort: value.ctoEffort }); }, [value]);
-  const next = { ...fromOrchForm(form), ctoModel: cto.model, ctoEffort: cto.effort };
-  const dirty = JSON.stringify(next) !== JSON.stringify({ ...fromOrchForm(toOrchForm(value)), ctoModel: value.ctoModel, ctoEffort: value.ctoEffort });
+  useEffect(() => { setForm(toOrchForm(value)); setCto({ harness: value.ctoHarness ?? 'claude_code', model: value.ctoModel, effort: value.ctoEffort }); }, [value]);
+  const next = { ...fromOrchForm(form), ctoHarness: cto.harness, ctoModel: cto.model, ctoEffort: cto.effort };
+  const dirty = JSON.stringify(next) !== JSON.stringify({ ...fromOrchForm(toOrchForm(value)), ctoHarness: value.ctoHarness ?? 'claude_code', ctoModel: value.ctoModel, ctoEffort: value.ctoEffort });
   const save = async () => {
     setBusy(true); setError(null);
     try { await api.updateWorkDefaults(next); await loadSettings(); toast('Work defaults saved', 'info'); }
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
+  const workActions = (
+    <div className="settings-actions">
+      <Button size="sm" disabled={!dirty || busy} onClick={() => { setForm(toOrchForm(value)); setCto({ harness: value.ctoHarness ?? 'claude_code', model: value.ctoModel, effort: value.ctoEffort }); }}>Discard changes</Button>
+      <Button variant="primary" size="sm" loading={busy} disabled={!dirty} onClick={() => void save()}>Save project defaults</Button>
+    </div>
+  );
   return (
-    <Card title="New projects · Work">
+    <Card title="New projects · Work" footer={workActions}>
       {error && <Banner tone="danger">{error}</Banner>}
-      <div className="field">
-        <span className="field-label">CTO model and effort</span>
-        <ModelPicker provider="claude-cli" model={cto.model} effort={cto.effort as Effort} layout="compact"
-          onChange={(model, effort) => setCto({ model, effort: effort ?? 'high' })} />
-        <span className="field-hint">The CTO runs on Claude Code with efforts low to max.</span>
+      <div className="settings-section">
+        <h3 className="subhead">CTO</h3>
+        <div className="field">
+          <span className="field-label">Provider, model and effort</span>
+          <div className="row orch-reviewer-model">
+            <Select label="CTO provider" value={cto.harness}
+              onChange={v => setCto({ ...cto, harness: v as 'claude_code' | 'codex', model: '', effort: 'high' })}
+              options={[{ value: 'claude_code', label: 'Claude' }, { value: 'codex', label: 'GPT (Codex)' }]} />
+            <ModelPicker provider={cto.harness === 'codex' ? 'chatgpt' : 'claude-cli'} model={cto.model} effort={cto.effort as Effort} layout="compact"
+              onChange={(model, effort) => setCto({ ...cto, model, effort: effort ?? 'high' })} />
+          </div>
+          <span className="field-hint">{cto.harness === 'codex' ? 'Runs on your ChatGPT plan through Codex app-server.' : 'Runs on Claude Code with efforts low to max.'}</span>
+        </div>
       </div>
       <OrchSettingsFields form={form} onChange={setForm} />
-      <div className="settings-actions">
-        <Button size="sm" disabled={!dirty || busy} onClick={() => { setForm(toOrchForm(value)); setCto({ model: value.ctoModel, effort: value.ctoEffort }); }}>Discard changes</Button>
-        <Button variant="primary" size="sm" loading={busy} disabled={!dirty} onClick={() => void save()}>Save project defaults</Button>
-      </div>
     </Card>
   );
 }

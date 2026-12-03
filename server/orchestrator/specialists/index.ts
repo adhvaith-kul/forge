@@ -27,7 +27,7 @@ import type { TicketController, OutputRow, SpecialistHooks } from '../controller
 import type { CtoEventKind } from '../cto/memory.ts';
 import { matchesAny } from '../glob.ts';
 import { runSandboxed, sandboxAvailable, type CheckRun } from '../sandbox.ts';
-import { DOCS_REPORT, QA_REPORT, validateDocsReport, validateQaReport, type DocsReport, type QaReport } from '../contracts.ts';
+import { DOCS_REPORT, QA_REPORT, QA_REPORT_SCHEMA, validateDocsReport, validateQaReport, type DocsReport, type QaReport } from '../contracts.ts';
 import { QA_SYSTEM_PROMPT, WRITER_SYSTEM_PROMPT } from './prompts.ts';
 
 type J = Record<string, any>;
@@ -80,6 +80,7 @@ export class Specialists implements SpecialistHooks {
   private readonly chains = new Map<string, Promise<unknown>>();
   /** QA run id → its validated report (the latest qa_report call). */
   private readonly qaReports = new Map<string, QaReport>();
+  private readonly lastMessage = new Map<string, string>();
   /** `${ticketId}:${attempt}` → the writer's validated docs report for the current output. */
   private readonly docsReports = new Map<string, DocsReport>();
   /** `${ticketId}:${attempt}:${output}` → how many times the output was sent back by guardOutput. */
@@ -175,8 +176,9 @@ export class Specialists implements SpecialistHooks {
     if (!repo?.syncedSha) return { ok: false, message: 'No project repository is set, or it was never cloned.' };
     const sb = sandboxAvailable();
     if (!sb.ok) return { ok: false, message: sb.reason };
-    const g = this.o.gate('claude_code');
-    if (!g.allowed) return { ok: false, message: `Claude reports a usage limit: ${g.reason ?? ''}`.trim() };
+    const harness: Harness = s.specialists.qa.kind === 'gpt' ? 'codex' : 'claude_code';
+    const g = this.o.gate(harness);
+    if (!g.allowed) return { ok: false, message: `${harness === 'codex' ? 'ChatGPT' : 'Claude'} reports a usage limit: ${g.reason ?? ''}`.trim() };
     const controller = this.o.controller();
     if (!controller) return { ok: false, message: 'The ticket procedure is not available.' };
     let base = repo.syncedSha;
@@ -203,30 +205,42 @@ export class Specialists implements SpecialistHooks {
     catch (e) { this.endRun(id, 'failed', { error: (e as Error).message }); return { ok: false, message: `Could not create the QA worktree: ${(e as Error).message}` }; }
     this.updateRun(id, { worktree_path: wt.path, branch: wt.branch, git_dir: wt.gitDir });
     const isTest = (p: string) => matchesAny(p, s.specialists.qa.testGlobs) !== undefined;
-    const tools = controller.agentTools([QA_REPORT], async call => {
-      if (call.name !== QA_REPORT.name) return { callId: call.id, output: `Unknown tool ${call.name}.`, isError: true };
-      try { this.qaReports.set(id, validateQaReport(call.arguments, item.acceptance.length, isTest)); return { callId: call.id, output: 'Report recorded. End your turn; the app commits your tests and runs them.' }; }
-      catch (e) { return { callId: call.id, output: `Not recorded: ${(e as Error).message}`, isError: true }; }
-    });
-    const prompt = this.qaPrompt(t, item, s.checkCommands, s.specialists.qa.testGlobs);
+    const tools = harness === 'claude_code'
+      ? controller.agentTools([QA_REPORT], async call => {
+        if (call.name !== QA_REPORT.name) return { callId: call.id, output: `Unknown tool ${call.name}.`, isError: true };
+        try { this.qaReports.set(id, validateQaReport(call.arguments, item.acceptance.length, isTest)); return { callId: call.id, output: 'Report recorded. End your turn; the app commits your tests and runs them.' }; }
+        catch (e) { return { callId: call.id, output: `Not recorded: ${(e as Error).message}`, isError: true }; }
+      })
+      : null;
+    const prompt = this.qaPrompt(t, item, s.checkCommands, s.specialists.qa.testGlobs, harness);
     let node: AgentNode;
     try {
       node = await this.o.supervisor.spawn({
-        projectId: t.projectId, kind: 'worker', harness: 'claude_code', name: `QA · ${t.id}`, role: 'qa', model: s.specialists.qa.model, effort: s.specialists.qa.effort ?? undefined,
+        projectId: t.projectId, kind: 'worker', harness, name: `QA · ${t.id}`, role: 'qa', model: s.specialists.qa.model, effort: s.specialists.qa.effort ?? undefined,
         taskLabel: `Acceptance tests: ${t.title}`, ticketId: t.id, worktreePath: wt.path, branch: wt.branch, cwd: wt.path, prompt, profile: 'worktree_write',
-        bashAllow: s.checkCommands.map(c => `Bash(${c})`), sandbox: controller.sandboxFor(t.projectId, wt.path), writeScope: s.specialists.qa.testGlobs,
-        mcp: { configFile: tools.configFile, tools: tools.toolNames }, maxTurns: s.workerMaxTurns ?? undefined,
-        systemPrompt: `${QA_SYSTEM_PROMPT}\nThe commands you may run are exactly: ${s.checkCommands.map(c => `\`${c}\``).join(', ')}. Change files only with Edit and Write.`,
+        ...(harness === 'claude_code'
+          ? {
+            bashAllow: s.checkCommands.map(c => `Bash(${c})`),
+            sandbox: controller.sandboxFor(t.projectId, wt.path),
+            writeScope: s.specialists.qa.testGlobs,
+            mcp: { configFile: tools!.configFile, tools: tools!.toolNames },
+            maxTurns: s.workerMaxTurns ?? undefined,
+            systemPrompt: `${QA_SYSTEM_PROMPT}\nThe commands you may run are exactly: ${s.checkCommands.map(c => `\`${c}\``).join(', ')}. Change files only with Edit and Write.`,
+          }
+          : {
+            outputSchema: QA_REPORT_SCHEMA as J,
+            systemPrompt: `${QA_SYSTEM_PROMPT}\nThe commands you may run are exactly: ${s.checkCommands.map(c => `\`${c}\``).join(', ')}.\nReturn your final answer as JSON matching the qa_report schema (tests, criteriaCovered, notCovered, alreadySatisfied).`,
+          }),
         deferPrompt: true,
       });
     } catch (e) {
-      tools.cleanup();
+      tools?.cleanup();
       await this.o.worktrees.discard(repo.clonePath, wt).catch(() => {});
       const why = e instanceof SpawnRefused ? e.message : (e as Error).message;
       this.endRun(id, 'failed', { error: why });
       return { ok: false, message: `The QA engineer did not start: ${why}` };
     }
-    tools.track(node.id);
+    tools?.track(node.id);
     this.updateRun(id, { node_id: node.id });
     if (node.state === 'failed' || !this.o.supervisor.send(node.id, prompt)) {
       this.endRun(id, 'failed', { error: node.error ?? 'The QA engineer ended before its first message.' });
@@ -236,14 +250,14 @@ export class Specialists implements SpecialistHooks {
     return { ok: true, runId: id };
   }
 
-  private qaPrompt(t: Ticket, item: RoadmapItem, commands: string[], testGlobs: string[]): string {
+  private qaPrompt(t: Ticket, item: RoadmapItem, commands: string[], testGlobs: string[], harness: Harness): string {
     return [
       `# Acceptance tests for ticket ${t.id}: ${t.title}`,
       untrusted('roadmap', [`${item.level}: ${item.title}`, item.summary ? `Summary: ${item.summary}` : '', 'Acceptance criteria:',
         ...item.acceptance.map((a, i) => `${i + 1}. ${a}`)].filter(Boolean).join('\n')),
       `## The approved spec\n${this.o.specContext(item)}`,
       item.hasUi ? `## The approved design\n${this.o.designContext(item)}` : '',
-      `## Rules\n- You may change only files matching: ${testGlobs.map(g => `\`${g}\``).join(', ')}.\n- Run: ${commands.map(c => `\`${c}\``).join(', ')}. Your new tests must fail on this code.\n- Finish with qa_report: criteria are numbered 1–${item.acceptance.length}.`,
+      `## Rules\n- You may change only files matching: ${testGlobs.map(g => `\`${g}\``).join(', ')}.\n- Run: ${commands.map(c => `\`${c}\``).join(', ')}. Your new tests must fail on this code.\n- ${harness === 'codex' ? 'Finish with JSON matching the qa_report schema' : 'Finish with qa_report'}: criteria are numbered 1–${item.acceptance.length}.`,
     ].filter(Boolean).join('\n\n');
   }
 
@@ -262,12 +276,45 @@ export class Specialists implements SpecialistHooks {
 
   private onAgentEvent(ev: StoredEvent) {
     if (this.closed) return;
-    const turnEnd = ev.type === 'result';
+    if (ev.type === 'codex' && ev.subtype === 'item/completed') {
+      const it = (ev.payload.item ?? {}) as J;
+      if (it.type === 'agentMessage' && typeof it.text === 'string') this.lastMessage.set(`${ev.rootId}:${ev.payload.threadId}`, it.text);
+      return;
+    }
+    const turnEnd = ev.type === 'result' || (ev.type === 'codex' && ev.subtype === 'turn/completed');
     const exit = ev.type === 'al' && (ev.subtype === 'exit' || ev.subtype === 'failed');
     if (!turnEnd && !exit) return;
     const r = this.o.db.prepare("SELECT id, ticket_id FROM qa_runs WHERE node_id=? AND status='running'").get(ev.rootId) as { id: string; ticket_id: string } | undefined;
     if (!r) return;
     if (exit) { this.chain(r.ticket_id, () => this.qaExited(r.id)); return; }
+    if (ev.type === 'codex') {
+      const node = this.o.agents.node(ev.rootId);
+      if (!node || ev.payload.threadId !== node.sessionId) return;
+      const turn = (ev.payload.turn ?? {}) as J;
+      if (turn.status === 'interrupted') return;
+      if (turn.status === 'failed') {
+        const msg = String(turn.error?.message ?? 'The QA engineer turn failed.');
+        const why = turn.error?.codexErrorInfo === 'usageLimitExceeded' ? 'ChatGPT reported a usage limit during the QA run.' : msg;
+        this.chain(r.ticket_id, () => this.failRun(r.id, why));
+        return;
+      }
+      const key = `${ev.rootId}:${ev.payload.threadId}`;
+      const text = this.lastMessage.get(key) ?? '';
+      this.lastMessage.delete(key);
+      const t = this.o.tickets.get(r.ticket_id);
+      const item = t ? this.o.roadmap.item(t.roadmapItemId) : undefined;
+      const s = t ? this.o.settings.get(t.projectId) : undefined;
+      if (t && item && s) {
+        try {
+          const isTest = (p: string) => matchesAny(p, s.specialists.qa.testGlobs) !== undefined;
+          this.qaReports.set(r.id, validateQaReport(JSON.parse(text), item.acceptance.length, isTest));
+        } catch {
+          // qaTurnEnded will ask the agent to return a valid report.
+        }
+      }
+      this.chain(r.ticket_id, () => this.qaTurnEnded(r.id));
+      return;
+    }
     const p = ev.payload as J;
     if (p.subtype !== 'success' && p.subtype !== 'error_max_turns') {
       const why = p.api_error_status === 429 ? 'Claude reported a usage limit during the QA run.' : `The QA engineer's turn ended with an error (${String(p.subtype ?? 'error')}).`;

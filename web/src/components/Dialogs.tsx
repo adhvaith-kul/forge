@@ -316,7 +316,7 @@ export function AccountsPanel() {
       <p className="hint">Models run on your existing subscriptions. The app never falls back to paid API billing or to another model.</p>
       <ul className="provider-list">
         {providers.map(p => (
-          <li key={p.provider} className={`provider-row${p.provider === 'openrouter' ? ' has-settings' : ''}`}>
+          <li key={p.provider} className={`provider-row${p.provider === 'openrouter' || p.provider === 'gemini' ? ' has-settings' : ''}`}>
             <div className="provider-info">
               <span className="provider-name"><strong>{providerLabel(p.provider)}</strong>
                 {planOf(p.provider) && <span className="provider-plan">{planOf(p.provider)} plan</span>}

@@ -349,8 +349,11 @@ test('owner chat needs Work mode; settings validate', async () => {
   assert.equal((await api(`/projects/${p.id}/cto/messages`, { method: 'POST', body: { text: 'hi' } })).status, 409);
   assert.equal((await api(`/projects/${p.id}/cto/settings`, { method: 'PATCH', body: { model: 'claude-fable-5-1' } })).status, 400);
   assert.equal((await api(`/projects/${p.id}/cto/settings`, { method: 'PATCH', body: { effort: 'ultra' } })).status, 400);
+  assert.equal((await api(`/projects/${p.id}/cto/settings`, { method: 'PATCH', body: { harness: 'gemini' } })).status, 400);
   assert.deepEqual((await api(`/projects/${p.id}/cto/settings`, { method: 'PATCH', body: { model: 'claude-sonnet-5-5', effort: 'medium' } })).body,
-    { model: 'claude-sonnet-5-5', effort: 'medium', maxCompactions: null, repoId: null });
+    { harness: 'claude_code', model: 'claude-sonnet-5-5', effort: 'medium', maxCompactions: null, repoId: null });
+  assert.deepEqual((await api(`/projects/${p.id}/cto/settings`, { method: 'PATCH', body: { harness: 'codex', model: 'gpt-6.1-sol', effort: 'high' } })).body,
+    { harness: 'codex', model: 'gpt-6.1-sol', effort: 'high', maxCompactions: null, repoId: null });
 });
 
 // ------------------------------------------------------------------------------------------- wake policy (§3.4)

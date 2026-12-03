@@ -44,7 +44,7 @@ export const REVIEW_RULES: ReviewRule[] = [
     role: 'designer',
     condition: 'the ticket\'s roadmap item has a user interface (has UI); never on docs tickets',
     when: ({ item, ticket }) => item?.hasUi === true && ticket?.kind !== 'docs',
-    reviewer: s => ({ kind: 'claude', model: s.designer.model, ...(s.designer.effort ? { effort: s.designer.effort } : {}), role: 'designer' }),
+    reviewer: s => ({ kind: s.designer.kind ?? 'claude', model: s.designer.model, ...(s.designer.effort ? { effort: s.designer.effort } : {}), role: 'designer' }),
   },
   {
     id: 'security-paths',

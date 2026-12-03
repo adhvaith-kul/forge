@@ -373,7 +373,12 @@ export async function createApp(opts: AppOptions = {}) {
       const first = p ? (await p.listModels().catch(() => null))?.models?.[0] : undefined;
       return first ? { model: first.id, effort: null } : null;
     },
-    designer: projectId => { const s = orchSettings.get(projectId).designer; return { model: s.model, effort: s.effort }; },
+    designer: projectId => {
+      const s = orchSettings.get(projectId).designer;
+      const map: Record<string, 'chatgpt' | 'claude-cli' | 'openrouter' | 'gemini'> = { gpt: 'chatgpt', claude: 'claude-cli', openrouter: 'openrouter', gemini: 'gemini' };
+      return { provider: map[s.kind ?? 'claude'] ?? 'claude-cli', model: s.model, effort: s.effort };
+    },
+    roleProviders: () => appSettings.discussions().roleProviders,
     groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; },
     requestSummary: (discussionId, leadId) => engine.requestChapterSummary(discussionId, leadId),
     endDiscussion: id => engine.endDiscussion(id),
@@ -386,8 +391,8 @@ export async function createApp(opts: AppOptions = {}) {
     groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; },
     onProjectCreated: async projectId => {
       // Settings → Defaults → Work, copied into the new project. Unchanged defaults write nothing.
-      const { ctoModel, ctoEffort, ...orch } = appSettings.work();
-      const { ctoModel: _m, ctoEffort: _e, ...builtIn } = DEFAULT_WORK;
+      const { ctoHarness, ctoModel, ctoEffort, ...orch } = appSettings.work();
+      const { ctoHarness: _h, ctoModel: _m, ctoEffort: _e, ...builtIn } = DEFAULT_WORK;
       const notes: string[] = [];
       const [orReady, gemReady] = await Promise.all([openrouterReady(), geminiReady()]);
       let reviewers = orch.reviewers;
@@ -401,7 +406,9 @@ export async function createApp(opts: AppOptions = {}) {
       }
       const next = { ...orch, reviewers };
       if (JSON.stringify(next) !== JSON.stringify(builtIn)) orchSettings.update(projectId, next, { openrouterReady: orReady, geminiReady: gemReady });
-      if (ctoModel !== DEFAULT_WORK.ctoModel || ctoEffort !== DEFAULT_WORK.ctoEffort) ctoMemory.patchState(projectId, { model: ctoModel, effort: ctoEffort });
+      if (ctoHarness !== DEFAULT_WORK.ctoHarness || ctoModel !== DEFAULT_WORK.ctoModel || ctoEffort !== DEFAULT_WORK.ctoEffort) {
+        ctoMemory.patchState(projectId, { harness: ctoHarness, model: ctoModel, effort: ctoEffort });
+      }
       return notes;
     },
     signIn: siwc ? {

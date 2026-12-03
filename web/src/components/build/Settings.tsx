@@ -29,8 +29,9 @@ export function BuildSettingsDialog({ onClose, initial = 'reviews' }: { onClose:
 
 export function CtoSettingsForm({ cto }: { cto: CtoView }) {
   const pid = useStore(s => s.activeProjectId)!;
-  const [models, setModels] = useState<ModelInfo[] | null>(null);
+  const [catalogs, setCatalogs] = useState<{ claude_code: ModelInfo[]; codex: ModelInfo[] }>({ claude_code: [], codex: [] });
   const [repos, setRepos] = useState<Repo[]>([]);
+  const [harness, setHarness] = useState<'claude_code' | 'codex'>(cto.settings.harness ?? 'claude_code');
   const [model, setModel] = useState(cto.settings.model);
   const [effort, setEffort] = useState(cto.settings.effort);
   const [rotate, setRotate] = useState<'never' | 'after'>(cto.settings.maxCompactions ? 'after' : 'never');
@@ -39,20 +40,23 @@ export function CtoSettingsForm({ cto }: { cto: CtoView }) {
   const [busy, setBusy] = useState(false);
   const [brief, setBrief] = useState<string | null>(null);
   useEffect(() => {
-    void api.models('claude-cli').then(c => setModels(c.models)).catch(() => setModels([]));
+    void api.models('claude-cli').then(c => setCatalogs(x => ({ ...x, claude_code: c.models }))).catch(() => {});
+    void api.models('chatgpt').then(c => setCatalogs(x => ({ ...x, codex: c.models }))).catch(() => {});
     void api.repos(pid).then(r => setRepos(r.repos)).catch(() => setRepos([]));
   }, [pid]);
+  const models = catalogs[harness];
   const modelOptions: ListOption[] = [
-    ...(models ?? []).map(m => ({ value: m.id, label: m.displayName, secondary: m.id })),
-    ...(models?.some(m => m.id === model) ? [] : [{ value: model, label: model, secondary: 'current' }]),
+    ...models.map(m => ({ value: m.id, label: m.displayName, secondary: m.id })),
+    ...(models.some(m => m.id === model) ? [] : [{ value: model, label: model, secondary: 'current' }]),
   ];
-  const info = models?.find(m => m.id === model);
-  const efforts = CTO_EFFORTS.filter(e => !info?.efforts || info.efforts.includes(e as never));
-  const dirty = model !== cto.settings.model || effort !== cto.settings.effort || (rotate === 'never' ? null : max) !== cto.settings.maxCompactions
-    || (repoId || null) !== cto.settings.repoId;
+  const info = models.find(m => m.id === model);
+  const reportedEfforts = harness === 'codex' ? info?.codexEfforts : info?.efforts;
+  const efforts = CTO_EFFORTS.filter(e => !reportedEfforts || reportedEfforts.includes(e as never));
+  const dirty = harness !== (cto.settings.harness ?? 'claude_code') || model !== cto.settings.model || effort !== cto.settings.effort
+    || (rotate === 'never' ? null : max) !== cto.settings.maxCompactions || (repoId || null) !== cto.settings.repoId;
   const save = async () => {
     setBusy(true);
-    const r = await attempt(() => api.ctoSettings(pid, { model, effort, maxCompactions: rotate === 'never' ? null : max, repoId: repoId || null }));
+    const r = await attempt(() => api.ctoSettings(pid, { harness, model, effort, maxCompactions: rotate === 'never' ? null : max, repoId: repoId || null }));
     setBusy(false);
     if (r) { toast('CTO settings saved · used from its next turn', 'info'); void refreshCto(); }
   };
@@ -64,10 +68,19 @@ export function CtoSettingsForm({ cto }: { cto: CtoView }) {
   };
   return (
     <div className="cto-section cto-settings">
+      <div className="field"><span className="field-label">Provider</span>
+        <Select label="CTO provider" value={harness}
+          onChange={v => {
+            const next = v as 'claude_code' | 'codex';
+            setHarness(next);
+            const first = catalogs[next][0]?.id;
+            if (first) setModel(first);
+          }}
+          options={[{ value: 'claude_code', label: 'Claude' }, { value: 'codex', label: 'GPT (Codex)' }]} />
+        <span className="field-hint">{harness === 'codex' ? 'Runs on your ChatGPT plan through Codex app-server.' : 'Runs on your Claude subscription through Claude Code.'}</span></div>
       <div className="grid-2">
         <div className="field"><span className="field-label">Model</span>
-          <Select label="CTO model" value={model} onChange={setModel} options={modelOptions} showSecondary mono />
-          <span className="field-hint">Runs on your Claude subscription through Claude Code.</span></div>
+          <Select label="CTO model" value={model} onChange={setModel} options={modelOptions} showSecondary mono /></div>
         <div className="field"><span className="field-label">Reasoning effort</span>
           <Select label="CTO effort" value={effort} onChange={setEffort} options={efforts.map(e => ({ value: e, label: EFFORT_LABEL[e] ?? e }))} /></div>
       </div>

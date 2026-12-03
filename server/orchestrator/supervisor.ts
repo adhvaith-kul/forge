@@ -57,6 +57,7 @@ export interface SpawnRequest {
   bashAllow?: string[];
   systemPrompt?: string;
   mcp?: { configFile: string; tools: string[] };
+  mcpServer?: { name: string; url: string; bearerToken: string };
   /** Claude Code only: continue this existing session (--resume) instead of starting a new one. */
   resumeSessionId?: string;
   maxTurns?: number;
@@ -218,7 +219,7 @@ export class AgentSupervisor {
       modelRequested: req.model ?? null, effortRequested: req.effort ?? null, taskLabel: req.taskLabel, ticketId: req.ticketId ?? null, ticketAttempt: req.ticketAttempt ?? null, ticketOutput: req.ticketOutput ?? null,
       worktreePath: req.worktreePath ?? null, branch: req.branch ?? null, cwd: req.cwd,
     });
-    const proc = new CodexAppServer(this.o.codexBin, this.o.codexBinArgs ?? [], req.cwd);
+    const proc = new CodexAppServer(this.o.codexBin, this.o.codexBinArgs ?? [], req.cwd, req.mcpServer);
     const l: Live = { harness: 'codex', projectId: req.projectId, proc, effort: req.effort, outputSchema: req.outputSchema };
     this.live.set(rootId, l);
     proc.onNotification = (method, params) => {
@@ -235,6 +236,7 @@ export class AgentSupervisor {
       const res = await proc.open({
         cwd: req.cwd, model: req.model, sandbox: req.profile === 'worktree_write' ? 'workspace-write' : 'read-only',
         developerInstructions: req.systemPrompt,
+        resumeThreadId: req.resumeSessionId,
       });
       store.ingest(rootId, req.projectId, 'al', 'session', { sessionId: res?.thread?.id ?? null, model: res?.model ?? null, reasoningEffort: res?.reasoningEffort ?? null });
       if (!req.deferPrompt) {

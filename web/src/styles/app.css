@@ -928,9 +928,14 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .merge-by { width: 4ch; color: var(--ink-2); }
 .merge-by.is-cto { color: var(--accent); }
 .orch-settings { display: flex; flex-direction: column; gap: var(--s-4) var(--sx-4); }
-.orch-group { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
-.orch-reviewer { display: flex; flex-direction: column; gap: var(--py-4) var(--gx-4); }
+.orch-group { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); min-width: 0; }
+.orch-group > legend { padding: 0; margin-bottom: var(--s-2); }
+.orch-group > .field-hint { margin: 0; }
+.orch-reviewer { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); }
+.orch-reviewer + .orch-reviewer { padding-top: var(--s-3); border-top: 1px dashed var(--line); }
+.orch-reviewer > .field { margin-left: 3ch; }
 .orch-reviewer-model { margin-left: 3ch; gap: 1ch; flex-wrap: wrap; }
+.orch-group > .orch-reviewer-model { margin-left: 0; }
 .orch-reviewer-model .control { min-width: 28ch; }
 .chat-head .spacer + .btn { flex: none; }
 .dialog .merge-card:first-child { padding-top: 0; border-top: 0; }
@@ -945,6 +950,14 @@ kbd.kbd-quiet { padding: 0; border: 0; background: none; color: var(--ink-3); fo
 .settings-main::before { content: "[2] settings"; }
 .settings-tabs { flex: none; padding: var(--s-2) var(--pane-gutter) 0; border-bottom: 1px solid var(--line); }
 .settings-lead { margin: 0; max-width: 88ch; }
+.settings-section { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: var(--s-3) var(--sx-3); min-width: 0; }
+.settings-section > legend { padding: 0; margin-bottom: var(--s-2); }
+.settings-section > .hint, .settings-section > .field-hint { margin: 0; }
+.settings-section + .settings-section,
+.settings-section + .orch-group,
+.orch-group + .orch-group,
+.orch-group + .settings-section { padding-top: var(--s-4); border-top: 1px dashed var(--line); }
+.settings-rows { display: flex; flex-direction: column; gap: var(--s-2) var(--sx-2); padding-top: var(--s-1); }
 .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 2ch; flex-wrap: wrap; }
 .settings-row > .field-label { margin: 0; }
 .settings-actions { display: flex; justify-content: flex-end; align-items: center; gap: 1ch; flex-wrap: wrap; }

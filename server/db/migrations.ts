@@ -784,4 +784,7 @@ ALTER TABLE discussions ADD COLUMN proposed_summary TEXT;
 ALTER TABLE discussions ADD COLUMN closed_at TEXT;
 ALTER TABLE roadmap_items ADD COLUMN needs_tech_design INTEGER NOT NULL DEFAULT 0;
 `,
+  /* 18 — CTO harness selection (claude_code | codex). */ `
+ALTER TABLE cto_state ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude_code';
+`,
 ];

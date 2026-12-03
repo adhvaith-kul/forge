@@ -378,15 +378,15 @@ export type MergePolicy = 'owner_approves_all' | 'cto_merges_eligible';
 export interface ReviewerSetting { kind: ReviewerKind; model: string; effort?: string }
 export interface OrchSettings {
   reviewers: ReviewerSetting[]; mergePolicy: MergePolicy; protectedGlobs: string[]; checkCommands: string[]; workerMaxTurns: number | null; allowedDomains: string[]; readablePaths: string[];
-  /** The UI/UX designer (Claude): Design stage preset and required reviewer of UI tickets. */
-  designer: { model: string; effort: string | null };
+  /** The UI/UX designer (defaults to Claude): Design stage preset and required reviewer of UI tickets. */
+  designer: { kind?: ReviewerKind; model: string; effort: string | null };
   /** S4 specialists: each enforced by the app (write scope, trigger, input, typed report). */
   specialists: Specialists;
   /** Information only (e.g. a reviewer on a model the workers use); never a refusal. */
   notes?: string[];
 }
 export interface Specialists {
-  qa: { enabled: boolean; model: string; effort: string | null; testGlobs: string[] };
+  qa: { enabled: boolean; kind?: 'claude' | 'gpt'; model: string; effort: string | null; testGlobs: string[] };
   /** reviewer null = the default: the selected GPT reviewer's model, else Claude (the designer's model). */
   security: { enabled: boolean; reviewer: ReviewerSetting | null; securityGlobs: string[] };
   writer: { enabled: boolean; model: string; effort: string | null; docsGlobs: string[] };
@@ -424,7 +424,7 @@ export interface CtoQuestion {
 export interface CtoStatusPost { id: string; projectId: string; text: string; turnId: string | null; eventSeqs: number[]; createdAt: string }
 export interface CtoReviewRequest { id: string; projectId: string; ticketId: string; harness: string; model: string; effort: string | null; status: string; turnId: string | null; createdAt: string }
 export interface CtoTurn { id: string; projectId: string; rootId: string; sessionId: string; fresh: boolean; startSeq: number; status: 'running' | 'done' | 'failed'; createdAt: string; endedAt: string | null }
-export interface CtoSettings { model: string; effort: string; maxCompactions: number | null; repoId: string | null }
+export interface CtoSettings { harness?: 'claude_code' | 'codex'; model: string; effort: string; maxCompactions: number | null; repoId: string | null }
 /** A typed reason an agent or the CTO cannot run (server/orchestrator/cto/service.ts AgentBlocked). */
 export interface AgentBlocked { reason: 'rate_limited' | 'usage_warning' | 'extra_usage' | 'sandbox_unavailable' | 'work_mode_off' | 'error'; detail: string }
 
@@ -451,8 +451,9 @@ export type DefaultsProvider = 'chatgpt' | 'claude-cli' | 'openrouter' | 'gemini
 export interface DiscussionDefaults {
   template: 'product' | 'critical' | 'blank'; mode: Mode; autoLimit: number; settleCeiling: number; maxToolRounds: number;
   models: Partial<Record<DefaultsProvider, { model: string; effort: Effort | null }>>;
+  roleProviders?: { pm: DefaultsProvider; techLead: DefaultsProvider };
 }
-export interface WorkDefaults extends Omit<OrchSettings, 'notes'> { ctoModel: string; ctoEffort: string }
+export interface WorkDefaults extends Omit<OrchSettings, 'notes'> { ctoHarness?: 'claude_code' | 'codex'; ctoModel: string; ctoEffort: string }
 export interface AppSettingsView { appearance: import('./appearance.ts').Appearance; defaults: { discussions: DiscussionDefaults; work: WorkDefaults } }
 export interface SystemInfo { version: string; dataDir: string; dbFile: string; node: string; platform: string }
 export interface BackupInfo { file: string; path: string; bytes: number; createdAt: string }

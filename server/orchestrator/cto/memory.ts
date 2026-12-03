@@ -17,17 +17,20 @@ export class CtoError extends Error {
 }
 
 export const CTO_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-/** Validates the CTO's model and effort (also used for the app-wide default in Settings). Throws CtoError. */
-export function checkCtoChoice(p: { model?: string; effort?: string }) {
+export const CTO_HARNESSES = ['claude_code', 'codex'] as const;
+export type CtoHarness = typeof CTO_HARNESSES[number];
+/** Validates the CTO's harness, model and effort (also used for the app-wide default in Settings). Throws CtoError. */
+export function checkCtoChoice(p: { harness?: string; model?: string; effort?: string }) {
+  if (p.harness !== undefined && !CTO_HARNESSES.includes(p.harness as CtoHarness)) throw new CtoError('harness must be claude_code or codex.');
   if (p.model !== undefined) {
     if (!/^[A-Za-z0-9._:[\]-]{1,100}$/.test(p.model)) throw new CtoError('Invalid model id.');
-    if (isCreditModel(p.model)) throw new CtoError(`Model ${p.model} may bill usage credits; the CTO never uses it.`);
+    if ((p.harness ?? 'claude_code') === 'claude_code' && isCreditModel(p.model)) throw new CtoError(`Model ${p.model} may bill usage credits; the CTO never uses it.`);
   }
   if (p.effort !== undefined && !CTO_EFFORTS.includes(p.effort)) throw new CtoError('effort must be low, medium, high, xhigh or max.');
 }
 
 export interface CtoState {
-  projectId: string; model: string; effort: string; maxCompactions: number | null; repoId: string | null;
+  projectId: string; harness: CtoHarness; model: string; effort: string; maxCompactions: number | null; repoId: string | null;
   sessionId: string | null; generation: number; compactions: number; rotateReason: string | null; donePhases: string[];
   lastError: string | null; updatedAt: string;
 }
@@ -50,7 +53,7 @@ export interface Question { id: string; projectId: string; text: string; options
 export interface StatusPost { id: string; projectId: string; text: string; turnId: string | null; eventSeqs: number[]; createdAt: string }
 export interface ReviewRequest { id: string; projectId: string; ticketId: string; harness: string; model: string; effort: string | null; status: string; turnId: string | null; createdAt: string }
 
-const mapState = (r: Row): CtoState => ({ projectId: r.project_id, model: r.model, effort: r.effort, maxCompactions: r.max_compactions, repoId: r.repo_id,
+const mapState = (r: Row): CtoState => ({ projectId: r.project_id, harness: (r.harness === 'codex' ? 'codex' : 'claude_code'), model: r.model, effort: r.effort, maxCompactions: r.max_compactions, repoId: r.repo_id,
   sessionId: r.session_id, generation: r.generation, compactions: r.compactions, rotateReason: r.rotate_reason, donePhases: json(r.done_phases, []),
   lastError: r.last_error, updatedAt: r.updated_at });
 const mapEvent = (r: Row): CtoEvent => ({ seq: r.seq, projectId: r.project_id, kind: r.kind, payload: json(r.payload, {}), createdAt: r.created_at, turnId: r.turn_id, deliveredAt: r.delivered_at });
@@ -77,8 +80,8 @@ export class CtoMemory {
   patchState(projectId: string, p: Partial<Omit<CtoState, 'projectId' | 'updatedAt'>>): CtoState {
     const cur = this.state(projectId);
     const n = { ...cur, ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) } as CtoState;
-    this.db.prepare(`UPDATE cto_state SET model=?, effort=?, max_compactions=?, repo_id=?, session_id=?, generation=?, compactions=?, rotate_reason=?,
-      done_phases=?, last_error=?, updated_at=? WHERE project_id=?`).run(n.model, n.effort, n.maxCompactions, n.repoId, n.sessionId, n.generation,
+    this.db.prepare(`UPDATE cto_state SET harness=?, model=?, effort=?, max_compactions=?, repo_id=?, session_id=?, generation=?, compactions=?, rotate_reason=?,
+      done_phases=?, last_error=?, updated_at=? WHERE project_id=?`).run(n.harness, n.model, n.effort, n.maxCompactions, n.repoId, n.sessionId, n.generation,
       n.compactions, n.rotateReason, JSON.stringify(n.donePhases), n.lastError, nowIso(), projectId);
     return this.state(projectId);
   }

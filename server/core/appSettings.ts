@@ -46,6 +46,11 @@ export const TEMPLATES = ['product', 'critical', 'blank'] as const;
 export const MODEL_PROVIDERS = ['chatgpt', 'claude-cli', 'openrouter', 'gemini'] as const;
 export const PARTICIPANT_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export interface ModelChoice { model: string; effort: string | null }
+export interface RoomRoleProviders {
+  pm: typeof MODEL_PROVIDERS[number];
+  techLead: typeof MODEL_PROVIDERS[number];
+}
+export const DEFAULT_ROOM_PROVIDERS: RoomRoleProviders = { pm: 'chatgpt', techLead: 'claude-cli' };
 export interface DiscussionDefaults {
   /** The participant template a new group starts from. */
   template: typeof TEMPLATES[number];
@@ -56,11 +61,16 @@ export interface DiscussionDefaults {
   maxToolRounds: number;
   /** Model (and effort) a new participant on each provider starts with. Missing: the owner chooses each time. */
   models: Partial<Record<typeof MODEL_PROVIDERS[number], ModelChoice>>;
+  /** Which provider each default room role (PM, Tech Lead) uses when a new room is created. */
+  roleProviders: RoomRoleProviders;
 }
-export const DEFAULT_DISCUSSIONS: DiscussionDefaults = { template: 'product', mode: 'manual', autoLimit: 4, settleCeiling: 12, maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS, models: {} };
+export const DEFAULT_DISCUSSIONS: DiscussionDefaults = {
+  template: 'product', mode: 'manual', autoLimit: 4, settleCeiling: 12, maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS, models: {},
+  roleProviders: { ...DEFAULT_ROOM_PROVIDERS },
+};
 
-export interface WorkDefaults extends OrchSettings { ctoModel: string; ctoEffort: string }
-export const DEFAULT_WORK: WorkDefaults = { ...ORCH_DEFAULTS, ctoModel: DEFAULT_CTO_MODEL, ctoEffort: DEFAULT_CTO_EFFORT };
+export interface WorkDefaults extends OrchSettings { ctoHarness: 'claude_code' | 'codex'; ctoModel: string; ctoEffort: string }
+export const DEFAULT_WORK: WorkDefaults = { ...ORCH_DEFAULTS, ctoHarness: 'claude_code', ctoModel: DEFAULT_CTO_MODEL, ctoEffort: DEFAULT_CTO_EFFORT };
 
 export interface AllSettings { appearance: AppearanceSettings; defaults: { discussions: DiscussionDefaults; work: WorkDefaults } }
 export type SettingsKey = 'appearance' | 'defaults.discussions' | 'defaults.work';
@@ -112,7 +122,7 @@ export function applyAppearancePatch(before: AppearanceSettings, patch: Record<s
 
 export function applyDiscussionPatch(before: DiscussionDefaults, patch: Record<string, unknown>): DiscussionDefaults {
   onlyKeys(patch, Object.keys(DEFAULT_DISCUSSIONS), 'discussion default');
-  const d: DiscussionDefaults = { ...before, models: { ...before.models } };
+  const d: DiscussionDefaults = { ...before, models: { ...before.models }, roleProviders: { ...DEFAULT_ROOM_PROVIDERS, ...before.roleProviders } };
   if (patch.template !== undefined) d.template = oneOf(patch.template, TEMPLATES, 'template');
   if (patch.mode !== undefined) d.mode = oneOf(patch.mode, ['manual', 'auto', 'settle'] as const, 'mode');
   if (patch.autoLimit !== undefined) d.autoLimit = intIn(patch.autoLimit, 'autoLimit', 0, 50);
@@ -131,17 +141,25 @@ export function applyDiscussionPatch(before: DiscussionDefaults, patch: Record<s
       d.models[p] = { model: choice.model, effort };
     }
   }
+  if (patch.roleProviders !== undefined) {
+    if (!isObj(patch.roleProviders)) throw new AppSettingsError('roleProviders must be an object.');
+    onlyKeys(patch.roleProviders, ['pm', 'techLead'], 'roleProviders');
+    if (patch.roleProviders.pm !== undefined) d.roleProviders.pm = oneOf(patch.roleProviders.pm, MODEL_PROVIDERS, 'roleProviders.pm');
+    if (patch.roleProviders.techLead !== undefined) d.roleProviders.techLead = oneOf(patch.roleProviders.techLead, MODEL_PROVIDERS, 'roleProviders.techLead');
+  }
   return d;
 }
 
 export function applyWorkPatch(before: WorkDefaults, patch: Record<string, unknown>, ctx: { openrouterReady: boolean; geminiReady?: boolean }): WorkDefaults {
-  const { ctoModel, ctoEffort, ...orch } = patch;
+  const { ctoHarness, ctoModel, ctoEffort, ...orch } = patch;
   try {
+    if (ctoHarness !== undefined && typeof ctoHarness !== 'string') throw new CtoError('ctoHarness must be a string.');
     if ((ctoModel !== undefined && typeof ctoModel !== 'string') || (ctoEffort !== undefined && typeof ctoEffort !== 'string')) throw new CtoError('ctoModel and ctoEffort must be strings.');
-    checkCtoChoice({ model: ctoModel as string | undefined, effort: ctoEffort as string | undefined });
-    const { ctoModel: m, ctoEffort: e, ...beforeOrch } = before;
+    const nextHarness = (ctoHarness as 'claude_code' | 'codex' | undefined) ?? before.ctoHarness ?? 'claude_code';
+    checkCtoChoice({ harness: nextHarness, model: ctoModel as string | undefined, effort: ctoEffort as string | undefined });
+    const { ctoHarness: _h, ctoModel: m, ctoEffort: e, ...beforeOrch } = before;
     const after = applyOrchPatch(beforeOrch, orch, ctx);
-    return { ...after, ctoModel: (ctoModel as string | undefined) ?? m, ctoEffort: (ctoEffort as string | undefined) ?? e };
+    return { ...after, ctoHarness: nextHarness, ctoModel: (ctoModel as string | undefined) ?? m, ctoEffort: (ctoEffort as string | undefined) ?? e };
   } catch (err) {
     if (err instanceof SettingsError || err instanceof CtoError) throw new AppSettingsError(err.message, err.status);
     throw err;
@@ -171,7 +189,10 @@ export class AppSettings {
     // 'grid' (the retired strict density) is stored as Compact from now on.
     return (a.density as string) === 'grid' ? { ...a, density: 'compact' } : a;
   }
-  discussions(): DiscussionDefaults { return this.read('defaults.discussions', DEFAULT_DISCUSSIONS); }
+  discussions(): DiscussionDefaults {
+    const d = this.read('defaults.discussions', DEFAULT_DISCUSSIONS);
+    return { ...d, roleProviders: { ...DEFAULT_ROOM_PROVIDERS, ...(d.roleProviders ?? {}) } };
+  }
   work(): WorkDefaults { return this.read('defaults.work', DEFAULT_WORK); }
   all(): AllSettings { return { appearance: this.appearance(), defaults: { discussions: this.discussions(), work: this.work() } }; }
 

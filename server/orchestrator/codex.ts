@@ -15,6 +15,13 @@ export interface CodexThreadOptions {
   sandbox: 'read-only' | 'workspace-write';
   baseInstructions?: string;
   developerInstructions?: string;
+  resumeThreadId?: string;
+}
+
+export interface CodexMcpServer {
+  name: string;
+  url: string;
+  bearerToken: string;
 }
 
 export class CodexAppServer {
@@ -29,8 +36,16 @@ export class CodexAppServer {
   private stderrTail = '';
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
 
-  constructor(bin: string, binArgs: string[], cwd: string) {
-    this.child = spawn(bin, [...binArgs, 'app-server'], { cwd, env: scrubbedEnv(), detached: true, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
+  constructor(bin: string, binArgs: string[], cwd: string, mcpServer?: CodexMcpServer) {
+    const mcpArgs = mcpServer
+      ? [
+        '-c', `mcp_servers.${mcpServer.name}.url="${mcpServer.url}"`,
+        '-c', `mcp_servers.${mcpServer.name}.bearer_token_env_var="AL_MCP_TOKEN"`,
+        '-c', `mcp_servers.${mcpServer.name}.enabled=true`,
+      ]
+      : [];
+    const env = mcpServer ? { ...scrubbedEnv(), AL_MCP_TOKEN: mcpServer.bearerToken } : scrubbedEnv();
+    this.child = spawn(bin, [...binArgs, ...mcpArgs, 'app-server'], { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildProcessWithoutNullStreams;
     this.child.stdout.setEncoding('utf8');
     this.child.stderr.setEncoding('utf8');
     this.child.stdout.on('data', (c: string) => this.onData(c));
@@ -92,10 +107,13 @@ export class CodexAppServer {
     const acct = await this.request<J>('account/read', { refreshToken: false });
     const type = acct?.account?.type;
     if (type !== 'chatgpt') throw new CodexRefusal(`Refusing to run: Codex is signed in with "${type ?? 'no account'}"; only a ChatGPT plan login may be used.`);
-    const res = await this.request<J>('thread/start', {
+    const threadParams = {
       cwd: o.cwd, model: o.model ?? null, sandbox: o.sandbox, approvalPolicy: 'never',
       baseInstructions: o.baseInstructions ?? null, developerInstructions: o.developerInstructions ?? null,
-    });
+    };
+    const res = o.resumeThreadId
+      ? await this.request<J>('thread/resume', { threadId: o.resumeThreadId, ...threadParams })
+      : await this.request<J>('thread/start', threadParams);
     if (res?.modelProvider !== undefined && res.modelProvider !== 'openai') {
       throw new CodexRefusal(`Refusing to run: Codex would use model provider "${String(res.modelProvider)}" instead of your ChatGPT plan.`);
     }

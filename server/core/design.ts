@@ -3,7 +3,7 @@
 import type { AppTool, ToolCtx } from './tools.ts';
 import { untrusted } from './tools.ts';
 import type { Store } from './store.ts';
-import type { Effort } from '../providers/types.ts';
+import type { Effort, ProviderId } from '../providers/types.ts';
 import { findSection, type Artifacts } from './artifacts.ts';
 import { MOCKUP_MAX_BYTES, type Mockups } from './mockups.ts';
 
@@ -19,9 +19,9 @@ export const DESIGNER_ROLE_PROMPT = `You are the product's UI/UX designer. You t
 - Be specific and decisive. Show the trade-offs that matter, recommend one option, and say what you need from the owner.
 - Mark a roadmap item "designed" only after the owner has approved the design document version that covers it, and link it with roadmap_link type "design".`;
 
-/** The designer participant (Claude Code on the owner's plan). */
-export function designerParticipant(model = DESIGNER_DEFAULT_MODEL, effort: string | null = DESIGNER_DEFAULT_EFFORT) {
-  return { name: 'Designer', handle: DESIGNER_HANDLE, provider: 'claude-cli' as const, model, effort: effort as Effort | null, roleTitle: 'UI/UX Designer',
+/** The designer participant (defaults to Claude Code on the owner's plan). */
+export function designerParticipant(model = DESIGNER_DEFAULT_MODEL, effort: string | null = DESIGNER_DEFAULT_EFFORT, provider: ProviderId = 'claude-cli') {
+  return { name: 'Designer', handle: DESIGNER_HANDLE, provider, model, effort: effort as Effort | null, roleTitle: 'UI/UX Designer',
     rolePrompt: DESIGNER_ROLE_PROMPT, color: '#8e5bd0' };
 }
 
