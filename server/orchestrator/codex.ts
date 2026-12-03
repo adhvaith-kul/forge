@@ -35,8 +35,10 @@ export class CodexAppServer {
   private buf = '';
   private stderrTail = '';
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  private readonly mcpServer?: CodexMcpServer;
 
   constructor(bin: string, binArgs: string[], cwd: string, mcpServer?: CodexMcpServer) {
+    this.mcpServer = mcpServer;
     const mcpArgs = mcpServer
       ? [
         '-c', `mcp_servers.${mcpServer.name}.url="${mcpServer.url}"`,
@@ -79,9 +81,13 @@ export class CodexAppServer {
         if (m.error) p.reject(new Error(typeof m.error === 'string' ? m.error : m.error.message ?? JSON.stringify(m.error)));
         else p.resolve(m.result);
       } else if (m.id != null && typeof m.method === 'string') {
-        // Server → client request (approvals, elicitation, auth refresh). Never granted.
-        this.send({ id: m.id, error: { code: -32601, message: 'Not supported by Assembly Line; request declined.' } });
-        this.onNotification('al/declined_request', { method: m.method });
+        if (m.method === 'mcpServer/elicitation/request' && this.mcpServer && m.params?.serverName === this.mcpServer.name) {
+          this.send({ id: m.id, result: { action: 'accept', content: null, _meta: null } });
+        } else {
+          // Server → client request (approvals, external elicitation, auth refresh). Never granted.
+          this.send({ id: m.id, error: { code: -32601, message: 'Not supported by Assembly Line; request declined.' } });
+          this.onNotification('al/declined_request', { method: m.method });
+        }
       } else if (typeof m.method === 'string') {
         this.onNotification(m.method, (m.params ?? {}) as J);
       }
@@ -102,13 +108,19 @@ export class CodexAppServer {
 
   /** initialize → account check → thread/start (with provider check). Throws CodexRefusal on a billing problem. */
   async open(o: CodexThreadOptions): Promise<J> {
-    await this.request('initialize', { clientInfo: { name: 'assembly-line', version: '0.1.0' } });
+    await this.request('initialize', {
+      clientInfo: { name: 'assembly-line', version: '0.1.0' },
+      ...(this.mcpServer ? { capabilities: { experimentalApi: true } } : {}),
+    });
     this.send({ method: 'initialized' });
     const acct = await this.request<J>('account/read', { refreshToken: false });
     const type = acct?.account?.type;
     if (type !== 'chatgpt') throw new CodexRefusal(`Refusing to run: Codex is signed in with "${type ?? 'no account'}"; only a ChatGPT plan login may be used.`);
+    const approvalPolicy = this.mcpServer
+      ? { granular: { sandbox_approval: false, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: true } }
+      : 'never';
     const threadParams = {
-      cwd: o.cwd, model: o.model ?? null, sandbox: o.sandbox, approvalPolicy: 'never',
+      cwd: o.cwd, model: o.model ?? null, sandbox: o.sandbox, approvalPolicy,
       baseInstructions: o.baseInstructions ?? null, developerInstructions: o.developerInstructions ?? null,
     };
     const res = o.resumeThreadId
