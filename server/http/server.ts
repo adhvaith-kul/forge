@@ -121,15 +121,37 @@ export function startServer(opts: ServerOptions): Promise<{ server: http.Server;
         return sse(req, res, url);
       }
       if (url.pathname.startsWith('/api/')) {
-        if (!tokenOk(req.headers['x-al-token'] as string | undefined)) throw new HttpError(401, 'Bad token');
-        const m = opts.router.match(req.method ?? 'GET', url.pathname.slice(4));
-        if (!m) throw new HttpError(404, 'Not found');
-        const body = req.method === 'GET' || req.method === 'HEAD' ? undefined
-          : m.raw ? await readRaw(req, m.raw) : await readJson(req, opts.maxBodyBytes ?? 2_000_000);
-        const out = await m.handler({ req, res, params: m.params, query: url.searchParams, body });
-        if (res.headersSent || res.writableEnded) return;
-        sendJson(res, 200, out ?? { ok: true });
-        return;
+        const started = Date.now();
+        const method = req.method ?? 'GET';
+        const logHttp = (status: number, errMsg?: string) => {
+          if (process.env.AL_LOG === '0') return;
+          if (process.env.NODE_TEST_CONTEXT && process.env.AL_LOG !== '1') return;
+          if (status < 400 && method === 'GET' && process.env.AL_LOG !== 'verbose') return;
+          const ts = new Date().toTimeString().slice(0, 8);
+          const ms = Date.now() - started;
+          console.log(`${ts} [http]     ${method.padEnd(6)} ${url.pathname} -> ${status} (${ms}ms)`);
+          if (errMsg) {
+            const clean = errMsg.replace(/\s+/g, ' ').trim();
+            console.log(`                    └─ ${clean}`);
+          }
+        };
+        try {
+          if (!tokenOk(req.headers['x-al-token'] as string | undefined)) throw new HttpError(401, 'Bad token');
+          const m = opts.router.match(method, url.pathname.slice(4));
+          if (!m) throw new HttpError(404, 'Not found');
+          const body = method === 'GET' || method === 'HEAD' ? undefined
+            : m.raw ? await readRaw(req, m.raw) : await readJson(req, opts.maxBodyBytes ?? 2_000_000);
+          const out = await m.handler({ req, res, params: m.params, query: url.searchParams, body });
+          logHttp(res.headersSent ? res.statusCode : 200);
+          if (res.headersSent || res.writableEnded) return;
+          sendJson(res, 200, out ?? { ok: true });
+          return;
+        } catch (err) {
+          const code = (err as { code?: unknown }).code;
+          const status = err instanceof HttpError ? err.status : (err as { status?: number }).status ?? (typeof code === 'string' && !/^E[A-Z]/.test(code) ? 409 : 500);
+          logHttp(status, (err as Error).message);
+          throw err;
+        }
       }
       return serveStatic(req, res, url.pathname);
     } catch (e) {
