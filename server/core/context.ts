@@ -47,7 +47,16 @@ export function standingInstructions(d: ContextDeps): string {
 - Never present a decision as approved unless the project briefing lists it as approved.
 - If you have nothing useful to add, reply with exactly [pass].
 - When the turn note says the discussion is in "until settled" mode, end your message with [settled] if you have no substantive outstanding objections, or [needs-owner] if a decision needs the owner.
-- Write in Markdown. Be direct and concise; depth over length.
+- Write in Markdown.
+## Response style (${d.group.responseStyle})
+${d.group.responseStyle === 'concise'
+    ? `- Chat messages: max 5–8 lines using tight bullet points; lead with your decision, recommendation or question in **bold**; never repeat what another participant just said.
+- Living documents: start with a \`## TL;DR\` section (at most 3 short bullets). Use compact bullets and tables only — no filler prose; keep each requirement or acceptance criterion to one line.`
+    : d.group.responseStyle === 'detailed'
+      ? `- Chat messages: explain full rationale, trade-offs and edge cases thoroughly while staying organized with headings and lists.
+- Living documents: start with a \`## TL;DR\` section (at most 3 bullets), then provide complete specifications, rationale and edge cases.`
+      : `- Chat messages: be direct and concise; depth over length; use bullet points where helpful and lead with your main point.
+- Living documents: start with a \`## TL;DR\` section (at most 3 bullets), then use clear sections with structured bullets and tables.`}
 ## The room's document
 - Each room has one living document (Product: the spec; Design: the design; Engineering: the technical design), kept across chapters. The turn note tells you whether it exists.
 - When you produce or change a spec, plan, design, requirements, data model or other substantial deliverable, write it into that document: create_document if the room has none yet, otherwise read_document and edit_document on the sections that change.

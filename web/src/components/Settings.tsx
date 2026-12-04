@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api.ts';
 import { attempt, closeSettings, loadSettings, selectSettingsTab, toast, useStore, type SettingsTab } from '../store.ts';
-import type { BackupInfo, DefaultsProvider, DiscussionDefaults, Effort, Mode, SystemInfo, WorkDefaults } from '../types.ts';
+import type { BackupInfo, DefaultsProvider, DiscussionDefaults, Effort, Mode, ResponseStyle, SystemInfo, WorkDefaults } from '../types.ts';
 import {
   DEFAULT_APPEARANCE, DENSITIES, LINE_SPACINGS, MODES, MOTIONS, PALETTES, TEXT_SIZES, installedFontOk, recheckInstalledFont, setAppearance,
   useAppearance, type Appearance,
@@ -225,6 +225,12 @@ function DefaultsTab() {
   );
 }
 
+const RESPONSE_STYLE_OPTIONS: { value: ResponseStyle; label: string; description: string }[] = [
+  { value: 'concise', label: 'Concise', description: 'Short bullet-only chat replies (5–8 lines), TL;DR at top of docs, compact tables/bullets.' },
+  { value: 'balanced', label: 'Balanced', description: 'Crisp chat summaries with a TL;DR and structured sections in living documents.' },
+  { value: 'detailed', label: 'Detailed', description: 'Full rationale, trade-offs, and edge-case walkthroughs with a TL;DR at the top.' },
+];
+
 function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
   const providers = useStore(s => s.providers);
   const [d, setD] = useState(value);
@@ -239,6 +245,7 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
       const models: Record<string, { model: string; effort: Effort | null } | null> = {};
       for (const p of PROVIDERS) models[p] = d.models[p] ?? null;
       await api.updateDiscussionDefaults({ template: d.template, mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds, models,
+        responseStyle: d.responseStyle ?? 'balanced',
         ...(d.roleProviders ? { roleProviders: d.roleProviders } : {}) });
       await loadSettings();
       toast('Discussion defaults saved', 'info');
@@ -299,6 +306,9 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
             <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={maxToolRounds => setD({ ...d, maxToolRounds })} />
           </div>
         </div>
+        <RadioGroup label="Response style" value={d.responseStyle ?? 'balanced'}
+          onChange={responseStyle => setD({ ...d, responseStyle: responseStyle as ResponseStyle })}
+          options={RESPONSE_STYLE_OPTIONS} />
       </div>
       <fieldset className="orch-group">
         <legend className="subhead">Preselected models</legend>

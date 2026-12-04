@@ -379,7 +379,7 @@ export async function createApp(opts: AppOptions = {}) {
       return { provider: map[s.kind ?? 'claude'] ?? 'claude-cli', model: s.model, effort: s.effort };
     },
     roleProviders: () => appSettings.discussions().roleProviders,
-    groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; },
+    groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds, responseStyle: d.responseStyle }; },
     requestSummary: (discussionId, leadId) => engine.requestChapterSummary(discussionId, leadId),
     endDiscussion: id => engine.endDiscussion(id),
     changed: (projectId, groupId) => { bus.emit({ type: 'room.updated', projectId, groupId }); },
@@ -388,7 +388,7 @@ export async function createApp(opts: AppOptions = {}) {
   const geminiReady = async () => { const p = providers.find(x => x.id === 'gemini'); return p ? (await p.status()).ready : false; };
   const router = buildApi({
     store, engine, providers, decorateModels: catalog => modelEfforts.decorate(catalog),
-    groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds }; },
+    groupDefaults: () => { const d = appSettings.discussions(); return { mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds, responseStyle: d.responseStyle }; },
     onProjectCreated: async projectId => {
       // Settings → Defaults → Work, copied into the new project. Unchanged defaults write nothing.
       const { ctoHarness, ctoModel, ctoEffort, ...orch } = appSettings.work();

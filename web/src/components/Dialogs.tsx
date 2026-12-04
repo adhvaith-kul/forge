@@ -245,7 +245,8 @@ function GroupDefaults() {
   const groupView = useStore(s => s.groupView)!;
   const g = groupView.group;
   const [d, setD] = useState({ name: g.name, instructions: g.instructions, defaultMode: g.defaultMode, autoLimit: g.autoLimit,
-    settleCeiling: g.settleCeiling, defaultRoute: g.defaultRoute, synthesizerId: g.synthesizerId ?? '', maxToolRounds: g.maxToolRounds });
+    settleCeiling: g.settleCeiling, defaultRoute: g.defaultRoute, synthesizerId: g.synthesizerId ?? '', maxToolRounds: g.maxToolRounds,
+    responseStyle: g.responseStyle ?? 'balanced' });
   const people = groupView.participants.filter(p => p.active);
   const save = async () => {
     const ok = await attempt(() => api.updateGroup(g.id, { ...d, synthesizerId: d.synthesizerId || null }));
@@ -278,9 +279,18 @@ function GroupDefaults() {
         <Field label={`“${MODE_LABEL.auto}” turn limit`}><Stepper label="Automatic turn limit" value={d.autoLimit} min={0} max={50} onChange={n => setD({ ...d, autoLimit: n })} /></Field>
         <Field label={`“${MODE_LABEL.settle}” maximum turns`}><Stepper label="Maximum automatic turns" value={d.settleCeiling} min={1} max={100} onChange={n => setD({ ...d, settleCeiling: n })} /></Field>
       </div>
-      <Field label="Tool rounds per reply" hint={TOOL_ROUNDS_HINT}>
-        <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={n => setD({ ...d, maxToolRounds: n })} />
-      </Field>
+      <div className="grid-2">
+        <Field label="Tool rounds per reply" hint={TOOL_ROUNDS_HINT}>
+          <Stepper label="Tool rounds per reply" value={d.maxToolRounds} min={1} max={500} onChange={n => setD({ ...d, maxToolRounds: n })} />
+        </Field>
+        <Field label="Response style" hint="Controls how concise or detailed chat replies and documents are.">
+          <Select label="Response style" value={d.responseStyle} onChange={v => setD({ ...d, responseStyle: v as 'concise' | 'balanced' | 'detailed' })} options={[
+            { value: 'concise', label: 'Concise (bullets & TL;DR)' },
+            { value: 'balanced', label: 'Balanced' },
+            { value: 'detailed', label: 'Detailed' },
+          ]} />
+        </Field>
+      </div>
       <div className="row"><span className="spacer" /><Button variant="primary" onClick={() => void save()}>Save group settings</Button></div>
     </div>
   );

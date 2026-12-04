@@ -787,4 +787,7 @@ ALTER TABLE roadmap_items ADD COLUMN needs_tech_design INTEGER NOT NULL DEFAULT 
   /* 18 — CTO harness selection (claude_code | codex). */ `
 ALTER TABLE cto_state ADD COLUMN harness TEXT NOT NULL DEFAULT 'claude_code';
 `,
+  /* 19 — Group response style (concise | balanced | detailed). */ `
+ALTER TABLE groups ADD COLUMN response_style TEXT NOT NULL DEFAULT 'balanced';
+`,
 ];

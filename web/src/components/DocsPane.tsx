@@ -7,7 +7,7 @@ import { BREAK, canPin, paneLayout } from '../layout.ts';
 import { paneTopTab } from '../routes.ts';
 import type { DocDetail, DocVersion, Participant, Proposal } from '../types.ts';
 import { participantInk, timeLabel } from '../lib.ts';
-import { Banner, Button, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName, useSidePane } from '../ui/index.ts';
+import { Banner, Button, EmptyState, Icon, IconButton, Menu, MenuItem, MenuSeparator, Segmented, Select, Status, Tabs, SectionHeader, RowButton, LinkButton, ParticipantName, Twisty, useSidePane } from '../ui/index.ts';
 import { Markdown } from './Markdown.tsx';
 import { DiffView } from './DiffView.tsx';
 import { ChangesView } from './Changes.tsx';
@@ -143,6 +143,78 @@ function DocumentsTab() {
 
 type DocMode = 'read' | 'edit' | 'history';
 
+interface DocSection { key: string; title: string; body: string; isTldr: boolean }
+
+function splitDocSections(markdown: string): { intro: string; sections: DocSection[] } {
+  const lines = markdown.split('\n');
+  const introLines: string[] = [];
+  const sections: DocSection[] = [];
+  let cur: { title: string; lines: string[] } | null = null;
+  let fence = false;
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) fence = !fence;
+    const m = !fence ? /^##\s+(.+)$/.exec(line) : null;
+    if (m) {
+      if (cur) sections.push({ key: `${sections.length}:${cur.title}`, title: cur.title, body: cur.lines.join('\n').trim(), isTldr: /^tl;?dr\b/i.test(cur.title.trim()) });
+      cur = { title: m[1].trim(), lines: [] };
+    } else if (cur) {
+      cur.lines.push(line);
+    } else {
+      introLines.push(line);
+    }
+  }
+  if (cur) sections.push({ key: `${sections.length}:${cur.title}`, title: cur.title, body: cur.lines.join('\n').trim(), isTldr: /^tl;?dr\b/i.test(cur.title.trim()) });
+  return { intro: introLines.join('\n').trim(), sections };
+}
+
+function DocSectionsView({ content }: { content: string }) {
+  const { intro, sections } = useMemo(() => splitDocSections(content), [content]);
+  const [openKeys, setOpenKeys] = useState<Set<string>>(() => {
+    const init = new Set<string>();
+    const tldr = sections.find(s => s.isTldr);
+    if (tldr) init.add(tldr.key);
+    else if (sections[0]) init.add(sections[0].key);
+    return init;
+  });
+  useEffect(() => {
+    setOpenKeys(prev => {
+      const next = new Set<string>();
+      for (const s of sections) if (s.isTldr || prev.has(s.key)) next.add(s.key);
+      if (next.size === 0 && sections[0]) next.add(sections[0].key);
+      return next;
+    });
+  }, [sections]);
+  const allOpen = sections.every(s => openKeys.has(s.key));
+  const toggleAll = () => setOpenKeys(allOpen ? new Set(sections.filter(s => s.isTldr).map(s => s.key)) : new Set(sections.map(s => s.key)));
+  const toggleOne = (key: string) => setOpenKeys(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  return (
+    <div className="doc-sections">
+      {intro && <Markdown text={intro} />}
+      <div className="doc-sec-bar">
+        <span className="hint">{sections.length} sections</span>
+        <LinkButton size="sm" onClick={toggleAll}>{allOpen ? 'Collapse all' : 'Expand all'}</LinkButton>
+      </div>
+      {sections.map(s => {
+        const open = openKeys.has(s.key);
+        return (
+          <section key={s.key} className={`doc-sec${s.isTldr ? ' is-tldr' : ''}`}>
+            <button type="button" className="doc-sec-head" aria-expanded={open} onClick={() => toggleOne(s.key)}>
+              <Twisty open={open} />
+              <span className="doc-sec-title">{s.title}</span>
+              {!open && <span className="hint doc-sec-preview">{s.body.split('\n').filter(Boolean).length} lines</span>}
+            </button>
+            {open && <div className="doc-sec-body">{s.body ? <Markdown text={s.body} /> : <p className="muted">Empty section.</p>}</div>}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Status in words; version numbers stay inside History. */
 function docState(headNumber?: number | null, approvedNumber?: number | null) {
   if (!approvedNumber) return 'draft';
@@ -166,6 +238,7 @@ function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; pi
   // D4: show changes since the last approved version (default on whenever the draft is newer than the approval).
   const canCompare = !!approved && !headApproved && approved.content != null && head.content != null;
   const [showChanges, setShowChanges] = useState(true);
+  const [sectioned, setSectioned] = useState(true);
   const [undoing, setUndoing] = useState<string | null>(null);
   const undo = async (h: Hunk) => {
     if (!approved?.content || head.content == null) return;
@@ -225,7 +298,19 @@ function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; pi
         </Menu>
       </div>
       {viewing === 'approved' && mode === 'read' && <p className="hint doc-note">Showing approved version {approved?.number}. <LinkButton size="sm" onClick={() => setViewing('head')}>Show latest draft</LinkButton></p>}
-      {mode === 'read' && viewing === 'head' && canCompare && (
+      {mode === 'read' && (viewing === 'approved' || !canCompare || !showChanges) && splitDocSections(shown.content ?? '').sections.length >= 2 && (
+        <div className="doc-view-switch">
+          {canCompare && viewing === 'head' && (
+            <Segmented label="Document view" value={showChanges ? 'changes' : 'full'} onChange={v => setShowChanges(v === 'changes')} options={[
+              { value: 'changes', label: `Changes since v${approved!.number}` }, { value: 'full', label: 'Full' },
+            ]} />
+          )}
+          <Segmented label="Reading layout" value={sectioned ? 'sections' : 'continuous'} onChange={v => setSectioned(v === 'sections')} options={[
+            { value: 'sections', label: 'Sections' }, { value: 'continuous', label: 'Continuous' },
+          ]} />
+        </div>
+      )}
+      {mode === 'read' && viewing === 'head' && canCompare && showChanges && (
         <div className="doc-view-switch">
           <Segmented label="Document view" value={showChanges ? 'changes' : 'full'} onChange={v => setShowChanges(v === 'changes')} options={[
             { value: 'changes', label: `Changes since v${approved!.number}` }, { value: 'full', label: 'Full' },
@@ -244,7 +329,11 @@ function DocumentView({ detail, picker, onNewDocument }: { detail: DocDetail; pi
         <div className="doc-content doc-prose">
           {canCompare && showChanges && viewing === 'head'
             ? <ChangesView approved={approved!.content!} head={head.content!} onUndo={h => void undo(h)} busyHunk={undoing} />
-            : shown.content?.trim() ? <Markdown text={shown.content} /> : <p className="muted">This document is empty. Choose Edit to start writing.</p>}
+            : shown.content?.trim()
+              ? (sectioned && splitDocSections(shown.content).sections.length >= 2
+                ? <DocSectionsView content={shown.content} />
+                : <Markdown text={shown.content} />)
+              : <p className="muted">This document is empty. Choose Edit to start writing.</p>}
         </div>
       )}
       {mode === 'edit' && <DocEditor detail={detail} onDone={() => setMode('read')} />}

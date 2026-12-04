@@ -5,7 +5,7 @@
 // Nothing here infers a topic change or reads a model's prose.
 import { nowIso } from '../db/index.ts';
 import type { Effort, ProviderId } from '../providers/types.ts';
-import { type ChapterState, type Discussion, type Group, type GroupStage, type Participant, type Store, GROUP_STAGES } from './store.ts';
+import { type ChapterState, type Discussion, type Group, type GroupStage, type Participant, type ResponseStyle, type Store, GROUP_STAGES } from './store.ts';
 import type { Artifacts } from './artifacts.ts';
 import type { Knowledge } from './knowledge.ts';
 import type { AppTool } from './tools.ts';
@@ -84,7 +84,7 @@ export interface RoomsDeps {
   /** Settings → Defaults → Discussions: which provider each default room role starts with. */
   roleProviders?: () => { pm: ProviderId; techLead: ProviderId };
   /** Settings → Defaults → Discussions (copied into a new room). */
-  groupDefaults?: () => { mode?: 'manual' | 'auto' | 'settle'; autoLimit?: number; settleCeiling?: number; maxToolRounds?: number };
+  groupDefaults?: () => { mode?: 'manual' | 'auto' | 'settle'; autoLimit?: number; settleCeiling?: number; maxToolRounds?: number; responseStyle?: ResponseStyle };
   /** Ask the room's lead for the chapter's title and summary (the engine runs one 'chapter' turn). */
   requestSummary: (discussionId: string, leadId: string) => void;
   /** End a chapter's native sessions and mark it ended. */
@@ -154,7 +154,7 @@ export class Rooms {
         : [tl(ENGINEERING_TL_PROMPT), pm];
     return store.tx(() => {
       const g = store.createGroup({ projectId, name: ROOM_INFO[stage].name, stage, defaultMode: def.mode, autoLimit: def.autoLimit,
-        settleCeiling: def.settleCeiling, maxToolRounds: def.maxToolRounds });
+        settleCeiling: def.settleCeiling, maxToolRounds: def.maxToolRounds, responseStyle: def.responseStyle });
       const added = people.filter((x): x is NonNullable<typeof x> => !!x).map(x => store.addParticipant({ groupId: g.id, ...x }));
       if (added[0]) store.updateGroup(g.id, { synthesizerId: added[0].id });
       store.markRoom(g.id);

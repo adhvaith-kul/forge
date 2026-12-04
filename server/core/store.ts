@@ -22,6 +22,9 @@ export const MAX_TOOL_ROUNDS_RANGE = [1, 500] as const;
  */
 export const GROUP_STAGES = ['define', 'design', 'plan'] as const;
 export type GroupStage = typeof GROUP_STAGES[number];
+export const RESPONSE_STYLES = ['concise', 'balanced', 'detailed'] as const;
+export type ResponseStyle = typeof RESPONSE_STYLES[number];
+export const DEFAULT_RESPONSE_STYLE: ResponseStyle = 'balanced';
 
 export interface Group {
   id: string; projectId: string; name: string; instructions: string;
@@ -34,6 +37,7 @@ export interface Group {
   defaultRoute: string; defaultMode: Mode; autoLimit: number; settleCeiling: number; approveEach: boolean;
   /** Owner setting: tool-call rounds one reply may make (GPT and OpenRouter; Claude Code runs its own loop). */
   maxToolRounds: number;
+  responseStyle: ResponseStyle;
   synthesizerId: string | null; createdAt: string; lastActivityAt: string;
 }
 export interface Participant {
@@ -134,6 +138,7 @@ const mapGroup = (r: Row): Group => ({
   archivedAt: r.archived_at ?? null, isRoom: !!r.is_room, defaultRoute: r.default_route,
   defaultMode: r.default_mode, autoLimit: r.auto_limit, settleCeiling: r.settle_ceiling, approveEach: !!r.approve_each,
   maxToolRounds: r.max_tool_rounds ?? 40,
+  responseStyle: (RESPONSE_STYLES as readonly string[]).includes(r.response_style) ? r.response_style : DEFAULT_RESPONSE_STYLE,
   synthesizerId: r.synthesizer_id, createdAt: r.created_at, lastActivityAt: r.last_activity_at,
 });
 const mapParticipant = (r: Row): Participant => ({
@@ -218,13 +223,13 @@ export class Store {
 
   // ---------- groups ----------
   createGroup(g: { projectId: string; name: string; instructions?: string; defaultRoute?: string; defaultMode?: Mode;
-    autoLimit?: number; settleCeiling?: number; approveEach?: boolean; maxToolRounds?: number; stage?: GroupStage }): Group {
+    autoLimit?: number; settleCeiling?: number; approveEach?: boolean; maxToolRounds?: number; responseStyle?: ResponseStyle; stage?: GroupStage }): Group {
     const id = newId('g_'); const now = nowIso();
     if (g.stage !== undefined && !(GROUP_STAGES as readonly string[]).includes(g.stage)) throw new Error(`stage must be one of ${GROUP_STAGES.join(', ')}`);
     this.db.prepare(`INSERT INTO groups (id, project_id, name, instructions, stage, default_route, default_mode, auto_limit,
-      settle_ceiling, approve_each, max_tool_rounds, created_at, last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      settle_ceiling, approve_each, max_tool_rounds, response_style, created_at, last_activity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, g.projectId, g.name, g.instructions ?? '', g.stage ?? 'define', g.defaultRoute ?? 'last', g.defaultMode ?? 'manual',
-        g.autoLimit ?? 4, g.settleCeiling ?? 12, g.approveEach ? 1 : 0, g.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS, now, now);
+        g.autoLimit ?? 4, g.settleCeiling ?? 12, g.approveEach ? 1 : 0, g.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS, g.responseStyle ?? DEFAULT_RESPONSE_STYLE, now, now);
     return this.group(id)!;
   }
   group(id: string) { const r = this.db.prepare('SELECT * FROM groups WHERE id=?').get(id); return r ? mapGroup(r) : undefined; }
@@ -238,9 +243,9 @@ export class Store {
     const cur = this.group(id); if (!cur) throw new Error('group not found');
     const n = merge(cur, patch);
     this.db.prepare(`UPDATE groups SET name=?, instructions=?, default_route=?, default_mode=?, auto_limit=?, settle_ceiling=?,
-      approve_each=?, max_tool_rounds=?, synthesizer_id=? WHERE id=?`)
+      approve_each=?, max_tool_rounds=?, response_style=?, synthesizer_id=? WHERE id=?`)
       .run(n.name, n.instructions, n.defaultRoute, n.defaultMode, n.autoLimit, n.settleCeiling, n.approveEach ? 1 : 0, n.maxToolRounds,
-        n.synthesizerId, id);
+        n.responseStyle, n.synthesizerId, id);
     return this.group(id)!;
   }
   touchGroup(id: string) { this.db.prepare('UPDATE groups SET last_activity_at=? WHERE id=?').run(nowIso(), id); }

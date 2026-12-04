@@ -1,7 +1,7 @@
 // JSON API routes. Thin: validation + delegation to Store / Engine.
 import { HttpError, Router, type Ctx } from './server.ts';
 import type { Engine } from '../core/engine.ts';
-import { MAX_TOOL_ROUNDS_RANGE, type Store, type Mode } from '../core/store.ts';
+import { MAX_TOOL_ROUNDS_RANGE, RESPONSE_STYLES, type Store, type Mode, type ResponseStyle } from '../core/store.ts';
 import type { Effort, ModelCatalog, ProviderAdapter, ProviderId } from '../providers/types.ts';
 
 export interface SignInCapable {
@@ -19,7 +19,7 @@ export interface ApiDeps {
   /** Extra routes registered by later milestones (artifacts, knowledge, sources...). */
   extend?: (r: Router) => void;
   /** App-wide defaults copied into a new group when its request leaves them out (Settings → Defaults). */
-  groupDefaults?: () => { mode: Mode; autoLimit: number; settleCeiling: number; maxToolRounds?: number };
+  groupDefaults?: () => { mode: Mode; autoLimit: number; settleCeiling: number; maxToolRounds?: number; responseStyle?: ResponseStyle };
   /** Called after the owner creates a project, to copy the app-wide Work defaults into it. Returns notes for the owner. */
   onProjectCreated?: (projectId: string) => Promise<string[]> | string[];
   /** Adds reported facts to a provider's model list (e.g. Codex default efforts for ChatGPT models). */
@@ -130,6 +130,7 @@ export function buildApi(deps: ApiDeps): Router {
         defaultMode: oneOf(body.defaultMode, MODES, 'defaultMode') ?? defaults?.mode, autoLimit: int(body.autoLimit, 'autoLimit') ?? defaults?.autoLimit,
         settleCeiling: int(body.settleCeiling, 'settleCeiling') ?? defaults?.settleCeiling, defaultRoute: str(body.defaultRoute, 'defaultRoute', { optional: true }),
         maxToolRounds: toolRounds(body.maxToolRounds) ?? defaults?.maxToolRounds,
+        responseStyle: oneOf(body.responseStyle, RESPONSE_STYLES, 'responseStyle') ?? defaults?.responseStyle,
       });
       for (const p of participants) addParticipant(g.id, p);
       store.createDiscussion({ groupId: g.id, topic: str(body.topic, 'topic', { optional: true, allowEmpty: true }) ?? '' });
@@ -150,6 +151,7 @@ export function buildApi(deps: ApiDeps): Router {
       settleCeiling: int(body.settleCeiling, 'settleCeiling'), defaultRoute: str(body.defaultRoute, 'defaultRoute', { optional: true }),
       synthesizerId: body.synthesizerId, approveEach: typeof body.approveEach === 'boolean' ? body.approveEach : undefined,
       maxToolRounds: toolRounds(body.maxToolRounds),
+      responseStyle: oneOf(body.responseStyle, RESPONSE_STYLES, 'responseStyle'),
     } as never);
     return groupView(params.id);
   });

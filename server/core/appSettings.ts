@@ -2,7 +2,7 @@
 // new projects. Every value is validated against explicit lists and ranges; every change is logged with its
 // before/after values. Defaults are copied at creation only: existing groups and projects never change with them.
 import { json, nowIso, tx, type Db } from '../db/index.ts';
-import { DEFAULT_MAX_TOOL_ROUNDS, MAX_TOOL_ROUNDS_RANGE, type Mode } from './store.ts';
+import { DEFAULT_MAX_TOOL_ROUNDS, DEFAULT_RESPONSE_STYLE, MAX_TOOL_ROUNDS_RANGE, RESPONSE_STYLES, type Mode, type ResponseStyle } from './store.ts';
 import { applyOrchPatch, DEFAULT_SETTINGS as ORCH_DEFAULTS, SettingsError, type OrchSettings } from '../orchestrator/settings.ts';
 import { checkCtoChoice, CtoError, DEFAULT_CTO_EFFORT, DEFAULT_CTO_MODEL } from '../orchestrator/cto/memory.ts';
 
@@ -59,13 +59,15 @@ export interface DiscussionDefaults {
   settleCeiling: number;
   /** Tool-call rounds per reply for new groups (GPT and OpenRouter). */
   maxToolRounds: number;
+  /** Preferred verbosity/structure for chat replies and living documents in new rooms. */
+  responseStyle: ResponseStyle;
   /** Model (and effort) a new participant on each provider starts with. Missing: the owner chooses each time. */
   models: Partial<Record<typeof MODEL_PROVIDERS[number], ModelChoice>>;
   /** Which provider each default room role (PM, Tech Lead) uses when a new room is created. */
   roleProviders: RoomRoleProviders;
 }
 export const DEFAULT_DISCUSSIONS: DiscussionDefaults = {
-  template: 'product', mode: 'manual', autoLimit: 4, settleCeiling: 12, maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS, models: {},
+  template: 'product', mode: 'manual', autoLimit: 4, settleCeiling: 12, maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS, responseStyle: DEFAULT_RESPONSE_STYLE, models: {},
   roleProviders: { ...DEFAULT_ROOM_PROVIDERS },
 };
 
@@ -128,6 +130,7 @@ export function applyDiscussionPatch(before: DiscussionDefaults, patch: Record<s
   if (patch.autoLimit !== undefined) d.autoLimit = intIn(patch.autoLimit, 'autoLimit', 0, 50);
   if (patch.settleCeiling !== undefined) d.settleCeiling = intIn(patch.settleCeiling, 'settleCeiling', 1, 100);
   if (patch.maxToolRounds !== undefined) d.maxToolRounds = intIn(patch.maxToolRounds, 'maxToolRounds', MAX_TOOL_ROUNDS_RANGE[0], MAX_TOOL_ROUNDS_RANGE[1]);
+  if (patch.responseStyle !== undefined) d.responseStyle = oneOf(patch.responseStyle, RESPONSE_STYLES, 'responseStyle');
   if (patch.models !== undefined) {
     if (!isObj(patch.models)) throw new AppSettingsError('models must be an object keyed by provider.');
     for (const [provider, choice] of Object.entries(patch.models)) {

@@ -1,5 +1,6 @@
 // Mirrors of the server's JSON shapes (server/core/store.ts, server/providers/types.ts).
 export type Mode = 'manual' | 'auto' | 'settle';
+export type ResponseStyle = 'concise' | 'balanced' | 'detailed';
 export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type ProviderId = 'chatgpt' | 'claude-cli' | 'openrouter' | 'gemini' | 'fake';
 
@@ -24,6 +25,7 @@ export interface Group {
   autoLimit: number; settleCeiling: number; approveEach: boolean; synthesizerId: string | null; createdAt: string; lastActivityAt: string;
   /** Tool-call rounds one reply may make (owner setting, 1–500). */
   maxToolRounds: number;
+  responseStyle?: ResponseStyle;
 }
 export interface Participant {
   id: string; groupId: string; name: string; handle: string; provider: ProviderId; model: string; effort: Effort | null;
@@ -450,6 +452,7 @@ export interface CtoView {
 export type DefaultsProvider = 'chatgpt' | 'claude-cli' | 'openrouter' | 'gemini';
 export interface DiscussionDefaults {
   template: 'product' | 'critical' | 'blank'; mode: Mode; autoLimit: number; settleCeiling: number; maxToolRounds: number;
+  responseStyle?: ResponseStyle;
   models: Partial<Record<DefaultsProvider, { model: string; effort: Effort | null }>>;
   roleProviders?: { pm: DefaultsProvider; techLead: DefaultsProvider };
 }
