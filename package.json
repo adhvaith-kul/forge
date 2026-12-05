@@ -29,6 +29,7 @@
     "#build/*": "./packages/build/src/*.ts"
   },
   "scripts": {
+    "postinstall": "node scripts/link-chassis.mjs",
     "start": "node apps/server/src/cli.ts",
     "dev": "node --watch apps/server/src/cli.ts",
     "dev:demo": "AL_DEMO=1 AL_FAKE_LIVE=1 node apps/server/src/cli.ts",
@@ -41,7 +42,6 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.0",
     "@base-ui/react": "^1.9.0",
-    "@chassis/chat": "file:../chassis/packages/chat",
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@hono/node-server": "^1.19.11",
