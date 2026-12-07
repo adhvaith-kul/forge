@@ -450,7 +450,8 @@ test('Inbox retry / rework re-run the worker with check errors or reviewer findi
   const repo = await gitRepo('al-retry-');
   try {
     const { store, context } = setup();
-    const rec = recordingRuntime();
+    // Every run changes a file: a run that changes none stops before its checks.
+    const rec = recordingRuntime({ worker: async (req) => fs.appendFileSync(path.join(req.cwd!, 'index.js'), '// more\n') });
     const build = new BuildOrchestrator({ store, runtime: rec.runtime, context });
     const marker = path.join(repo, 'ok.flag');
     const project = store.createProject({

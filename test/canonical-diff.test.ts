@@ -534,7 +534,9 @@ test('a run whose worker changed nothing still has a pair, and says that nothing
     assert.deepEqual([f.task().baseSha, f.task().headSha, f.task().changedFiles], [f.wt.baseSha, f.wt.baseSha, []]);
     const empty = await f.diff();
     assert.deepEqual([empty.files, empty.truncated, empty.commentable], [[], false, true]);
-    assert.match(first.review, /changed nothing/);
+    // Nothing between the pair: the run stops there, with nothing reviewed.
+    assert.equal(first.review, undefined);
+    assert.deepEqual([f.task().status, f.task().blockedReason], ['blocked', 'Worker completed without making any file changes']);
 
     f.state.worker = (req) => fs.writeFileSync(path.join(req.cwd!, 'a.txt'), 'one\n');
     await f.run();
