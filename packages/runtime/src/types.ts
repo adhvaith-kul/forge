@@ -91,6 +91,11 @@ export interface RuntimeTurnRequest {
   mcpServerUrl?: string;
   mcpBearerToken?: string;
   /**
+   * Tier 2: further MCP servers the agent starts over stdio for this turn (ACP `McpServerStdio`), beside the
+   * `assembly-line` one. Owned runtimes ignore them.
+   */
+  extraMcpServers?: Array<{ name: string; command: string; args: string[]; env?: Array<{ name: string; value: string }> }>;
+  /**
    * What a Tier 2 agent may do in `cwd`. Defaults to `'read_only'` (safe): file mutations and command
    * execution permission requests are rejected. Only Build workers in an isolated worktree get
    * `'workspace_write'`.
