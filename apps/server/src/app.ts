@@ -28,7 +28,7 @@ import {
   type ServerEvent,
   type Task,
 } from '#shared';
-import { ATTACHMENT_DRAIN_MS, openDatabase, Store } from '#store';
+import { ATTACHMENT_DRAIN_MS, defaultSecretsDir, isSecretName, openDatabase, SecretStore, Store } from '#store';
 import { StudioService } from '#studio';
 import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, sendClaiming, trackMessageArrival, type AttachmentLimits } from './attachment-routes.ts';
 import { seedDemoData } from './demo.ts';
@@ -148,6 +148,12 @@ export interface CreateAppOptions {
    * seconds (see `LockRetry`). Default `ATTACHMENT_LOCK_RETRY_MS`; shorter in tests.
    */
   attachmentLockRetryMs?: number;
+  /**
+   * Where API keys are kept, one `0600` file each in a `0700` folder. Default: beside the database file as
+   * `<file>.secrets` (e.g. `assembly-line.sqlite.secrets/`); for an in-memory database a temporary directory that
+   * `dispose()` removes. Keys are never written to the database.
+   */
+  secretsDir?: string;
 }
 
 /** How often a server that started while another held the attachments folder tries to take its lock (see `LockRetry`). */
@@ -162,6 +168,32 @@ export function defaultAttachmentsDir(dbPath: string | undefined): string | null
   // The whole file name, so `state.sqlite` and `state.db` never share a folder. The earlier `<stem>-attachments` name
   // existed only on the unreleased attachments branch: no folder of that name is moved here.
   return path.join(path.dirname(dbPath), `${path.basename(dbPath)}.attachments`);
+}
+
+/** The `settings` key API keys were kept under, in the database, before they moved to the secrets folder. */
+const LEGACY_API_KEYS_SETTING = 'api_keys';
+const NO_ROW = Symbol('no settings row');
+
+/**
+ * Moves API keys an earlier version kept in the database into the secrets folder, then removes them from the database.
+ * A key already in the folder is not replaced. The database row is removed only once every key in it is safe in the
+ * folder (or cannot be kept: a name the folder refuses is reported, without its value, and dropped with the row).
+ */
+function migrateLegacyApiKeys(store: Store, secrets: SecretStore): void {
+  const legacy = store.getSetting<unknown>(LEGACY_API_KEYS_SETTING, NO_ROW);
+  if (legacy === NO_ROW) return;
+  if (typeof legacy === 'object' && legacy !== null && !Array.isArray(legacy)) {
+    const held = new Set(secrets.listNames());
+    for (const [name, value] of Object.entries(legacy as Record<string, unknown>)) {
+      if (typeof value !== 'string' || value.trim() === '') continue;
+      if (!isSecretName(name)) {
+        console.error(`An API key named ${JSON.stringify(name)} was not moved to the secrets folder: the name is not valid.`);
+        continue;
+      }
+      if (!held.has(name)) secrets.set(name, value.trim());
+    }
+  }
+  store.deleteSetting(LEGACY_API_KEYS_SETTING);
 }
 
 /**
@@ -192,6 +224,10 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   const tempAttachmentsDir = opts.attachmentsDir === undefined && besideDb === null ? fs.mkdtempSync(path.join(os.tmpdir(), 'al-attachments-')) : null;
   if (tempAttachmentsDir !== null) undo.push(() => fs.rmSync(tempAttachmentsDir, { recursive: true, force: true }));
   const attachmentsDir = opts.attachmentsDir ?? besideDb ?? tempAttachmentsDir!;
+  const besideDbSecrets = defaultSecretsDir(opts.dbPath);
+  const tempSecretsDir = opts.secretsDir === undefined && besideDbSecrets === null ? fs.mkdtempSync(path.join(os.tmpdir(), 'al-secrets-')) : null;
+  if (tempSecretsDir !== null) undo.push(() => fs.rmSync(tempSecretsDir, { recursive: true, force: true }));
+  const secrets = new SecretStore(opts.secretsDir ?? besideDbSecrets ?? tempSecretsDir!);
   const store = new Store(db, { attachmentsDir, attachmentsLockRetry: { everyMs: opts.attachmentLockRetryMs ?? ATTACHMENT_LOCK_RETRY_MS } });
   // Gives up the folder's lock and cancels its retry timer.
   undo.push(() => store.attachments.release());
@@ -224,8 +260,9 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
     }
   };
 
-  const getApiKeys = (): Partial<Record<string, string>> =>
-    store.getSetting<Partial<Record<string, string>>>('api_keys', {});
+  migrateLegacyApiKeys(store, secrets);
+
+  const getApiKeys = (): Partial<Record<string, string>> => secrets.getAll();
 
   // Per-turn MCP tokens for Tier 2 ACP CLIs; the URL is finalized once `listen()` knows the real port.
   const mcpRegistry = new McpSessionRegistry();
@@ -406,25 +443,27 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   });
 
   app.get('/api/settings/api-keys', (c) => {
-    const keys = getApiKeys();
-    const configured: Record<string, boolean> = {};
-    for (const [k, v] of Object.entries(keys)) {
-      configured[k] = Boolean(v && v.trim().length > 0);
-    }
-    return c.json({ configured });
+    return c.json({ configured: Object.fromEntries(Object.entries(getApiKeys()).map(([k, v]) => [k, Boolean(v && v.trim().length > 0)])) });
   });
 
   app.put('/api/settings/api-keys', async (c) => {
-    const body = (await c.req.json()) as Record<string, string | null>;
-    const current = { ...getApiKeys() };
-    for (const [k, v] of Object.entries(body)) {
-      if (v === null || v === '') delete current[k];
-      else if (typeof v === 'string') current[k] = v.trim();
+    const body: unknown = await c.req.json();
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      return c.json({ error: 'Send an object of key names to values.', code: 'INVALID_INPUT' }, 400);
     }
-    store.setSetting('api_keys', current);
-    const configured: Record<string, boolean> = {};
-    for (const [k, v] of Object.entries(current)) configured[k] = Boolean(v);
-    return c.json({ configured });
+    const changes = Object.entries(body as Record<string, unknown>);
+    // Everything is checked before anything is written.
+    for (const [k, v] of changes) {
+      if (!isSecretName(k)) return c.json({ error: `"${k}" is not a valid key name.`, code: 'INVALID_INPUT' }, 400);
+      if (v !== null && typeof v !== 'string') return c.json({ error: `The value of "${k}" must be a string or null.`, code: 'INVALID_INPUT' }, 400);
+      if (typeof v === 'string' && v.includes('\0')) return c.json({ error: `The value of "${k}" is not valid.`, code: 'INVALID_INPUT' }, 400);
+    }
+    for (const [k, v] of changes) {
+      const value = typeof v === 'string' ? v.trim() : '';
+      if (value === '') secrets.delete(k);
+      else secrets.set(k, value);
+    }
+    return c.json({ configured: Object.fromEntries(secrets.listNames().map((name) => [name, true])) });
   });
 
   // -------------------------------------------------------------------------
@@ -873,6 +912,7 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
         store.attachments.release();
         if (tempAttachmentsDir !== null) fs.rmSync(tempAttachmentsDir, { recursive: true, force: true });
       };
+      if (tempSecretsDir !== null) fs.rmSync(tempSecretsDir, { recursive: true, force: true });
       let attachmentsReleased: Promise<void>;
       if (store.attachments.idleNow) {
         releaseAttachments();
