@@ -23,7 +23,8 @@ const allowedHosts = list(process.env.AL_ALLOWED_HOSTS);
 // Comma-separated extra origins (http://name:port) whose pages may call this server.
 const allowedOrigins = list(process.env.AL_ALLOWED_ORIGINS);
 
-const instance = createApp({ dbPath, demo, allowedHosts, allowedOrigins });
+// `dataDir`: pinned ACP adapters installed from Settings go to `<dataDir>/tools/<agentId>/<version>/`.
+const instance = createApp({ dbPath, demo, allowedHosts, allowedOrigins, dataDir: defaultDataDir });
 const running = instance.listen(port, host);
 
 console.log(`Assembly Line v2 running at http://${host}:${port}/`);

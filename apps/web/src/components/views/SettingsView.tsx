@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Check, CircleAlert, GitBranch } from 'lucide-react';
+import { Check, CircleAlert, GitBranch, RefreshCw } from 'lucide-react';
 import type { Project, ProjectObservabilitySummary, ProviderStatus } from '#shared';
 import { api } from '../../api.ts';
 import { notifyProjectDeleted } from '../../shell/projectDeleted.ts';
-import { FamilyIcon, familyOfProvider } from '../BrandIcons.tsx';
 import { BaseBranchSettings } from '../BaseBranchSettings.tsx';
+import { ApiProviderList, ProviderCards } from '../providers/ProviderCards.tsx';
+import { splitProviders } from '../providers/providerReadiness.ts';
 import { PreviewSettings } from '../PreviewSettings.tsx';
 import { RoleSettings } from '../RoleSettings.tsx';
 import { Modal, ModalFooter } from '../Modal.tsx';
@@ -43,7 +44,7 @@ export function SettingsView({
     try {
       await api.saveApiKeys(keys);
       setKeys({});
-      setNotice({ ok: true, text: 'Saved locally in SQLite. Keys never leave this machine.' });
+      setNotice({ ok: true, text: 'Saved locally on this machine. Keys never leave it.' });
       onRefresh();
     } catch (e) {
       setNotice({ ok: false, text: (e as Error).message });
@@ -60,7 +61,8 @@ export function SettingsView({
         { label: 'Tokens pruned', value: observability.prunedTokensTotal.toLocaleString() },
       ]
     : [];
-  const readyCount = providers.filter((p) => p.available).length;
+  const { subscriptions, apiKeys: apiProviders } = splitProviders(providers);
+  const readyCount = subscriptions.filter((p) => p.available).length;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -102,40 +104,32 @@ export function SettingsView({
           {project && <PreviewSettings key={`preview:${project.id}`} project={project} onRefresh={onRefresh} />}
 
           <SettingsSection
-            title="Agent runtimes"
-            description={`Detected on this machine at startup · ${readyCount} of ${providers.length} ready.`}
+            title="Subscriptions"
+            description={`Preferred: the vendors’ official CLIs, signed in with your own plan. ${readyCount} of ${subscriptions.length} ready.`}
             aside={
-              <Badge tone={github.available ? 'approved' : 'draft'} title={github.reason}>
-                <GitBranch />
-                gh {github.available ? 'authenticated' : 'not signed in'}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Badge tone={github.available ? 'approved' : 'draft'} title={github.reason}>
+                  <GitBranch />
+                  gh {github.available ? 'authenticated' : 'not signed in'}
+                </Badge>
+                <Button size="sm" variant="ghost" onClick={onRefresh} aria-label="Check providers again">
+                  <RefreshCw />
+                  Refresh
+                </Button>
+              </div>
             }
           >
-            <ul className="divide-y divide-[var(--line)] overflow-hidden rounded-lg border border-[var(--line)]">
-              {providers.map((p) => (
-                <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <FamilyIcon family={familyOfProvider(p.id) ?? p.family} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 font-medium text-[var(--ink)]">
-                        {p.label}
-                        <span className="font-mono text-[10.5px] font-normal text-[var(--ink-3)]">
-                          {p.tier === 'owned' ? 'API · Full Control' : 'CLI · Handoff Control'}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--ink-3)]">{p.binaryPath || p.reason || p.defaultModel}</div>
-                    </div>
-                  </div>
-                  <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px]" style={{ color: p.available ? 'var(--approved)' : 'var(--ink-3)' }}>
-                    <span aria-hidden className="size-1.5 rounded-full" style={{ background: p.available ? 'var(--approved)' : 'var(--line-strong)' }} />
-                    {p.available ? 'Ready' : 'Unavailable'}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <ProviderCards providers={subscriptions} onRefresh={onRefresh} />
+            <p className="mt-2 text-[11px] leading-relaxed text-[var(--ink-3)]">
+              Sign-in runs each vendor’s own CLI. Assembly Line never reads or stores their credentials.
+            </p>
           </SettingsSection>
 
-          <SettingsSection title="API keys" description="Optional. Enables surgical context pruning through API · Full Control loops.">
+          <SettingsSection
+            title="API keys"
+            description="Optional. Enables surgical context pruning through API · Full Control loops. Keys are stored in a local file on this machine and never leave it."
+          >
+            <ApiProviderList providers={apiProviders} />
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {API_KEY_FIELDS.map(({ id, label }) => (
                 <Input

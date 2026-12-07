@@ -11,7 +11,7 @@ import { BlueprintWriter } from '#blueprint';
 import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type MergeLimits, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
 import { GitHubClient, inspectRepo, type RepoInspection } from '#git';
-import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
+import { DefaultRuntimeRegistry, createProviderSetup, setManagedToolsDir, type ProviderSetup, type RuntimeRegistry } from '#runtime';
 import {
   BlueprintKindSchema,
   InitiativePatchInputSchema,
@@ -25,6 +25,9 @@ import {
   StudioMessageInputSchema,
   TaskTrackSchema,
   type ProjectSettings,
+  type ProviderAuthState,
+  type ProviderInstallState,
+  type ProviderKind,
   type ServerEvent,
   type Task,
 } from '#shared';
@@ -33,6 +36,7 @@ import { StudioService } from '#studio';
 import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, sendClaiming, trackMessageArrival, type AttachmentLimits } from './attachment-routes.ts';
 import { seedDemoData } from './demo.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
+import { mountProviderRoutes } from './provider-routes.ts';
 import { mountSideChatRoutes } from './side-chat-routes.ts';
 import { readTaskDiff } from './task-diff.ts';
 import { assertProjectSettings, mountTaskRoutes, optionalJson, statusOfInvariant, type TaskRoutesDeps } from './task-routes.ts';
@@ -148,6 +152,18 @@ export interface CreateAppOptions {
    * seconds (see `LockRetry`). Default `ATTACHMENT_LOCK_RETRY_MS`; shorter in tests.
    */
   attachmentLockRetryMs?: number;
+  /**
+   * The app's data folder. Pinned ACP adapters installed from Settings go to `<dataDir>/tools/<agentId>/<version>/`;
+   * without one, none are installed or used (the pinned npx fallback still is).
+   */
+  dataDir?: string;
+  /** Provider sign-in and install, replaceable in tests (default: the official CLIs). */
+  providerSetup?: (callbacks: {
+    toolsDir: string | null;
+    onAuth: (state: ProviderAuthState) => void;
+    onInstall: (state: ProviderInstallState) => void;
+    onChanged: (provider: ProviderKind) => void;
+  }) => ProviderSetup;
 }
 
 /** How often a server that started while another held the attachments folder tries to take its lock (see `LockRetry`). */
@@ -226,6 +242,18 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
 
   const getApiKeys = (): Partial<Record<string, string>> =>
     store.getSetting<Partial<Record<string, string>>>('api_keys', {});
+
+  // Provider sign-in and confirmed installs. Pinned adapters live under `<dataDir>/tools`.
+  const toolsDir = opts.dataDir ? path.join(opts.dataDir, 'tools') : null;
+  setManagedToolsDir(toolsDir);
+  const providerCallbacks = {
+    toolsDir,
+    onAuth: (state: ProviderAuthState) => broadcast({ type: 'provider.auth', projectId: '', provider: state.provider, state }),
+    onInstall: (state: ProviderInstallState) => broadcast({ type: 'provider.install', projectId: '', provider: state.provider, state }),
+    onChanged: (provider: ProviderKind) => broadcast({ type: 'provider.updated', projectId: '', provider }),
+  };
+  const providerSetup = opts.providerSetup ? opts.providerSetup(providerCallbacks) : createProviderSetup(providerCallbacks);
+  undo.push(() => providerSetup.dispose());
 
   // Per-turn MCP tokens for Tier 2 ACP CLIs; the URL is finalized once `listen()` knows the real port.
   const mcpRegistry = new McpSessionRegistry();
@@ -393,6 +421,7 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   mountTaskRoutes(app, { store, build, previews, broadcast, editors: opts.editors });
   mountSideChatRoutes(app, { store, studio, afterDelete: sweepAttachments });
   mountAttachmentRoutes(app, { store, limits: attachmentLimits });
+  mountProviderRoutes(app, { setup: providerSetup });
 
   // -------------------------------------------------------------------------
   // Health, Providers & Settings
@@ -868,6 +897,7 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
      */
     dispose(): Promise<void> {
       clearInterval(attachmentSweeper);
+      providerSetup.dispose();
       store.attachments.stopAccepting();
       const releaseAttachments = () => {
         store.attachments.release();

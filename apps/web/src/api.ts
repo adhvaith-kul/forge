@@ -20,6 +20,10 @@ import type {
   Project,
   ProjectObservabilitySummary,
   ProjectSettings,
+  ProviderAuthState,
+  ProviderInstallState,
+  ProviderInstallTarget,
+  ProviderKind,
   ProviderStatus,
   ReviewComment,
   ReviewCommentInput,
@@ -80,6 +84,15 @@ export type ProjectPatch = Partial<{
   githubRepo: string | null;
   settings: Partial<ProjectSettings>;
 }>;
+
+/** Mirrors `GET /api/providers/:id/auth`. */
+export interface ProviderSetupSnapshot {
+  auth: ProviderAuthState;
+  install: ProviderInstallState;
+  supportsAuth: boolean;
+  supportsLogout: boolean;
+  installCommands: { cli: string | null; adapter: string | null };
+}
 
 /** A request the server refused. `code` is the server's reason, when it gave one. */
 export class ApiError extends Error {
@@ -247,6 +260,36 @@ export function uploadAttachment(
 export const api = {
   providers: () =>
     request<{ providers: ProviderStatus[]; github: { available: boolean; reason?: string } }>('/api/providers'),
+
+  /** The provider's current sign-in flow and install, and what Settings can run for it. */
+  providerSetup: (id: ProviderKind) => request<ProviderSetupSnapshot>(`/api/providers/${encodeURIComponent(id)}/auth`),
+  /** Starts the vendor CLI's own sign-in; progress arrives as `provider.auth` events. */
+  startProviderAuth: (id: ProviderKind, method?: 'browser' | 'deviceCode') =>
+    request<{ auth: ProviderAuthState }>(`/api/providers/${encodeURIComponent(id)}/auth/start`, {
+      method: 'POST',
+      body: JSON.stringify(method ? { method } : {}),
+    }),
+  /** Passes the one-time code the vendor page shows to the CLI. */
+  respondProviderAuth: (id: ProviderKind, flowId: string, code: string) =>
+    request<{ auth: ProviderAuthState }>(`/api/providers/${encodeURIComponent(id)}/auth/respond`, {
+      method: 'POST',
+      body: JSON.stringify({ flowId, code }),
+    }),
+  cancelProviderAuth: (id: ProviderKind, flowId?: string) =>
+    request<{ auth: ProviderAuthState }>(`/api/providers/${encodeURIComponent(id)}/auth/cancel`, {
+      method: 'POST',
+      body: JSON.stringify(flowId ? { flowId } : {}),
+    }),
+  logoutProvider: (id: ProviderKind) =>
+    request<{ auth: ProviderAuthState }>(`/api/providers/${encodeURIComponent(id)}/auth/logout`, { method: 'POST' }),
+  /** Runs the install command the user confirmed (`confirmCommand` is always sent as `true` from the confirm dialog). */
+  installProvider: (id: ProviderKind, target: ProviderInstallTarget) =>
+    request<{ install: ProviderInstallState }>(`/api/providers/${encodeURIComponent(id)}/install`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmCommand: true, target }),
+    }),
+  cancelProviderInstall: (id: ProviderKind) =>
+    request<{ install: ProviderInstallState }>(`/api/providers/${encodeURIComponent(id)}/install/cancel`, { method: 'POST' }),
 
   getApiKeys: () => request<{ configured: Record<string, boolean> }>('/api/settings/api-keys'),
   saveApiKeys: (keys: Record<string, string | null>) =>
