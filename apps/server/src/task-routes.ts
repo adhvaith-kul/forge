@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { commitDiff, parsePreviewCommand, type BuildOrchestrator, type PreviewManager } from '#build';
+import { commitDiff, parsePreviewCommand, splitCommandSafe, type BuildOrchestrator, type PreviewManager } from '#build';
 import { excerptOf, existingTaskWorktree } from '#git';
 import {
   InvariantError,
@@ -94,8 +94,21 @@ export async function optionalJson(c: Context): Promise<unknown> {
 
 /** Settings are checked by their schema in the store; what only the server can check is checked here, before saving. */
 export function assertProjectSettings(settings: unknown): void {
-  const preview = (settings as { preview?: { command?: unknown } | null } | null | undefined)?.preview;
+  const given = settings as { preview?: { command?: unknown } | null; setupCommand?: unknown } | null | undefined;
+  const preview = given?.preview;
   if (typeof preview?.command === 'string' && preview.command.trim().length > 0) parsePreviewCommand(preview.command.trim());
+  const setup = given?.setupCommand;
+  if (setup !== undefined) {
+    if (typeof setup !== 'string') throw new InvariantError('SETUP_COMMAND', 'The worktree setup command must be text');
+    if (setup.length > 500) throw new InvariantError('SETUP_COMMAND', 'The worktree setup command is longer than 500 characters');
+    if (setup.trim().length > 0) {
+      try {
+        splitCommandSafe(setup.trim());
+      } catch (err) {
+        throw new InvariantError('SETUP_COMMAND', `Worktree setup command: ${(err as Error).message}`);
+      }
+    }
+  }
 }
 
 /** The recorded head the caller reviewed; null where the task has no recorded commit. */

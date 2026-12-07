@@ -1,18 +1,34 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/pullRequest/guide/GuideTour.tsx
 import { memo, useEffect, useEffectEvent, useMemo, useRef } from 'react';
-import { ArrowRight, Boxes, Database, FlaskConical, Layout, Plug, Settings2, type LucideIcon } from 'lucide-react';
-import type { Diffmap, Task } from '#shared';
+import {
+  Accessibility,
+  ArrowRight,
+  Boxes,
+  CircleHelp,
+  Database,
+  FileWarning,
+  FlaskConical,
+  History,
+  Layout,
+  Plug,
+  Scale,
+  Settings2,
+  ShieldAlert,
+  Sparkles,
+  type LucideIcon,
+} from 'lucide-react';
+import type { Diffmap, DiffmapAttention, DiffmapExcerpt, Task } from '#shared';
 import type { TaskDiff, TaskDiffFile } from '../../api.ts';
 import { reloadDiff, taskPages, useFold } from '../../pr/data.ts';
 import { fileNote, pathLabel, startsCollapsed } from '../../pr/diff.ts';
-import { hunksIn, parseFilePatch } from '../../pr/patch.ts';
+import { hunksIn, parseFilePatch, type ParsedPatch } from '../../pr/patch.ts';
 import type { Loaded } from '../../shell/keyedLoads.ts';
 import type { PrTarget, TaskPage } from '../../shell/taskPages.ts';
 import { FileIcon } from '../BrandIcons.tsx';
 import { DiffExcerpt } from '../diff/DiffExcerpt.tsx';
 import { DiffWorkers } from '../diff/DiffWorkers.tsx';
 import { isTextEntry, overlayOpen } from '../panel/SidePanel.tsx';
-import { Button, Kbd, cn, focusRing } from '../ui/index.ts';
+import { Badge, Button, Kbd, Notice, cn, focusRing, type Tone } from '../ui/index.ts';
 import { plural } from '../views/common.tsx';
 import { DiffCounts } from './DiffCounts.tsx';
 import { MermaidDiagram } from './MermaidDiagram.tsx';
@@ -30,6 +46,19 @@ const KIND: Record<Stop['kind'], { label: string; Icon: LucideIcon; color: strin
   test: { label: 'Test', Icon: FlaskConical, color: 'var(--approved)' },
   config: { label: 'Config', Icon: Settings2, color: 'var(--ink-3)' },
 };
+
+const ATTENTION: Record<DiffmapAttention['kind'], { label: string; Icon: LucideIcon; tone: Tone }> = {
+  risk: { label: 'Risk', Icon: ShieldAlert, tone: 'danger' },
+  contract: { label: 'Contract', Icon: FileWarning, tone: 'draft' },
+  tradeoff: { label: 'Tradeoff', Icon: Scale, tone: 'info' },
+  product: { label: 'Product', Icon: Sparkles, tone: 'merged' },
+  accessibility: { label: 'Accessibility', Icon: Accessibility, tone: 'cyan' },
+};
+
+/** The walkthrough was written for another commit than the task's head: the task changed after it. */
+function diffmapStale(diffmap: Diffmap, taskHead: string | null): boolean {
+  return Boolean(diffmap.headSha && taskHead && diffmap.headSha !== taskHead);
+}
 
 /** The change as a tour: the diagram, then its stops in order, each with the hunks it is about. */
 export default memo(DiffmapTab);
@@ -92,9 +121,21 @@ function DiffmapTab({
   }, [active]);
 
   if (!task.diffmap) return null;
+  const stale = diffmapStale(task.diffmap, task.headSha);
+  // Excerpt lines are of the walkthrough's commit: they are read from the loaded diff only when it is of that commit.
+  const excerptDiff = diff.value && (!task.diffmap.headSha || !diff.value.headSha || diff.value.headSha === task.diffmap.headSha) ? diff.value : null;
   return (
     <div ref={scrollRef} aria-keyshortcuts="J K" className="@container h-full overflow-y-auto">
       <div>
+        {stale && (
+          <Notice tone="draft" role="status" className="mx-6 mt-5">
+            <History className="mt-px" aria-hidden />
+            <span>
+              <span className="font-semibold">Stale walkthrough.</span> It was written for {task.diffmap.headSha!.slice(0, 7)}; the branch is now at{' '}
+              {task.headSha!.slice(0, 7)}. Its stops and excerpts may not match the current diff until the next run writes a new one.
+            </span>
+          </Notice>
+        )}
         <section aria-label="Diagram" className="border-b border-[var(--line)] px-6 py-8">
           <MermaidDiagram chart={task.diffmap.mermaidDiagram} />
         </section>
@@ -123,7 +164,23 @@ function DiffmapTab({
                   <span className="shrink-0 text-xs font-normal text-[var(--ink-3)]">{KIND[stop.kind].label}</span>
                 </h3>
                 <p className="mt-1 text-[13px] leading-relaxed text-[var(--ink-2)]">{stop.summary}</p>
+                {stop.attention && <AttentionNote attention={stop.attention} />}
                 {diff.error !== null && <LoadFailed className="mt-4" message={diff.error} onRetry={() => void reloadDiff(task.id)} />}
+                {(stop.excerpts ?? []).length > 0 && (
+                  <section aria-label="Lines to read" className="mt-4 space-y-3">
+                    {(stop.excerpts ?? []).map((ex, i) => (
+                      <ExcerptBlock
+                        key={`${ex.path}:${ex.side}:${ex.start}:${i}`}
+                        excerpt={ex}
+                        diff={excerptDiff}
+                        loading={diff.value === null && diff.error === null}
+                        hasCode={task.branch !== null}
+                        onGoTo={onGoTo}
+                      />
+                    ))}
+                  </section>
+                )}
+                {(stop.questions ?? []).length > 0 && <Questions questions={stop.questions!} />}
                 <ul className="mt-4 space-y-4">
                   {stop.files.map((f, i) => (
                     <li key={i}>
@@ -158,8 +215,15 @@ function StopRow({ stop, number, active, onSelect }: { stop: Stop; number: numbe
         <span className="block truncate font-medium text-[var(--ink)]">
           {number}. {stop.title}
         </span>
-        <span className="mt-0.5 block text-[11px] text-[var(--ink-3)]">
-          {kind.label} · {plural(stop.files.length, 'file')}
+        <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--ink-3)]">
+          <span className="min-w-0 truncate">
+            {kind.label} · {plural(stop.files.length, 'file')}
+          </span>
+          {stop.attention && (
+            <Badge tone={ATTENTION[stop.attention.kind].tone} className="h-4 px-1.5 text-[10px]">
+              {ATTENTION[stop.attention.kind].label}
+            </Badge>
+          )}
         </span>
       </span>
     </button>
@@ -238,6 +302,128 @@ function Hunks({ pageKey, file, range, of }: { pageKey: string; file: TaskDiffFi
   return (
     <div className="border-t border-[var(--line)]">
       <DiffExcerpt file={file} patch={patch} cacheKey={`${version} ${file.path} ${start}-${end}`} />
+    </div>
+  );
+}
+
+function AttentionNote({ attention }: { attention: DiffmapAttention }) {
+  const { label, Icon, tone } = ATTENTION[attention.kind];
+  return (
+    <Notice tone={tone} className="mt-3">
+      <Icon className="mt-px" aria-hidden />
+      <span>
+        <span className="font-semibold">{label}:</span> {attention.note}
+      </span>
+    </Notice>
+  );
+}
+
+function Questions({ questions }: { questions: readonly string[] }) {
+  return (
+    <section aria-label="Questions for the reviewer" className="mt-4 rounded-lg border border-[var(--line)] px-3 py-2.5">
+      <h4 className="flex items-center gap-1.5 text-xs font-semibold text-[var(--ink)]">
+        <CircleHelp className="size-3.5 text-[var(--ink-3)]" aria-hidden />
+        Before approving, check
+      </h4>
+      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-xs leading-relaxed text-[var(--ink-2)]">
+        {questions.map((q, i) => (
+          <li key={i}>{q}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+type ExcerptRow = { line: number; text: string; change: 'add' | 'del' | 'ctx' };
+
+/** Every line of `start..end` on one side of the patch, with how it changed; null unless the patch shows each one. */
+function excerptRows(patch: ParsedPatch, side: DiffmapExcerpt['side'], start: number, end: number): ExcerptRow[] | null {
+  const found = new Map<number, ExcerptRow>();
+  for (const hunk of patch.hunks) {
+    for (const row of hunk.rows) {
+      const line = side === 'new' ? row.new : row.old;
+      if (line === null || line < start || line > end) continue;
+      found.set(line, { line, text: row.text, change: row.old === null ? 'add' : row.new === null ? 'del' : 'ctx' });
+    }
+  }
+  const rows: ExcerptRow[] = [];
+  for (let n = start; n <= end; n++) {
+    const row = found.get(n);
+    if (!row) return null;
+    rows.push(row);
+  }
+  return rows;
+}
+
+const CHANGE_ROW: Record<ExcerptRow['change'], { mark: string; className: string }> = {
+  add: { mark: '+', className: 'bg-[var(--approved-bg)]' },
+  del: { mark: '-', className: 'bg-[var(--danger-bg)]' },
+  ctx: { mark: ' ', className: '' },
+};
+
+/** The few lines a stop asks the reviewer to read, as the diff shows them, and a way to them in Code. */
+function ExcerptBlock({
+  excerpt,
+  diff,
+  loading,
+  hasCode,
+  onGoTo,
+}: {
+  excerpt: DiffmapExcerpt;
+  /** The loaded diff, when it is of the walkthrough's commit. */
+  diff: TaskDiff | null;
+  loading: boolean;
+  hasCode: boolean;
+  onGoTo: (to: PrTarget) => void;
+}) {
+  const { path, side, start, end, caption } = excerpt;
+  const file = diff?.files.find((f) => f.path === path);
+  const rows = useMemo(() => (file && file.patch !== '' ? excerptRows(parseFilePatch(file.patch), side, start, end) : null), [file, side, start, end]);
+  const range = start === end ? `L${start}` : `L${start}–${end}`;
+  const note = loading
+    ? 'Loading the diff…'
+    : diff === null
+      ? 'These lines are of the commit the walkthrough was written for; open the file to see it now.'
+      : rows === null
+        ? 'The loaded diff does not show these lines.'
+        : null;
+  return (
+    <div className="overflow-clip rounded-lg border border-[var(--line)]">
+      <div className="flex min-h-9 items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-xs">
+        <FileIcon path={path} />
+        <span className="min-w-0 truncate font-mono text-[12px] text-[var(--ink)]" title={path}>
+          {path}
+          <span className="text-[var(--ink-3)]">
+            {' '}
+            · {range} {side === 'old' ? '(before)' : ''}
+          </span>
+        </span>
+        {hasCode && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            onClick={() => onGoTo({ tab: 'code', file: path, side: side === 'new' ? 'additions' : 'deletions', line: start })}
+          >
+            Open in Code
+            <ArrowRight />
+          </Button>
+        )}
+      </div>
+      {caption && <p className="px-3 py-2 text-xs leading-relaxed text-[var(--ink-2)]">{caption}</p>}
+      {rows && note === null ? (
+        <pre className="overflow-x-auto border-t border-[var(--line)] py-1 font-mono text-[12px] leading-[1.6] text-[var(--ink)]">
+          {rows.map((r) => (
+            <div key={r.line} className={cn('flex min-w-max pr-3', CHANGE_ROW[r.change].className)}>
+              <span className="w-12 shrink-0 select-none pr-2 text-right text-[var(--ink-3)]">{r.line}</span>
+              <span className="w-4 shrink-0 select-none text-[var(--ink-3)]">{CHANGE_ROW[r.change].mark}</span>
+              <span className="whitespace-pre">{r.text}</span>
+            </div>
+          ))}
+        </pre>
+      ) : (
+        <p className="border-t border-[var(--line)] px-3 py-2 text-xs text-[var(--ink-3)]">{note}</p>
+      )}
     </div>
   );
 }
