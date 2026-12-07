@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { InvariantError, type ProviderInstallState, type ProviderInstallTarget, type ProviderKind } from '#shared';
 import { adapterInstallCommand, installAdapter, managedAdapter, type NpmRunner } from '../adapter-install.ts';
-import { cliEnv, stripAnsi } from './flow.ts';
+import { cliEnv, killTree, stripAnsi } from './flow.ts';
 
 /**
  * The vendors' own install commands for their CLIs, exactly as each vendor documents them. None needs sudo or Node.
@@ -54,29 +54,46 @@ export function vendorInstallDirs(platform: NodeJS.Platform = process.platform, 
 /** Runs one shell command line; replaceable in tests. Resolves with the exit code (null: did not start or killed). */
 export type ShellRunner = (command: string, opts: { signal: AbortSignal; onOutput: (text: string) => void }) => Promise<number | null>;
 
+/** How long a stopped install gets after SIGTERM before its process group is killed. */
+export const INSTALL_KILL_GRACE_MS = 2_000;
+
+/**
+ * Runs `command` in the platform shell (POSIX `sh`, Windows PowerShell) in its own process group, without provider API
+ * keys. An abort (before or during the run) stops the whole group: SIGTERM, then SIGKILL after a short grace.
+ */
 export const runShell: ShellRunner = (command, opts) =>
   new Promise((resolve) => {
+    if (opts.signal.aborted) return resolve(null);
     const win = process.platform === 'win32';
-    const child = win
-      ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv(), windowsHide: true })
-      : spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv(), detached: true });
-    const onAbort = () => {
-      try {
-        if (!win && child.pid !== undefined) process.kill(-child.pid, 'SIGTERM');
-        else child.kill('SIGTERM');
-      } catch {
-        // already gone
-      }
-    };
-    opts.signal.addEventListener('abort', onAbort, { once: true });
-    child.stdout?.on('data', (c) => opts.onOutput(String(c)));
-    child.stderr?.on('data', (c) => opts.onOutput(String(c)));
-    child.once('error', () => resolve(null));
-    child.once('close', (code) => {
+    let child: ChildProcess;
+    try {
+      child = win
+        ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], { stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv(), windowsHide: true })
+        : spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'], env: cliEnv(), detached: true });
+    } catch {
+      return resolve(null);
+    }
+    const onAbort = () => killTree(child, INSTALL_KILL_GRACE_MS);
+    const done = (code: number | null) => {
       opts.signal.removeEventListener('abort', onAbort);
       resolve(code);
-    });
+    };
+    opts.signal.addEventListener('abort', onAbort, { once: true });
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (c: string) => opts.onOutput(c));
+    child.stderr?.on('data', (c: string) => opts.onOutput(c));
+    child.once('error', () => done(null));
+    child.once('close', (code) => done(code));
   });
+
+/** The reason an install's signal carries when it ran past its time limit (a failure, not a cancel). */
+export class InstallTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`The install took longer than ${Math.max(1, Math.round(timeoutMs / 60_000))} minutes and was stopped.`);
+    this.name = 'InstallTimeoutError';
+  }
+}
 
 const OUTPUT_TAIL = 4_000;
 /** Installs may take a while (downloads); past this they are stopped. */
@@ -100,6 +117,7 @@ export class ProviderInstalls {
   private readonly npm: NpmRunner | undefined;
   private readonly platform: NodeJS.Platform;
   private readonly timeoutMs: number;
+  private readonly blockedBy: (provider: ProviderKind) => string | null;
 
   constructor(opts: {
     toolsDir: string | null;
@@ -109,8 +127,11 @@ export class ProviderInstalls {
     npm?: NpmRunner;
     platform?: NodeJS.Platform;
     timeoutMs?: number;
+    /** Why an install cannot start now for another reason (e.g. a sign-in is running), or null. */
+    blockedBy?: (provider: ProviderKind) => string | null;
   }) {
     this.toolsDir = opts.toolsDir;
+    this.blockedBy = opts.blockedBy ?? (() => null);
     this.onState = opts.onState ?? (() => {});
     this.onChanged = opts.onChanged ?? (() => {});
     this.shell = opts.shell ?? runShell;
@@ -123,11 +144,16 @@ export class ProviderInstalls {
     return this.states.get(provider) ?? idle(provider);
   }
 
+  /** An install is running for `provider`. */
+  isRunning(provider: ProviderKind): boolean {
+    return this.running.has(provider);
+  }
+
   /** The exact command an install of `target` would run, or null when Settings cannot run one. */
   commandFor(provider: ProviderKind, target: ProviderInstallTarget): string | null {
     if (target === 'cli') return vendorInstallCommand(provider, this.platform);
     const adapter = managedAdapter(provider);
-    return adapter && this.toolsDir ? adapterInstallCommand(this.toolsDir, adapter) : null;
+    return adapter && this.toolsDir ? adapterInstallCommand(this.toolsDir, adapter, this.platform) : null;
   }
 
   private set(provider: ProviderKind, patch: Partial<ProviderInstallState>): ProviderInstallState {
@@ -145,6 +171,8 @@ export class ProviderInstalls {
     const command = this.commandFor(provider, opts.target);
     if (!command) throw new InvariantError('INSTALL_UNSUPPORTED', 'There is nothing to install for this provider here.');
     if (this.running.has(provider)) throw new InvariantError('INSTALL_BUSY', 'An install is already running for this provider.');
+    const blocked = this.blockedBy(provider);
+    if (blocked) throw new InvariantError('INSTALL_BUSY', blocked);
     const abort = new AbortController();
     this.running.set(provider, abort);
     let tail = '';
@@ -157,7 +185,7 @@ export class ProviderInstalls {
         this.set(provider, { outputTail: tail });
       }
     };
-    const timer = setTimeout(() => abort.abort(), this.timeoutMs);
+    const timer = setTimeout(() => abort.abort(new InstallTimeoutError(this.timeoutMs)), this.timeoutMs);
     timer.unref?.();
     const state = this.set(provider, { target: opts.target, phase: 'running', command, message: 'Installing…', outputTail: '' });
 
@@ -173,7 +201,9 @@ export class ProviderInstalls {
         }
         this.set(provider, { phase: 'succeeded', message: 'Installed.', outputTail: tail });
       } catch (err) {
-        if (abort.signal.aborted) {
+        if (abort.signal.aborted && abort.signal.reason instanceof InstallTimeoutError) {
+          this.set(provider, { phase: 'failed', message: abort.signal.reason.message, outputTail: tail });
+        } else if (abort.signal.aborted) {
           this.set(provider, { phase: 'cancelled', message: 'Install was stopped.', outputTail: tail });
         } else {
           this.set(provider, { phase: 'failed', message: err instanceof Error ? err.message : 'Install failed.', outputTail: tail });

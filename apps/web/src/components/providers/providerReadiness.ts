@@ -43,10 +43,31 @@ export function primaryAction(
   const readiness = readinessOf(provider);
   if (readiness === 'install' && provider.setup?.canInstall) return 'install';
   if (readiness === 'signIn' && provider.setup?.canAuthenticate) return 'signIn';
-  if (readiness === 'attention' && provider.setup?.adapterPackage && !provider.setup.adapterInstalled && provider.setup.adapterInstallCommand) {
+  // Only when no adapter command could be found at all: a CLI that fails `--version` is not fixed by installing one.
+  if (
+    readiness === 'attention' &&
+    provider.setup?.adapterPackage &&
+    provider.setup.adapterSource === null &&
+    !provider.setup.adapterInstalled &&
+    provider.setup.adapterInstallCommand
+  ) {
     return 'installAdapter';
   }
   return 'refresh';
+}
+
+/**
+ * Whether a sign-in or install state answered by a request (or read on reconnect) replaces the one shown: when none is
+ * shown, or it is strictly newer. Server events are applied as they come (they arrive in order); a request's answer
+ * must not undo a newer event that got here first.
+ */
+export function newerState(shown: { updatedAt: string } | null | undefined, next: { updatedAt: string }): boolean {
+  if (!shown) return true;
+  const a = Date.parse(shown.updatedAt);
+  const b = Date.parse(next.updatedAt);
+  if (Number.isNaN(a)) return true;
+  if (Number.isNaN(b)) return false;
+  return b > a;
 }
 
 /** Subscription (official CLI) providers come first in Settings; API-key providers after. */

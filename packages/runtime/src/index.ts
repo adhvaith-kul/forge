@@ -12,6 +12,7 @@ export type {
 } from './types.ts';
 export {
   ACP_DRIVERS,
+  acpDrivers,
   PI_AI_PROVIDERS,
   STATUS_TIMEOUT_MS,
   deriveReadiness,
@@ -19,11 +20,9 @@ export {
   detectAllProviders,
   familyOfProvider,
   findProviderCli,
-  getManagedToolsDir,
   parseVersion,
   resolveAdapterCommand,
   resolveDriverCommand,
-  setManagedToolsDir,
   tierOfProvider,
   withCodexPath,
   type AcpDriverSpec,

@@ -8,12 +8,14 @@ import {
   captureBrowser,
   cliEnv,
   httpsTokens,
+  killOnAbort,
   oneTimeCode,
   runCommand,
   spawnInteractive,
   vendorSignInUrl,
   type AuthFlowContext,
   type CommandRunner,
+  type InteractiveProcess,
   type InteractiveSpawner,
   type ProviderAuthDriver,
 } from './flow.ts';
@@ -73,68 +75,77 @@ export class ClaudeAuthDriver implements ProviderAuthDriver {
   async signIn(ctx: AuthFlowContext): Promise<string> {
     const bin = await this.resolveBin();
     if (!bin) throw new AuthFlowError('Claude Code is not installed. Install it, then sign in.');
+    // A cancel that came while the CLI was looked up never starts it.
+    if (ctx.signal.aborted) throw ctx.signal.reason;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-claude-login-'));
     try {
       const env = cliEnv();
       const browser = captureBrowser('claude-acp', dir, env);
       const proc = this.spawnCli(bin, ['auth', 'login', '--claudeai'], { env, cwd: dir });
-      ctx.signal.addEventListener('abort', () => proc.kill(), { once: true });
-
-      let openedUrl: string | null = null;
-      let printedUrl: string | null = null;
-      let sent = false;
-      const show = () => {
-        const url = openedUrl ?? printedUrl;
-        if (!url || sent) return;
-        ctx.waiting(
-          { kind: 'browser', url, acceptsCode: printedUrl !== null, codeUrl: openedUrl && printedUrl && printedUrl !== openedUrl ? printedUrl : null },
-          printedUrl === null
-            ? undefined
-            : (text) => {
-                const code = oneTimeCode(text);
-                sent = true;
-                proc.write(`${code}\n`);
-              },
-          printedUrl === null
-            ? 'Open the link to sign in with your Claude account.'
-            : 'Open the link to sign in. If the page shows a code, paste it here.',
-        );
-      };
-      proc.onLine((line) => {
-        if (printedUrl) return;
-        for (const token of httpsTokens(line)) {
-          const url = vendorSignInUrl('claude-acp', token);
-          if (url) {
-            printedUrl = url;
-            show();
-            return;
-          }
-        }
-      });
-      const poll = setInterval(() => {
-        if (openedUrl) return;
-        const url = browser.read();
-        if (url) {
-          openedUrl = url;
-          show();
-        }
-      }, this.pollMs);
-      poll.unref?.();
-      let code: number | null;
       try {
-        code = await Promise.race([proc.exited, aborted(ctx.signal)]);
+        killOnAbort(proc, ctx.signal);
+        return await this.drive(ctx, bin, proc, browser);
       } finally {
-        clearInterval(poll);
+        proc.kill(); // a no-op once it has exited
       }
-      if (!openedUrl && !printedUrl && code !== 0) throw new AuthFlowError('Claude Code stopped before it showed a sign-in link.');
-      ctx.verifying();
-      if (code !== 0) throw new AuthFlowError('Claude Code could not finish sign-in. Start sign-in again.');
-      const status = await claudeAuthStatus(bin, this.run);
-      if (status.status !== 'authenticated') throw new AuthFlowError('Claude Code did not report a signed-in account. Start sign-in again.');
-      return status.label ? `Signed in to Claude Code as ${status.label}.` : 'Signed in to Claude Code.';
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  private async drive(ctx: AuthFlowContext, bin: string, proc: InteractiveProcess, browser: { read(): string | null }): Promise<string> {
+    let openedUrl: string | null = null;
+    let printedUrl: string | null = null;
+    let sent = false;
+    const show = () => {
+      const url = openedUrl ?? printedUrl;
+      if (!url || sent) return;
+      ctx.waiting(
+        { kind: 'browser', url, acceptsCode: printedUrl !== null, codeUrl: openedUrl && printedUrl && printedUrl !== openedUrl ? printedUrl : null },
+        printedUrl === null
+          ? undefined
+          : (text) => {
+              const code = oneTimeCode(text);
+              sent = true;
+              proc.write(`${code}\n`);
+            },
+        printedUrl === null
+          ? 'Open the link to sign in with your Claude account.'
+          : 'Open the link to sign in. If the page shows a code, paste it here.',
+      );
+    };
+    proc.onLine((line) => {
+      if (printedUrl) return;
+      for (const token of httpsTokens(line)) {
+        const url = vendorSignInUrl('claude-acp', token);
+        if (url) {
+          printedUrl = url;
+          show();
+          return;
+        }
+      }
+    });
+    const poll = setInterval(() => {
+      if (openedUrl) return;
+      const url = browser.read();
+      if (url) {
+        openedUrl = url;
+        show();
+      }
+    }, this.pollMs);
+    poll.unref?.();
+    let code: number | null;
+    try {
+      code = await Promise.race([proc.exited, aborted(ctx.signal)]);
+    } finally {
+      clearInterval(poll);
+    }
+    if (!openedUrl && !printedUrl && code !== 0) throw new AuthFlowError('Claude Code stopped before it showed a sign-in link.');
+    if (code !== 0) throw new AuthFlowError('Claude Code could not finish sign-in. Start sign-in again.');
+    ctx.verifying();
+    const status = await claudeAuthStatus(bin, this.run);
+    if (status.status !== 'authenticated') throw new AuthFlowError('Claude Code did not report a signed-in account. Start sign-in again.');
+    return status.label ? `Signed in to Claude Code as ${status.label}.` : 'Signed in to Claude Code.';
   }
 
   async logout(): Promise<string> {

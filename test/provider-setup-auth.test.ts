@@ -12,7 +12,14 @@ import {
   MANAGED_ADAPTERS,
   ProviderAuthFlows,
   ProviderInstalls,
+  acpDrivers,
+  adapterInstallCommand,
   adapterInstallDir,
+  httpsTokens,
+  installedBinEntry,
+  lineSplitter,
+  npmSpawnCommand,
+  runShell,
   antigravityLoginResponse,
   createProviderSetup,
   deriveReadiness,
@@ -37,7 +44,8 @@ import {
 import { SCRUBBED_API_KEY_ENV } from '#runtime/acp-runtime';
 import type { ProviderAuthState, ProviderStatus } from '#shared';
 import { createApp } from '../apps/server/src/app.ts';
-import { primaryAction, readinessOf } from '../apps/web/src/components/providers/providerReadiness.ts';
+import * as runtimeModule from '#runtime';
+import { newerState, primaryAction, readinessOf } from '../apps/web/src/components/providers/providerReadiness.ts';
 
 const CLAUDE = MANAGED_ADAPTERS['claude-acp'];
 const CODEX = MANAGED_ADAPTERS['codex-acp'];
@@ -301,8 +309,17 @@ test('web: the card’s primary action follows readiness (signed out → Sign in
   assert.equal(primaryAction(status({ installed: false, readiness: 'install' })), 'install');
   assert.equal(primaryAction(status({ readiness: 'ready', available: true })), 'refresh');
   assert.equal(
-    primaryAction(status({ readiness: 'attention', setup: { canInstall: true, canAuthenticate: true, adapterPackage: 'p@1', adapterInstalled: false, adapterInstallCommand: 'npm …' } })),
+    primaryAction(
+      status({ readiness: 'attention', setup: { canInstall: true, canAuthenticate: true, adapterPackage: 'p@1', adapterInstalled: false, adapterSource: null, adapterInstallCommand: 'npm …' } }),
+    ),
     'installAdapter',
+  );
+  // npx can run the adapter (the CLI failed `--version` instead): installing the adapter would not help.
+  assert.equal(
+    primaryAction(
+      status({ readiness: 'attention', setup: { canInstall: true, canAuthenticate: true, adapterPackage: 'p@1', adapterInstalled: false, adapterSource: 'npx', adapterInstallCommand: 'npm …' } }),
+    ),
+    'refresh',
   );
   const waiting: ProviderAuthState = { provider: 'claude-acp', flowId: 'f', phase: 'waiting', interaction: null, message: null, updatedAt: '' };
   assert.equal(primaryAction(status({}), waiting), 'cancelSignIn');
@@ -636,4 +653,262 @@ test('ProviderInstalls refuses anything but confirmCommand === true and reports 
   assert.equal(done.outputTail, 'Installed codex\n');
   assert.deepEqual(ran, [running.command]);
   assert.deepEqual(changed, ['codex-acp']);
+});
+
+// ---------------------------------------------------------------------------
+// Review fixes (A3): cancellation, install safety, races, parsing
+// ---------------------------------------------------------------------------
+
+/** A `resolveBin` that answers only when `release` is called. */
+function deferredBin(bin: string): { resolveBin: () => Promise<string | null>; release: () => void; asked: () => boolean } {
+  let release: () => void = () => {};
+  let asked = false;
+  const gate = new Promise<void>((r) => (release = r));
+  return {
+    resolveBin: async () => {
+      asked = true;
+      await gate;
+      return bin;
+    },
+    release: () => release(),
+    asked: () => asked,
+  };
+}
+
+test('a cancel that comes while the CLI is looked up never starts it (Claude, Codex, Antigravity)', async () => {
+  const makers: Array<(cli: FakeCli, resolveBin: () => Promise<string | null>) => ProviderAuthDriver> = [
+    (cli, resolveBin) => new ClaudeAuthDriver({ resolveBin, spawn: cli.spawn, run: fakeRun({}), pollMs: 5 }),
+    (cli, resolveBin) => new CodexAuthDriver({ resolveBin, spawn: cli.spawn, run: fakeRun({}) }),
+    (cli, resolveBin) => new AntigravityAuthDriver({ resolveBin, spawn: cli.spawn, pollMs: 5 }),
+  ];
+  for (const make of makers) {
+    const cli = fakeCli();
+    const bin = deferredBin('/bin/cli');
+    const driver = make(cli, bin.resolveBin);
+    const flows = new ProviderAuthFlows({ drivers: [driver] });
+    const started = flows.start(driver.provider);
+    await waitFor(() => bin.asked(), 'lookup');
+    flows.cancel(driver.provider, started.flowId!);
+    bin.release();
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(cli.calls.length, 0, `${driver.provider}: no CLI was started after the cancel`);
+    assert.equal(flows.get(driver.provider).phase, 'cancelled');
+  }
+});
+
+test('a sign-in CLI is killed whenever its flow ends, and a failed exit is never reported as verifying', async () => {
+  const cli = fakeCli();
+  const states: ProviderAuthState[] = [];
+  const flows = new ProviderAuthFlows({ drivers: [new CodexAuthDriver({ resolveBin: async () => '/bin/codex', spawn: cli.spawn, run: fakeRun({}) })], onState: (s) => states.push(s) });
+  flows.start('codex-acp');
+  await waitFor(() => cli.calls.length > 0, 'spawn');
+  cli.emit('https://auth.openai.com/oauth/authorize?x=1');
+  await waitFor(() => flows.get('codex-acp').phase === 'waiting', 'waiting');
+  cli.exit(1);
+  await waitFor(() => flows.get('codex-acp').phase === 'failed', 'failed');
+  assert.ok(!states.some((s) => s.phase === 'verifying'), 'exit 1 goes straight to failed');
+  assert.ok(cli.killed(), 'the driver always kills its CLI on the way out');
+});
+
+test('sign-out holds the provider: a sign-in or second sign-out meanwhile is refused as busy', async () => {
+  let finish: () => void = () => {};
+  const cli = fakeCli();
+  const driver: ProviderAuthDriver = {
+    provider: 'claude-acp',
+    signIn: (ctx) => new ClaudeAuthDriver({ resolveBin: async () => '/bin/claude', spawn: cli.spawn, run: fakeRun({}), pollMs: 5 }).signIn(ctx),
+    logout: () => new Promise<string>((r) => (finish = () => r('Signed out.'))),
+  };
+  const flows = new ProviderAuthFlows({ drivers: [driver] });
+  const out = flows.logout('claude-acp');
+  assert.equal(flows.isBusy('claude-acp'), true);
+  assert.throws(() => flows.start('claude-acp'), (err: Error & { code?: string }) => err.code === 'PROVIDER_AUTH_BUSY');
+  await assert.rejects(flows.logout('claude-acp'), (err: Error & { code?: string }) => err.code === 'PROVIDER_AUTH_BUSY');
+  finish();
+  assert.equal((await out).phase, 'idle');
+  assert.equal(flows.isBusy('claude-acp'), false);
+  const started = flows.start('claude-acp');
+  assert.equal(started.phase, 'starting');
+  flows.cancel('claude-acp');
+});
+
+test('a provider’s sign-in and install never run at once', async () => {
+  let finishInstall: (code: number) => void = () => {};
+  const cli = fakeCli();
+  const setup = createProviderSetup({
+    toolsDir: null,
+    drivers: [new ClaudeAuthDriver({ resolveBin: async () => '/bin/claude', spawn: cli.spawn, run: fakeRun({}), pollMs: 5 })],
+    shell: () => new Promise<number | null>((r) => (finishInstall = r)),
+  });
+  try {
+    setup.installs.start('claude-acp', { target: 'cli', confirmCommand: true });
+    assert.throws(() => setup.auth.start('claude-acp'), (err: Error & { code?: string }) => err.code === 'PROVIDER_AUTH_BUSY');
+    finishInstall(0);
+    await waitFor(() => setup.installs.get('claude-acp').phase === 'succeeded', 'installed');
+    setup.auth.start('claude-acp');
+    assert.throws(() => setup.installs.start('claude-acp', { target: 'cli', confirmCommand: true }), (err: Error & { code?: string }) => err.code === 'INSTALL_BUSY');
+    setup.auth.cancel('claude-acp');
+  } finally {
+    setup.dispose();
+  }
+});
+
+test('an install that runs past its time limit ends as failed with a timeout message; a user stop is cancelled', async () => {
+  const hang: runtimeModule.ShellRunner = (_command, opts) =>
+    new Promise((resolve) => opts.signal.addEventListener('abort', () => resolve(null), { once: true }));
+  const timed = new ProviderInstalls({ toolsDir: null, platform: 'linux', shell: hang, timeoutMs: 20 });
+  timed.start('codex-acp', { target: 'cli', confirmCommand: true });
+  const failed = await waitFor(() => (timed.get('codex-acp').phase === 'failed' ? timed.get('codex-acp') : null), 'failed');
+  assert.match(failed.message ?? '', /took longer than .* and was stopped/);
+
+  const stopped = new ProviderInstalls({ toolsDir: null, platform: 'linux', shell: hang });
+  stopped.start('codex-acp', { target: 'cli', confirmCommand: true });
+  stopped.cancel('codex-acp');
+  await waitFor(() => stopped.get('codex-acp').phase === 'cancelled', 'cancelled');
+});
+
+test('runShell: an already-aborted signal starts nothing; an abort kills the whole group, SIGKILL if TERM is ignored', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = tmpDir(t);
+  const marker = path.join(dir, 'ran');
+  const pre = new AbortController();
+  pre.abort();
+  assert.equal(await runShell(`touch '${marker}'`, { signal: pre.signal, onOutput: () => {} }), null);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(fs.existsSync(marker), false, 'nothing ran');
+
+  const abort = new AbortController();
+  const startedAt = Date.now();
+  let out = '';
+  const run = runShell(`trap '' TERM; echo up; sleep 30`, { signal: abort.signal, onOutput: (o) => (out += o) });
+  await waitFor(() => out.includes('up'), 'shell up');
+  abort.abort();
+  await run;
+  const took = Date.now() - startedAt;
+  assert.ok(took < 10_000, `stopped after ${took}ms, not after sleep 30`);
+});
+
+test('adapter installs: a relative tools folder works; the install folder never exists without its receipt', async (t) => {
+  const abs = tmpDir(t);
+  const rel = path.relative(process.cwd(), abs);
+  assert.ok(!path.isAbsolute(rel));
+  const receipt = await installAdapter(rel, CODEX, { npm: fakeNpm([]) });
+  assert.equal(adapterInstallDir(rel, CODEX), path.join(abs, 'codex-acp', '2.13.0'));
+  assert.deepEqual(readAdapterReceipt(rel, CODEX), receipt);
+  const managed = await resolveAdapterCommand(CODEX, { which: whichFrom({}), toolsDir: rel, nodePath: '/node', platform: 'darwin' });
+  assert.ok(path.isAbsolute(managed!.args[0]!), 'the managed entry is an absolute path');
+
+  // Cancelled after npm finished: nothing is moved into place.
+  const fresh = tmpDir(t);
+  const abort = new AbortController();
+  const npm = fakeNpm([]);
+  await assert.rejects(
+    installAdapter(fresh, CLAUDE, {
+      signal: abort.signal,
+      npm: async (args, opts) => {
+        const code = await npm(args, opts);
+        abort.abort();
+        return code;
+      },
+    }),
+    /cancelled/,
+  );
+  assert.equal(fs.existsSync(adapterInstallDir(fresh, CLAUDE)), false);
+  assert.deepEqual(fs.readdirSync(path.join(fresh, 'claude-acp')), []);
+});
+
+test('adapter receipts and bin entries: symlinks out of the install, folders and another bin are refused', { skip: process.platform === 'win32' }, async (t) => {
+  const toolsDir = tmpDir(t);
+  const outside = tmpDir(t, 'al-outside-');
+  fs.writeFileSync(path.join(outside, 'evil.js'), '// not the adapter\n');
+  await installAdapter(toolsDir, CLAUDE, { npm: fakeNpm([]) });
+  const dir = adapterInstallDir(toolsDir, CLAUDE);
+  const good = readAdapterReceipt(toolsDir, CLAUDE)!;
+  const entry = path.join(dir, good.entry);
+
+  // The entry swapped for a symlink that leaves the install folder.
+  fs.rmSync(entry);
+  fs.symlinkSync(path.join(outside, 'evil.js'), entry);
+  assert.equal(readAdapterReceipt(toolsDir, CLAUDE), null);
+  // A folder is not an entry.
+  fs.rmSync(entry);
+  fs.mkdirSync(entry);
+  assert.equal(readAdapterReceipt(toolsDir, CLAUDE), null);
+  fs.rmSync(entry, { recursive: true });
+  fs.writeFileSync(entry, '// adapter\n');
+  assert.deepEqual(readAdapterReceipt(toolsDir, CLAUDE), good);
+  // A receipt for another bin name is not this adapter's.
+  writeAdapterReceipt(dir, { ...good, bin: 'something-else' });
+  assert.equal(readAdapterReceipt(toolsDir, CLAUDE), null);
+
+  // npm laid out a package whose bin is a symlink out of the package: never installed.
+  const prefix = tmpDir(t);
+  const pkgDir = path.join(prefix, 'node_modules', '@agentclientprotocol', 'claude-agent-acp');
+  fs.mkdirSync(path.join(pkgDir, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ name: CLAUDE.packageName, version: CLAUDE.version, bin: { [CLAUDE.bin]: 'dist/index.js' } }));
+  fs.symlinkSync(path.join(outside, 'evil.js'), path.join(pkgDir, 'dist', 'index.js'));
+  assert.equal(installedBinEntry(prefix, CLAUDE), null);
+});
+
+test('adapter install command: the prefix is quoted when it has spaces; Windows npm never runs through an unquoted shell line', () => {
+  assert.match(adapterInstallCommand('/Users/a b/tools', CLAUDE, 'darwin'), /^npm install --prefix '\/Users\/a b\/tools\/claude-acp\/0\.115\.0' --no-audit/);
+  assert.match(adapterInstallCommand('/srv/tools', CLAUDE, 'linux'), /^npm install --prefix \/srv\/tools\/claude-acp\/0\.115\.0 --no-audit/);
+
+  const args = ['install', '--prefix', 'C:\\Users\\A B\\tools', '@agentclientprotocol/codex-acp@2.13.0'];
+  assert.deepEqual(npmSpawnCommand(args, 'linux'), { bin: 'npm', args, verbatim: false });
+  const withCli = npmSpawnCommand(args, 'win32', 'C:\\node\\node.exe', () => true)!;
+  assert.equal(withCli.bin, 'C:\\node\\node.exe');
+  assert.deepEqual(withCli.args, ['C:\\node\\node_modules\\npm\\bin\\npm-cli.js', ...args]);
+  assert.equal(withCli.verbatim, false);
+  const viaCmd = npmSpawnCommand(args, 'win32', 'C:\\node\\node.exe', () => false, 'C:\\Windows\\cmd.exe')!;
+  assert.deepEqual(viaCmd.args.slice(0, 3), ['/d', '/s', '/c']);
+  assert.ok(viaCmd.args[3]!.includes('"C:\\Users\\A B\\tools"'), 'each argument is quoted');
+  assert.equal(npmSpawnCommand(['install', '--prefix', 'C:\\%PATH%\\x'], 'win32', 'C:\\node\\node.exe', () => false), null, 'expandable text is refused');
+});
+
+test('sign-in links: trailing punctuation is not part of the link; the link is returned normalized', () => {
+  assert.deepEqual(httpsTokens('Open (https://claude.ai/oauth/authorize?x=1).'), ['https://claude.ai/oauth/authorize?x=1']);
+  assert.deepEqual(httpsTokens('see https://auth.openai.com/a, then https://chatgpt.com/b; ok'), ['https://auth.openai.com/a', 'https://chatgpt.com/b']);
+  assert.deepEqual(httpsTokens('just https:// here'), []);
+  assert.equal(vendorSignInUrl('claude-acp', 'https://CLAUDE.ai/oauth?x=1'), 'https://claude.ai/oauth?x=1');
+});
+
+test('lineSplitter: ANSI and UTF-8 split across chunks arrive whole; the last line is flushed at end', () => {
+  const lines: string[] = [];
+  const split = lineSplitter((l) => lines.push(l));
+  const text = Buffer.from('Visit \u001b[94mhttps://claude.ai/oauth?x=é\u001b[0m\r\nCode: \u001b[1mABCD-1234\u001b[0m');
+  // One byte at a time: every escape and the two-byte é are split.
+  for (const byte of text) split.push(Buffer.from([byte]));
+  assert.deepEqual(lines, ['Visit https://claude.ai/oauth?x=é']);
+  split.end();
+  assert.deepEqual(lines, ['Visit https://claude.ai/oauth?x=é', 'Code: ABCD-1234']);
+  const redraw: string[] = [];
+  const r = lineSplitter((l) => redraw.push(l));
+  r.push('a\rb\n');
+  assert.deepEqual(redraw, ['a', 'b'], 'a lone carriage return also ends a line');
+});
+
+test('Antigravity: a pasted page URL needs a non-empty code', () => {
+  assert.throws(() => antigravityLoginResponse('https://antigravity.google/oauth-callback?code=&state=s'), /Paste the code/);
+  assert.throws(() => antigravityLoginResponse('https://antigravity.google/oauth-callback?code=%20%20&state=s'), /Paste the code/);
+  assert.throws(() => antigravityLoginResponse('https://antigravity.google/oauth-callback?state=s'), /Paste the code/);
+  assert.ok(antigravityLoginResponse('https://antigravity.google/oauth-callback?code=abc'));
+});
+
+test('the managed tools folder is per registry, never process-global', async (t) => {
+  assert.equal('setManagedToolsDir' in runtimeModule, false);
+  assert.equal('getManagedToolsDir' in runtimeModule, false);
+  const toolsDir = tmpDir(t);
+  await installAdapter(toolsDir, CLAUDE, { npm: fakeNpm([]) });
+  const bound = acpDrivers(toolsDir).find((d) => d.id === 'claude-acp')!;
+  const unbound = ACP_DRIVERS.find((d) => d.id === 'claude-acp')!;
+  // Same lookups, different tools folders: only the bound one may use the managed install (when `claude` and no
+  // `claude-agent-acp` are on this machine's PATH; otherwise the comparison says nothing and is skipped).
+  const [a, b] = await Promise.all([bound.resolveCommand(), unbound.resolveCommand()]);
+  if (a?.source === 'managed') assert.notEqual(b?.source, 'managed');
+});
+
+test('web: a request’s answer never replaces a newer event already shown', () => {
+  assert.equal(newerState(null, { updatedAt: '2026-12-07T00:00:00.000Z' }), true);
+  assert.equal(newerState({ updatedAt: '2026-12-07T00:00:01.000Z' }, { updatedAt: '2026-12-07T00:00:00.000Z' }), false);
+  assert.equal(newerState({ updatedAt: '2026-12-07T00:00:01.000Z' }, { updatedAt: '2026-12-07T00:00:01.000Z' }), false);
+  assert.equal(newerState({ updatedAt: '2026-12-07T00:00:01.000Z' }, { updatedAt: '2026-12-07T00:00:02.000Z' }), true);
 });
