@@ -187,6 +187,65 @@ test('a failed reply keeps the message once; sending it again gives only the mis
   }
 });
 
+test('stopping a chat reply gives the call a signal, stores no reply, ends the turn, and skips the recipients still to come', async () => {
+  const { store, studio, runtime, project, initiative, log, cleanup } = setup();
+  try {
+    assert.deepEqual(studio.cancelInitiativeTurn(initiative.id), { cancelled: false }, 'nothing running');
+    const sent = studio.sendMessage({ initiativeId: initiative.id, text: 'hello', targets: ['pm', 'architect'], clientId: 'client-0001' });
+    await tick();
+    const call = runtime.calls[0]!;
+    assert.ok(call.req.signal && !call.req.signal.aborted);
+    assert.deepEqual(studio.cancelInitiativeTurn(initiative.id), { cancelled: true });
+    assert.equal(call.req.signal.aborted, true);
+    assert.deepEqual(studio.cancelInitiativeTurn(initiative.id), { cancelled: false }, 'already stopping');
+    // A runtime that ignores the signal and answers anyway: its text is not kept.
+    call.go();
+    const result = await sent;
+    assert.match(result.failed!.error, /TURN_CANCELLED/);
+    assert.deepEqual(result.replies, []);
+    assert.equal(runtime.calls.length, 1, 'the architect was never asked');
+    assert.deepEqual(store.listStudioMessages(initiative.id).map((m) => m.authorKind), ['human', 'human'], 'the intent, and the message kept to be answered again');
+    assert.deepEqual(studio.listTurns(project.id), []);
+    assert.deepEqual(log.filter((l) => l.startsWith('start') || l.startsWith('end')), ['start agent:pm chat', 'end agent:pm chat']);
+
+    // Everything is free again: the same message is answered by the next send.
+    const again = studio.sendMessage({ initiativeId: initiative.id, text: 'hello', targets: ['pm', 'architect'], clientId: 'client-0001' });
+    await tick();
+    assert.equal(runtime.calls[1]!.req.signal!.aborted, false);
+    runtime.calls[1]!.go();
+    await tick();
+    runtime.calls[2]!.go();
+    assert.equal((await again).failed, null);
+  } finally {
+    cleanup();
+  }
+});
+
+test('stopping a pipeline call fails it with TURN_CANCELLED, stores nothing and gives the plan lock back', async () => {
+  const { store, studio, runtime, project, initiative, cleanup } = setup();
+  try {
+    const before = JSON.stringify(store.getInitiative(initiative.id));
+    const messagesBefore = store.listStudioMessages(initiative.id).length;
+    const scope = studio.draftScope(initiative.id);
+    await tick();
+    assert.equal(studio.listTurns(project.id).length, 1);
+    assert.deepEqual(studio.cancelInitiativeTurn(initiative.id), { cancelled: true });
+    // A runtime that rejects on abort, as the real ones do.
+    runtime.calls[0]!.fail('aborted');
+    await assert.rejects(scope, /TURN_CANCELLED/);
+    assert.deepEqual(studio.listTurns(project.id), []);
+    assert.equal(JSON.stringify(store.getInitiative(initiative.id)), before);
+    assert.equal(store.listStudioMessages(initiative.id).length, messagesBefore);
+    // The plan lock is free: the next draft runs.
+    const again = studio.draftScope(initiative.id);
+    await tick();
+    runtime.calls[1]!.go();
+    await again;
+  } finally {
+    cleanup();
+  }
+});
+
 test('one turn per (initiative, author): a second call is refused before anything is stored', async () => {
   const { store, studio, runtime, project, initiative, log, cleanup } = setup();
   try {

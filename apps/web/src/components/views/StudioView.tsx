@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { ArrowRight, Check, ChevronRight, CircleAlert, Lock, Plus, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, CircleAlert, Lock, Plus, Sparkles, Square } from 'lucide-react';
 import type {
   InboxItem,
   Initiative,
@@ -177,6 +177,9 @@ export function StudioView({
   /** The plan is read-only while an agent writes it or its approval is on the way (the server refuses edits too). */
   const planBusy = request?.kind === 'approve' || request?.kind === 'structured' || turns.some((t) => t.kind === 'structured');
   const busy = request !== null || turns.length > 0;
+  const stopping = useGuarded();
+  /** Ends the model calls in flight; what they wrote so far is not kept. */
+  const stop = (id: string) => void stopping.run(() => api.cancelInitiativeTurn(id));
   /** The initiative on screen; null once this view is gone. */
   const currentId = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -512,6 +515,15 @@ export function StudioView({
                     onRetry={(message) => send(selected.id, message, true)}
                     onDismiss={() => requests.dismiss(selected.id)}
                   />
+                  <ErrorNotice className="mb-2" message={stopping.error} onDismiss={() => stopping.setError(null)} />
+                  {turns.length > 0 && (
+                    <div className="mb-2 flex justify-end">
+                      <Button size="sm" disabled={stopping.busy} onClick={() => stop(selected.id)}>
+                        <Square className="fill-current" aria-hidden />
+                        {stopping.busy ? 'Stopping…' : 'Stop'}
+                      </Button>
+                    </div>
+                  )}
                   {!inBuild && (
                     <PhaseActions
                       initiative={selected}

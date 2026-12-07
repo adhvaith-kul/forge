@@ -6,8 +6,10 @@ import { FamilyIcon, familyOfProvider } from '../BrandIcons.tsx';
 import { BaseBranchSettings } from '../BaseBranchSettings.tsx';
 import { PreviewSettings } from '../PreviewSettings.tsx';
 import { RoleSettings } from '../RoleSettings.tsx';
+import { Modal, ModalFooter } from '../Modal.tsx';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import { Badge, Button, Input, SettingsSection, cn } from '../ui/index.ts';
+import { ErrorNotice, useGuarded } from './common.tsx';
 
 const API_KEY_FIELDS: Array<{ id: string; label: string }> = [
   { id: 'pi-anthropic', label: 'ANTHROPIC_API_KEY' },
@@ -165,8 +167,65 @@ export function SettingsView({
               </Button>
             </div>
           </SettingsSection>
+
+          {project && <DeleteProjectSection key={`delete:${project.id}`} project={project} onRefresh={onRefresh} />}
         </div>
       </div>
     </div>
+  );
+}
+
+/** Removes the project from Assembly Line, after a confirmation. Its repository is never touched. */
+function DeleteProjectSection({ project, onRefresh }: { project: Project; onRefresh: () => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const { busy, error, setError, run } = useGuarded();
+
+  function close() {
+    if (busy) return;
+    setConfirming(false);
+    setError(null);
+  }
+
+  async function remove() {
+    const deleted = await run(() => api.deleteProject(project.id));
+    if (!deleted) return;
+    setConfirming(false);
+    onRefresh();
+  }
+
+  return (
+    <SettingsSection title="Danger zone" description="Delete this project from Assembly Line.">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--danger)] px-4 py-3">
+        <div className="min-w-0 text-xs leading-relaxed text-[var(--ink-2)]">
+          <div className="font-medium text-[var(--ink)]">Delete project</div>
+          Removes {project.name} with its initiatives, tasks, side chats, context sessions and settings. The files in its repository stay as they are.
+        </div>
+        <Button variant="danger" onClick={() => setConfirming(true)}>
+          Delete project…
+        </Button>
+      </div>
+      <Modal open={confirming} onClose={close} title={`Delete ${project.name}?`} description="This cannot be undone.">
+        <div className="space-y-3 text-sm text-[var(--ink-2)]">
+          <p>
+            This removes the project from Assembly Line: its initiatives, Blueprint, tasks, side chats, context sessions and stored attachments are
+            deleted.
+          </p>
+          <p>
+            Nothing on disk is deleted. The repository at <span className="font-mono text-xs text-[var(--ink)]">{project.repoPath}</span> and any
+            branches, worktrees or pull requests stay as they are.
+          </p>
+          <p>A project with a task that is running cannot be deleted: stop the task first.</p>
+          <ErrorNotice message={error} />
+        </div>
+        <ModalFooter>
+          <Button disabled={busy} onClick={close}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={busy} onClick={() => void remove()}>
+            {busy ? 'Deleting…' : 'Delete project'}
+          </Button>
+        </ModalFooter>
+      </Modal>
+    </SettingsSection>
   );
 }

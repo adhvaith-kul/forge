@@ -3,6 +3,7 @@ import {
   Archive,
   BookOpen,
   GitBranch,
+  Info,
   MessageSquare,
   Pin,
   PinOff,
@@ -15,7 +16,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import type { ContextCategory, ContextSnapshot, HandoffPreview } from '#shared';
+import type { ContextCategory, ContextItem, ContextSnapshot, HandoffPreview } from '#shared';
 import { api } from '../api.ts';
 import { fillColor } from '../shell/contextFill.ts';
 import { FamilyIcon, PROVIDER_FAMILY } from './BrandIcons.tsx';
@@ -167,6 +168,27 @@ function VaultInspector({
   );
 }
 
+/** Tool outputs older than the newest this many are stale, as the server's epoch prune counts them. */
+const FRESH_TOOL_ITEMS = 4;
+/** Below this many tokens a stale tool output is not worth folding (the server's rule). */
+const MIN_PRUNABLE_TOKENS = 120;
+
+/**
+ * Whether Prune Stale has anything to do: superseded reads of a file, or stale tool outputs, that are neither pinned nor
+ * pruned. The same rule as `ContextEngine.runEpochPrune`, which stays the one that prunes.
+ */
+export function hasPrunableItems(items: readonly ContextItem[]): boolean {
+  const latestOfFile = new Map<string, string>();
+  for (const item of items) if (item.filePath && !item.pruned) latestOfFile.set(item.filePath, item.id);
+  const tools = items.filter((i) => i.category === 'tools' && !i.pruned);
+  const stale = new Set(tools.slice(0, Math.max(0, tools.length - FRESH_TOOL_ITEMS)).map((i) => i.id));
+  return items.some((item) => {
+    if (item.pruned || item.pinned || item.category === 'system' || item.category === 'blueprint') return false;
+    const superseded = Boolean(item.filePath && latestOfFile.get(item.filePath) !== item.id);
+    return superseded || (stale.has(item.id) && item.tokens > MIN_PRUNABLE_TOKENS);
+  });
+}
+
 /**
  * Claude-Code-style /context workspace for one session: a 10×10 fill grid with category legend,
  * pin/prune controls (API · Full Control), Prune Stale, deterministic "Compile, Don't Compact" handoff,
@@ -251,13 +273,20 @@ export function ContextGrid({
     });
 
   const pct = snapshot.fillRatio * 100;
+  const cli = snapshot.tier === 'managed_cli';
+  const prunable = snapshot.canSurgicalPrune && hasPrunableItems(snapshot.items);
 
   return (
     <div className="@container relative flex h-full min-h-0 flex-col">
       {renderHeader(
         <>
           {snapshot.canSurgicalPrune && (
-            <Button size="sm" disabled={busy} onClick={() => void handleEpochPrune()}>
+            <Button
+              size="sm"
+              disabled={busy || !prunable}
+              title={prunable ? 'Fold superseded file reads and stale tool outputs into vault pointers' : 'Nothing to prune: no superseded file reads or stale tool outputs'}
+              onClick={() => void handleEpochPrune()}
+            >
               <Scissors />
               Prune Stale
             </Button>
@@ -304,6 +333,19 @@ export function ContextGrid({
             </div>
           </div>
         </section>
+
+        {cli && (
+          <div className="border-b border-[var(--line)] px-6 py-3">
+            <Notice>
+              <Info className="mt-px" />
+              <span>
+                This counts what Assembly Line sends the CLI, estimated from text length (about 3.8 characters per token). It does not include the
+                CLI&apos;s own file reads, tool output or memory, so the CLI&apos;s real context is larger. Surgical pruning is not available for CLI
+                sessions: Fresh Handoff starts a new epoch from a compiled brief.
+              </span>
+            </Notice>
+          </div>
+        )}
 
         {status && (
           <div className="border-b border-[var(--line)] px-6 py-3">
