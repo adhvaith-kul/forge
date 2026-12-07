@@ -24,8 +24,8 @@ export class DefaultRuntimeRegistry implements RuntimeRegistry {
     return tierOfProvider(provider);
   }
 
-  familyOf(provider: ProviderKind) {
-    return familyOfProvider(provider);
+  familyOf(provider: ProviderKind, model?: string) {
+    return familyOfProvider(provider, model);
   }
 
   /** For a pi-ai provider, the window of the model `PiAiRuntime` resolves to (`resolvePiModel`); else null. */

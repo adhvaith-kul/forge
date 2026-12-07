@@ -262,17 +262,17 @@ export class BuildOrchestrator {
   }
 
   /** Pick a reviewer from a DIFFERENT model family than the worker whenever configured. */
-  private pickCrossFamilyReviewer(projectId: string, workerProvider: ProviderKind): { provider: ProviderKind; model: string } {
-    const workerFamily = this.runtime.familyOf(workerProvider);
+  private pickCrossFamilyReviewer(projectId: string, workerProvider: ProviderKind, workerModel?: string): { provider: ProviderKind; model: string } {
+    const workerFamily = this.runtime.familyOf(workerProvider, workerModel);
     const configuredReviewer = this.resolveRole(projectId, 'reviewer');
-    if (this.runtime.familyOf(configuredReviewer.provider) !== workerFamily) {
+    if (this.runtime.familyOf(configuredReviewer.provider, configuredReviewer.model) !== workerFamily) {
       return configuredReviewer;
     }
     const project = this.store.getProject(projectId);
     const roles = project?.settings.roles ?? {};
     for (const key of ['architect', 'pm', 'orchestrator']) {
       const cfg = roles[key];
-      if (cfg && this.runtime.familyOf(cfg.provider) !== workerFamily) return cfg;
+      if (cfg && this.runtime.familyOf(cfg.provider, cfg.model) !== workerFamily) return cfg;
     }
     return configuredReviewer;
   }
@@ -397,11 +397,13 @@ export class BuildOrchestrator {
     assert(status.state !== 'UNKNOWN', 'PR_VIEW_FAILED', `Cannot read PR #${prNumber} from GitHub; check that gh is installed and signed in`);
     // A run may have opened another PR, or pushed another commit, meanwhile: this answer is not about it.
     if (now.prNumber !== prNumber || now.headSha !== headSha) return now;
-    if (headSha !== null && status.headSha !== null && status.headSha.toLowerCase() !== headSha.toLowerCase()) {
+    if (headSha !== null && (status.headSha === null || status.headSha.toLowerCase() !== headSha.toLowerCase())) {
       assert(
         false,
         'PR_HEAD_MISMATCH',
-        `PR #${prNumber} is at ${status.headSha.slice(0, 7)} on GitHub, not at the reviewed commit ${headSha.slice(0, 7)}: its CI is not this commit's, and was not recorded. Run the task again so the new commits are verified and reviewed.`,
+        status.headSha === null
+          ? `GitHub did not report the head commit for PR #${prNumber}; its CI cannot be verified against reviewed commit ${headSha.slice(0, 7)}.`
+          : `PR #${prNumber} is at ${status.headSha.slice(0, 7)} on GitHub, not at the reviewed commit ${headSha.slice(0, 7)}: its CI is not this commit's, and was not recorded. Run the task again so the new commits are verified and reviewed.`,
       );
     }
     if (now.ciStatus === status.ciStatus) return now;
@@ -683,9 +685,11 @@ export class BuildOrchestrator {
     const comments = owed?.reason === 'changes' ? this.store.comments.toSend(task.id, againFrom) : [];
     const feedback = owed ? this.buildFeedback(initial, owed.reason, owed.inboxId ? (this.store.getInboxItem(owed.inboxId) ?? null) : null, owed.note, comments) : '';
     if (owed && againFrom !== null) log(`Sending the feedback of run ${againFrom} again: its worker did not finish.`);
-    // Exactly the answers this worker is told; one given after this, it never sees (the sign-off gate below).
+    // Newest answers are placed first with per-entry bounds so older notes can never push out recent answers.
     const answeredInBrief = this.taskDecisions(project.id, task.id, 'resolved');
-    const briefAnswers = new Set(answeredInBrief.map((d) => d.id));
+    const resolvedBeforeTurn = new Set(answeredInBrief.map((d) => d.id));
+    const decisions = this.decisionsBrief(answeredInBrief, this.taskDecisions(project.id, task.id, 'open'));
+    const briefAnswers = decisions.includedIds;
 
     const brief = [
       `# Task: ${task.title} (${task.track} track)`,
@@ -700,7 +704,7 @@ export class BuildOrchestrator {
         ? `## Approved Blueprint\n${approvedDocs.map((d) => `### [${d.kind}] ${d.title} (approved v${d.approvedVersion})\n${d.content.slice(0, 2000)}`).join('\n\n')}`
         : '',
       feedback ? `## Feedback From The Previous Attempt (address every point)\n${feedback}` : '',
-      this.decisionsBrief(answeredInBrief, this.taskDecisions(project.id, task.id, 'open')),
+      decisions.text,
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -777,7 +781,7 @@ export class BuildOrchestrator {
         tools: [
           ...this.workerCoreTools(project.id, task),
           // Tier 1 owned loops get jailed file tools so they can actually implement code.
-          ...(workerTier === 'owned' ? createWorkspaceTools(workCwd) : []),
+          ...(workerTier === 'owned' ? createWorkspaceTools(workCwd, { signal }) : []),
         ],
         onTextDelta: (delta) => {
           if (signal.aborted) return;
@@ -820,6 +824,7 @@ export class BuildOrchestrator {
     });
     this.hooks.onContextUpdated?.(project.id, session.id);
 
+    if (workerRes.modelNote) log(workerRes.modelNote, 'warn');
     this.store.recordObs({
       projectId: project.id,
       sessionId: session.id,
@@ -832,7 +837,7 @@ export class BuildOrchestrator {
       cacheWriteTokens: workerRes.usage.cacheWriteTokens,
       costUsd: workerRes.usage.costUsd,
       durationMs: workerRes.durationMs,
-      meta: { scope: 'build_worker', taskId: task.id },
+      meta: { scope: 'build_worker', taskId: task.id, ...(workerRes.modelNote ? { modelNote: workerRes.modelNote } : {}) },
     });
 
     // 3. Commit, and record the one diff that everything after this reads: the pair `baseSha..headSha`
@@ -852,7 +857,15 @@ export class BuildOrchestrator {
       if (pair) diff = this.store.diffs.save(project.id, pair, diff);
       // From what is stored: another reader may have stored this pair first.
       changedFiles = diff.files.map((f) => f.path);
-      const updated = this.store.updateTask(task.id, { ...(stopped ? {} : { status: 'verifying' as const }), changedFiles, headSha, baseSha: pair?.baseSha ?? null })!;
+      // Clear stale CI when the head commit moved: the new commit has not been verified on GitHub yet.
+      const headMoved = headSha !== null && headSha !== task.headSha;
+      const updated = this.store.updateTask(task.id, {
+        ...(stopped ? {} : { status: 'verifying' as const }),
+        ...(headMoved ? { ciStatus: 'none' as const } : {}),
+        changedFiles,
+        headSha,
+        baseSha: pair?.baseSha ?? null,
+      })!;
       this.store.diffs.prune(project.id);
       return updated;
     });
@@ -881,9 +894,12 @@ export class BuildOrchestrator {
       this.hooks.onTaskUpdated?.(project.id, task.id);
       return task;
     }
-    // Gate: answered while the worker ran (also a question asked and answered in this run). Its work did not follow
-    // the answer, so it is not signed off; the next run's brief has it.
-    const answeredLate = this.taskDecisions(project.id, task.id, 'resolved').filter((d) => !briefAnswers.has(d.id));
+    // Gate: answered while the worker ran (also a question asked and answered in this run), or the latest answer did not fit in the brief.
+    const resolvedNow = this.taskDecisions(project.id, task.id, 'resolved');
+    const latestResolved = resolvedNow.at(-1);
+    const answeredLate = resolvedNow.filter(
+      (d) => !resolvedBeforeTurn.has(d.id) || (d.id === latestResolved?.id && !briefAnswers.has(d.id)),
+    );
     if (answeredLate.length > 0) {
       for (const d of answeredLate) log(`Inbox decision ${d.id} was answered while the worker ran; it did not see the answer: ${d.title}`, 'warn');
       const titles = answeredLate.map((d) => `"${d.title}"`).join(', ');
@@ -993,13 +1009,14 @@ export class BuildOrchestrator {
 
     // 6. Cross-Family Simplicity & TigerStyle Safety Review — read-only, in the worktree
     phase.current = 'cross-model review';
-    const reviewerCfg = this.pickCrossFamilyReviewer(project.id, workerCfg.provider);
+    const reviewerCfg = this.pickCrossFamilyReviewer(project.id, workerCfg.provider, workerRes.model);
     log(`Running cross-family review (${reviewerCfg.provider} · ${reviewerCfg.model})...`);
     const review = await this.runCrossModelReview(
       project.id,
       task,
       reviewerCfg,
       workerCfg.provider,
+      workerRes.model,
       unifiedDiff,
       workerRes.text,
       verifications.map((v) => `${v.command}: ${v.summary}`).join('\n'),
@@ -1167,28 +1184,45 @@ export class BuildOrchestrator {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
-  /** What the founder answered, and what is still open, for the worker's brief. Empty when there is neither. */
-  private decisionsBrief(answered: InboxItem[], open: InboxItem[]): string {
+  /**
+   * What the founder answered, and what is still open, for the worker's brief. Tracks exactly which resolved
+   * decision IDs fit inside the 8,000-character budget (newest first) so a clipped answer is never treated as delivered.
+   */
+  private decisionsBrief(answered: InboxItem[], open: InboxItem[]): { text: string; includedIds: Set<string> } {
+    const MAX_CHARS = 8_000;
+    const includedIds = new Set<string>();
+    const openSection =
+      open.length > 0
+        ? `## Open Questions (not answered yet: do not guess; do only the work that does not depend on them)\n${open.map((d) => `- ${d.title}`).join('\n')}`
+        : '';
+    const openBudget = openSection ? Math.min(openSection.length + 2, 2_000) : 0;
+    const answeredBudget = MAX_CHARS - openBudget;
+
+    const answeredHeader = '## Founder Decisions (follow these; do not ask again)';
+    const keptBlocks: string[] = [];
+    let used = answeredHeader.length;
+    // Prioritise newest answers first with per-entry caps so older verbose notes can never push out recent decisions.
+    for (const d of [...answered].reverse()) {
+      const option = d.options.find((o) => o.id === d.chosenOption);
+      const note = d.resolutionNote?.trim();
+      const block = [
+        `### ${clipText(d.title, 200)}`,
+        `- **Choice:** ${option ? clipText(`${option.label} (${option.consequence})`, 300) : 'No option chosen'}`,
+        note ? `- **Note:** ${clipText(note, 600)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const needed = 2 + block.length;
+      if (used + needed > answeredBudget) continue;
+      used += needed;
+      keptBlocks.unshift(block);
+      includedIds.add(d.id);
+    }
+
     const sections: string[] = [];
-    if (answered.length > 0) {
-      const lines = answered.map((d) => {
-        const option = d.options.find((o) => o.id === d.chosenOption);
-        return [
-          `### ${d.title}`,
-          `- **Choice:** ${option ? `${option.label} (${option.consequence})` : 'No option chosen'}`,
-          d.resolutionNote?.trim() ? `- **Note:** ${d.resolutionNote.trim()}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n');
-      });
-      sections.push(`## Founder Decisions (follow these; do not ask again)\n${lines.join('\n\n')}`);
-    }
-    if (open.length > 0) {
-      sections.push(
-        `## Open Questions (not answered yet: do not guess; do only the work that does not depend on them)\n${open.map((d) => `- ${d.title}`).join('\n')}`,
-      );
-    }
-    return clipText(sections.join('\n\n'), 8_000);
+    if (keptBlocks.length > 0) sections.push(`${answeredHeader}\n${keptBlocks.join('\n\n')}`);
+    if (openSection) sections.push(clipText(openSection, Math.max(0, MAX_CHARS - (sections[0]?.length ?? 0) - (sections.length ? 2 : 0))));
+    return { text: sections.join('\n\n'), includedIds };
   }
 
   /** In-process tools every worker gets (Tier 2 gets the same through MCP). */
@@ -1328,6 +1362,7 @@ export class BuildOrchestrator {
     task: Task,
     reviewerCfg: { provider: ProviderKind; model: string },
     workerProvider: ProviderKind,
+    workerModel: string,
     unifiedDiff: string,
     workerSummary: string,
     verificationSummary: string,
@@ -1369,7 +1404,7 @@ export class BuildOrchestrator {
     });
 
     // Never let a same-family or simulated review pass itself off as a cross-family gate.
-    const workerFamily = this.runtime.familyOf(workerProvider);
+    const workerFamily = this.runtime.familyOf(workerProvider, workerModel);
     const crossFamily = res.family !== workerFamily && res.family !== 'fake';
     if (!crossFamily) {
       verdict.findings.unshift({
@@ -1402,6 +1437,7 @@ export class BuildOrchestrator {
         intentScore: verdict.intentScore,
         simplicityScore: verdict.simplicityScore,
         findingsCount: verdict.findings.length,
+        ...(res.modelNote ? { modelNote: res.modelNote } : {}),
       },
     });
 

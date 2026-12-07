@@ -181,7 +181,7 @@ export function redactPromptEcho(text: string, systemPrompt?: string): string {
 }
 
 // eslint-disable-next-line no-control-regex
-const ANSI_ESCAPES = /\u001b\[[0-9;?]*[A-Za-z]/g;
+const ANSI_ESCAPES = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-9;?]*[A-Za-z]|[@-Z\\-_])/g;
 
 /** An agent's text as the UI may see it: ANSI escapes stripped, prompt echoes redacted. */
 export function scrubAgentText(text: string, systemPrompt?: string): string {
@@ -452,20 +452,22 @@ async function selectModel(
 
 /** What the turn says about its model, when it is not simply the one asked for and confirmed by the agent. */
 export function describeModelOutcome(requested: string, state: SessionModelState | null, selection: ModelSelection | null): string | undefined {
-  const want = requested.trim();
+  const want = scrubAgentText(requested).trim();
+  const cleanCurrent = state ? scrubAgentText(state.current).trim() : null;
+  const cleanSelWant = selection ? scrubAgentText(selection.want).trim() : null;
   if (selection?.outcome === 'refused') {
-    const ran = state ? `"${state.current}"` : 'a model the agent did not report';
-    return `The agent refused model "${selection.want}" (${selection.reason}); the turn ran on ${ran}.`;
+    const ran = cleanCurrent ? `"${cleanCurrent}"` : 'a model the agent did not report';
+    return `The agent refused model "${cleanSelWant}" (${selection.reason}); the turn ran on ${ran}.`;
   }
   if (selection?.outcome === 'unconfirmed') {
-    return `The agent accepted model "${selection.want}" but did not report the model it runs; it is unconfirmed.`;
+    return `The agent accepted model "${cleanSelWant}" but did not report the model it runs; it is unconfirmed.`;
   }
-  if (!state) {
+  if (!cleanCurrent) {
     return want && want !== AGENT_DEFAULT_MODEL
       ? `The agent did not report which model it runs; "${want}" was asked for and is unconfirmed.`
       : 'The agent did not report which model it runs.';
   }
-  if (selection && state.current !== selection.want) return `Asked for model "${selection.want}"; the agent runs "${state.current}".`;
+  if (selection && cleanCurrent !== cleanSelWant) return `Asked for model "${cleanSelWant}"; the agent runs "${cleanCurrent}".`;
   return undefined;
 }
 
@@ -555,8 +557,8 @@ export class AcpRuntime implements AgentRuntime {
     return {
       text: outcome.text,
       provider: req.provider,
-      // What the agent says ran; only an agent that reports no model is described by what was asked for.
-      model: outcome.activeModel ?? (req.model || spec.defaultModel),
+      // What the agent reported it ran; when the agent reports no model, never present the requested id as confirmed.
+      model: outcome.activeModel ? scrubAgentText(outcome.activeModel).trim() : 'unconfirmed',
       ...(outcome.modelNote ? { modelNote: outcome.modelNote } : {}),
       tier: 'managed_cli',
       family: familyOfProvider(req.provider),

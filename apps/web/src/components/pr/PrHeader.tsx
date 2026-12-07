@@ -214,8 +214,10 @@ function StopButton({ taskId, run, onStopped }: { taskId: string; run: number | 
     <Button
       variant="danger"
       size="sm"
-      disabled={pending}
+      disabled={pending || run === null}
+      title={run === null ? 'Waiting for run info before stopping' : undefined}
       onClick={async () => {
+        if (run === null) return;
         if (await cancelTask(taskId, run)) onStopped();
       }}
     >
