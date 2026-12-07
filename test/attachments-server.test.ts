@@ -163,7 +163,7 @@ test('S2 registry: a pi-ai model window is the one the runtime resolves; other p
   assert.equal(registry.contextWindowOf('pi-openai', 'gpt-4'), gpt4.contextWindow);
   assert.equal(registry.contextWindowOf('pi-openai', 'gpt-4'), 8_192);
   const fallback = resolvePiModel('pi-openai', 'no-such-model')!;
-  assert.equal(fallback.id, 'gpt-5', "an unknown id resolves to the provider's default");
+  assert.equal(fallback.id, 'gpt-5.5', "an unknown id resolves to the provider's default");
   assert.equal(registry.contextWindowOf('pi-openai', 'no-such-model'), fallback.contextWindow);
   assert.deepEqual(registry.modelInputOf('pi-openai', 'gpt-4'), { modelId: 'gpt-4', images: false });
   assert.equal(registry.contextWindowOf('claude-acp', 'claude-sonnet-4-6'), null);

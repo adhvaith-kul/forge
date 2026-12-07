@@ -1,8 +1,21 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Link2, GitBranch, GitMerge, CircleAlert, CircleCheck, LoaderCircle } from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link2, GitBranch, GitMerge, CircleAlert, CircleCheck, LoaderCircle, Cpu, TriangleAlert } from 'lucide-react';
+import type { ProviderStatus } from '#shared';
 import { api, type RepoInspection } from '../api.ts';
+import { defaultRoles, ROLE_IDS, type RoleAssignment, type RoleId } from './defaultRoles.ts';
 import { Modal, ModalFooter } from './Modal.tsx';
 import { Badge, Button, Field, Input, Notice, Select } from './ui/index.ts';
+
+const ROLE_LABEL: Record<RoleId, string> = {
+  pm: 'Product Lead',
+  architect: 'Architect',
+  designer: 'Designer',
+  orchestrator: 'Orchestrator',
+  worker: 'Worker',
+  reviewer: 'Reviewer',
+};
+
+type ProvidersState = { phase: 'loading' } | { phase: 'done'; providers: ProviderStatus[] } | { phase: 'error'; message: string };
 
 const INSPECT_DEBOUNCE_MS = 400;
 
@@ -14,16 +27,21 @@ type InspectState =
 
 /**
  * Create-project dialog. As the repo path is typed it asks the server to inspect it
- * (`POST /api/projects/inspect-repo`) and previews what will be connected before anything is saved.
+ * (`POST /api/projects/inspect-repo`) and previews what will be connected before anything is saved. The project
+ * starts with real providers on its roles ({@link defaultRoles}); with none detected it says every role will run on
+ * the offline simulator instead of doing so silently.
  */
 export function NewProjectModal({
   open,
   onClose,
   onCreated,
+  providers: knownProviders,
 }: {
   open: boolean;
   onClose: () => void;
   onCreated: (projectId: string) => void;
+  /** Providers the app already detected; when empty or absent the dialog asks the server itself. */
+  providers?: ProviderStatus[];
 }) {
   const [name, setName] = useState('');
   const [repoPath, setRepoPath] = useState('');
@@ -31,6 +49,26 @@ export function NewProjectModal({
   const [baseBranch, setBaseBranch] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [providersState, setProvidersState] = useState<ProvidersState>(() =>
+    knownProviders && knownProviders.length > 0 ? { phase: 'done', providers: knownProviders } : { phase: 'loading' },
+  );
+
+  useEffect(() => {
+    if (!open || providersState.phase !== 'loading') return;
+    let active = true;
+    api
+      .providers()
+      .then((res) => active && setProvidersState({ phase: 'done', providers: res.providers }))
+      .catch((e) => active && setProvidersState({ phase: 'error', message: (e as Error).message }));
+    return () => {
+      active = false;
+    };
+  }, [open, providersState.phase]);
+
+  const roles = useMemo(
+    () => (providersState.phase === 'done' ? defaultRoles(providersState.providers) : {}),
+    [providersState],
+  );
 
   useEffect(() => {
     if (open) {
@@ -77,7 +115,7 @@ export function NewProjectModal({
     setBusy(true);
     setError(null);
     try {
-      const res = await api.createProject({ name: name.trim(), repoPath: repoPath.trim(), settings: { defaultBranch: baseBranch } });
+      const res = await api.createProject({ name: name.trim(), repoPath: repoPath.trim(), settings: { defaultBranch: baseBranch, roles } });
       onCreated(res.project.id);
       onClose();
     } catch (err) {
@@ -119,6 +157,8 @@ export function NewProjectModal({
           <RepoStatus inspect={inspect} ready={ready} baseBranch={baseBranch} onBaseBranch={setBaseBranch} />
         </div>
 
+        <RolePreview state={providersState} roles={roles} />
+
         {error && (
           <Notice tone="danger" role="alert">
             <CircleAlert className="mt-px" />
@@ -127,12 +167,62 @@ export function NewProjectModal({
         )}
         <ModalFooter>
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={busy || !ready || baseBranch === null || !name.trim()}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={busy || !ready || baseBranch === null || !name.trim() || providersState.phase === 'loading'}
+          >
             {busy ? 'Creating…' : 'Create Project'}
           </Button>
         </ModalFooter>
       </form>
     </Modal>
+  );
+}
+
+/** Which provider each role starts on, or a plain warning that the offline simulator will run them. */
+function RolePreview({ state, roles }: { state: ProvidersState; roles: Partial<Record<RoleId, RoleAssignment>> }) {
+  if (state.phase === 'loading') {
+    return (
+      <div className="flex h-5 items-center gap-1.5 text-xs text-[var(--ink-3)]" aria-live="polite">
+        <LoaderCircle className="size-3.5 animate-spin" />
+        Detecting model providers…
+      </div>
+    );
+  }
+  const assigned = ROLE_IDS.filter((r) => roles[r]);
+  if (assigned.length === 0) {
+    return (
+      <Notice tone="draft" role="status">
+        <TriangleAlert className="mt-px" />
+        <span>
+          {state.phase === 'error' ? `Could not detect model providers (${state.message}). ` : 'No model provider is ready. '}
+          Every role will run on the <strong>offline simulator</strong>: its output is canned, not from a real model.
+          Install a CLI (Claude Code, Codex, …) or add an API key, then assign roles in Settings.
+        </span>
+      </Notice>
+    );
+  }
+  const providers = state.phase === 'done' ? state.providers : [];
+  const labelOf = (id: string) => providers.find((p) => p.id === id)?.label ?? id;
+  return (
+    <div className="rounded-lg border border-[var(--line)] bg-[var(--canvas)] px-3 py-2 text-xs">
+      <div className="mb-1.5 flex items-center gap-1.5 font-medium text-[var(--ink-2)]">
+        <Cpu className="size-3.5" />
+        Models
+        <span className="font-normal text-[var(--ink-3)]">· change any role later in Settings</span>
+      </div>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[var(--ink-2)]">
+        {assigned.map((r) => (
+          <div key={r} className="contents">
+            <dt className="text-[var(--ink-3)]">{ROLE_LABEL[r]}</dt>
+            <dd className="min-w-0 truncate">
+              {labelOf(roles[r]!.provider)} <span className="font-mono text-[var(--ink-3)]">{roles[r]!.model}</span>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }
 

@@ -60,6 +60,20 @@ export function toPiMessages(messages: readonly RuntimeMessage[], model: Pick<Mo
 }
 
 /**
+ * A turn's text when every tool round was used and the model was still calling tools: the last text it wrote (if
+ * any), then a plain statement that it stopped without a final answer and the last tools it called. Never empty.
+ */
+export function roundsExhaustedText(maxRounds: number, lastText: string, toolCalls: RuntimeTurnResult['toolCalls']): string {
+  const recent = toolCalls.slice(-5).map((c) => c.name);
+  const note =
+    `[Stopped after ${maxRounds} tool round${maxRounds === 1 ? '' : 's'} without a final answer: the model was still calling tools` +
+    (recent.length ? ` (last: ${recent.join(', ')})` : '') +
+    '. The work may be incomplete.]';
+  const text = lastText.trim();
+  return text ? `${text}\n\n${note}` : note;
+}
+
+/**
  * Tier 1 Runtime: Owned message array powered by @mariozechner/pi-ai.
  * Enables surgical per-item context pruning, exact cache/cost telemetry, and seamless
  * cross-family handoffs across Anthropic, OpenAI, Google, and OpenRouter.
@@ -99,6 +113,9 @@ export class PiAiRuntime implements AgentRuntime {
     const toolCalls: RuntimeTurnResult['toolCalls'] = [];
     const maxRounds = Math.min(req.maxToolRounds ?? LIMITS.MAX_TOOL_ROUNDS, LIMITS.MAX_TOOL_ROUNDS);
     let finalText = '';
+    /** The latest non-empty text the model wrote, kept for a turn that runs out of rounds. */
+    let lastText = '';
+    let finished = false;
 
     for (let round = 0; round < maxRounds; round++) {
       const ctx: Context = {
@@ -133,13 +150,17 @@ export class PiAiRuntime implements AgentRuntime {
 
       if (!doneMessage || doneMessage.role !== 'assistant') {
         finalText = roundText;
+        finished = true;
         break;
       }
 
       messages.push(doneMessage);
+      const messageText = roundText || doneMessage.content.filter((c) => c.type === 'text').map((c) => c.text).join('');
+      if (messageText.trim()) lastText = messageText;
       const calls = doneMessage.content.filter((c) => c.type === 'toolCall');
       if (calls.length === 0) {
-        finalText = roundText || doneMessage.content.filter((c) => c.type === 'text').map((c) => c.text).join('');
+        finalText = messageText;
+        finished = true;
         break;
       }
 
@@ -168,10 +189,15 @@ export class PiAiRuntime implements AgentRuntime {
       }
     }
 
+    if (!finished) finalText = roundsExhaustedText(maxRounds, lastText, toolCalls);
+
     return {
       text: finalText,
       provider: req.provider,
       model: model.id,
+      ...(req.model && model.id !== req.model
+        ? { modelNote: `"${req.model}" is not in pi-ai's ${spec.piProvider} catalog; the turn ran on "${model.id}".` }
+        : {}),
       tier: 'owned',
       family: familyOfProvider(req.provider),
       usage,

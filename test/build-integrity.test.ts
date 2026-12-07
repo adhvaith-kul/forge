@@ -271,7 +271,7 @@ test('Tier 1 (owned) build workers receive the jailed file tools and can actuall
     const project = store.createProject({ name: 'T1', repoPath: repo });
     const task = store.createTask({ projectId: project.id, title: 'Add feature' });
     const built = await build.runTask(task.id);
-    assert.deepEqual(rec.workerCalls()[0]!.tools!.map((t) => t.name).sort(), ['context_query', 'list_files', 'read_file', 'request_decision', 'write_file']);
+    assert.deepEqual(rec.workerCalls()[0]!.tools!.map((t) => t.name).sort(), ['context_query', 'edit_file', 'list_files', 'read_file', 'request_decision', 'run_command', 'write_file']);
     assert.deepEqual(built.changedFiles, ['feature.js']);
     assert.match(built.headSha ?? '', /^[0-9a-f]{40}$/);
     // Reviewer & diffmap turns are read-only and run in the worktree, never the primary checkout.

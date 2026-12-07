@@ -4,6 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ModelFamily, ProviderKind, ProviderStatus, RuntimeTier } from '#shared';
 
+/**
+ * A managed CLI driver. `defaultModel` and `models` are what the UI offers; the agent itself decides what it runs:
+ * the runtime asks for the chosen model over ACP (`session/set_config_option`) and reports the model the agent says is
+ * active. The pi-ai lists name only ids in pi-ai's own catalog (a test proves it), so a choice is never silently swapped.
+ */
 export interface AcpDriverSpec {
   id: Extract<ProviderKind, 'claude-acp' | 'codex-acp' | 'antigravity-acp' | 'opencode-acp'>;
   label: string;
@@ -71,8 +76,8 @@ export const ACP_DRIVERS: AcpDriverSpec[] = [
     id: 'claude-acp',
     label: 'Claude Code (ACP · Subscription)',
     family: 'claude',
-    defaultModel: 'claude-sonnet-4-6',
-    models: ['claude-opus-4-6', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
+    defaultModel: 'claude-sonnet-5-5',
+    models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
     async resolveCommand() {
       const claude = await which('claude');
       if (!claude) return null;
@@ -86,8 +91,8 @@ export const ACP_DRIVERS: AcpDriverSpec[] = [
     id: 'codex-acp',
     label: 'Codex CLI (ACP · ChatGPT Subscription)',
     family: 'openai',
-    defaultModel: 'gpt-5.3-codex',
-    models: ['gpt-5.3-codex', 'gpt-5.2-codex', 'o4-mini'],
+    defaultModel: 'gpt-6.2-sol',
+    models: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
     async resolveCommand() {
       const codex = await which('codex');
       if (!codex) return null;
@@ -133,8 +138,8 @@ export const PI_AI_PROVIDERS: Array<{
     envVar: 'ANTHROPIC_API_KEY',
     label: 'Anthropic API (pi-ai · Surgical Context)',
     family: 'claude',
-    defaultModel: 'claude-sonnet-4-5-20250929',
-    models: ['claude-opus-4-5-20251101', 'claude-sonnet-4-5-20250929', 'claude-haiku-4-5-20251001'],
+    defaultModel: 'claude-sonnet-4-6',
+    models: ['claude-opus-4-7', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
   },
   {
     id: 'pi-openai',
@@ -142,8 +147,8 @@ export const PI_AI_PROVIDERS: Array<{
     envVar: 'OPENAI_API_KEY',
     label: 'OpenAI API (pi-ai · Surgical Context)',
     family: 'openai',
-    defaultModel: 'gpt-5',
-    models: ['gpt-5', 'gpt-4.1', 'o4-mini'],
+    defaultModel: 'gpt-5.5',
+    models: ['gpt-5.5', 'gpt-5.4', 'gpt-5.4-mini'],
   },
   {
     id: 'pi-google',
@@ -152,7 +157,7 @@ export const PI_AI_PROVIDERS: Array<{
     label: 'Google Gemini API (pi-ai · Surgical Context)',
     family: 'gemini',
     defaultModel: 'gemini-2.5-pro',
-    models: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    models: ['gemini-2.5-pro', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview', 'gemini-2.5-flash'],
   },
   {
     id: 'pi-openrouter',
@@ -160,8 +165,8 @@ export const PI_AI_PROVIDERS: Array<{
     envVar: 'OPENROUTER_API_KEY',
     label: 'OpenRouter API (pi-ai · Multi-Family)',
     family: 'open',
-    defaultModel: 'anthropic/claude-sonnet-4',
-    models: ['anthropic/claude-sonnet-4', 'openai/gpt-5', 'google/gemini-2.5-pro', 'deepseek/deepseek-r1'],
+    defaultModel: 'anthropic/claude-sonnet-4.6',
+    models: ['anthropic/claude-sonnet-4.6', 'anthropic/claude-opus-4.7', 'openai/gpt-5.5', 'google/gemini-3.1-pro-preview', 'deepseek/deepseek-v3.2'],
   },
 ];
 

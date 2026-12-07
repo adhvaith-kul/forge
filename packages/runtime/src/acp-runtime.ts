@@ -10,6 +10,7 @@ import {
   type McpServer,
   type PermissionOption,
   type PromptCapabilities,
+  type SessionConfigOption,
   type SessionNotification,
   type Stream,
   type ToolKind,
@@ -24,6 +25,9 @@ export const ACP_DEFAULT_TURN_TIMEOUT_MS = 30 * 60_000;
 const ACP_MAX_TURN_TIMEOUT_MS = 2 * 60 * 60_000;
 const KILL_GRACE_MS = 2_000;
 const STDERR_TAIL_CHARS = 8_000;
+/** What of a failed turn's message and stderr reaches the UI (after {@link redactPromptEcho}). */
+const ERROR_MESSAGE_MAX_CHARS = 600;
+const ERROR_STDERR_MAX_CHARS = 600;
 /** Concurrent tool calls whose names are remembered; beyond it an update is named by its own title or id. */
 const MAX_RUNNING_TOOLS = 200;
 
@@ -99,6 +103,76 @@ export interface AcpTurnOutcome {
   text: string;
   externalSessionId: string;
   toolCalls: RuntimeTurnResult['toolCalls'];
+  /** The model the agent says the session ran on; null when it reported none. */
+  activeModel: string | null;
+  /** Why the requested model is not the one that ran (the agent refused it); absent when it is, or nothing was asked. */
+  modelNote?: string;
+  /** True when a resume/load of `req.externalSessionId` failed and the turn ran on a new session instead. */
+  resumeFailed: boolean;
+}
+
+/**
+ * How a session says which model it runs, read from a `session/new|resume|load` or `session/set_config_option` answer:
+ *  - `config`: the `select` config option of category `'model'`, else the one with id `'model'` (ACP stable).
+ *  - `legacy`: the `models` state (`currentModelId`) some agents also return (ACP unstable; set via `session/set_model`).
+ * `config` wins when both are present. Null when the agent reports no model.
+ */
+export type SessionModelState =
+  | { source: 'config'; configId: string; current: string; values: string[] }
+  | { source: 'legacy'; current: string; values: string[] };
+
+type SelectOption = Extract<SessionConfigOption, { type: 'select' }>;
+
+/** The session's model selector: the `select` option of category `'model'`, else the `select` option with id `'model'`. */
+export function findModelConfigOption(configOptions: readonly SessionConfigOption[] | null | undefined): SelectOption | null {
+  const selects = (configOptions ?? []).filter((o): o is SelectOption => o.type === 'select');
+  return selects.find((o) => o.category === 'model') ?? selects.find((o) => o.id === 'model') ?? null;
+}
+
+/** Every value a select option offers, groups flattened. */
+export function selectValues(option: SelectOption): string[] {
+  return option.options.flatMap((o) => ('group' in o ? o.options.map((v) => v.value) : [o.value]));
+}
+
+export function readSessionModelState(response: unknown): SessionModelState | null {
+  if (!response || typeof response !== 'object') return null;
+  const r = response as { configOptions?: SessionConfigOption[] | null; models?: unknown };
+  const option = findModelConfigOption(r.configOptions);
+  if (option) return { source: 'config', configId: option.id, current: option.currentValue, values: selectValues(option) };
+  const models = r.models as { currentModelId?: unknown; availableModels?: unknown } | null | undefined;
+  if (models && typeof models === 'object' && typeof models.currentModelId === 'string' && models.currentModelId) {
+    const available = Array.isArray(models.availableModels) ? models.availableModels : [];
+    const values = available
+      .map((m) => (m && typeof m === 'object' ? (m as { modelId?: unknown }).modelId : undefined))
+      .filter((v): v is string => typeof v === 'string');
+    return { source: 'legacy', current: models.currentModelId, values };
+  }
+  return null;
+}
+
+/**
+ * Text that must never reach the UI from an agent's error or stderr: the `<instructions>` block this client sends
+ * (whole, or the part cut by the stderr window) and the system prompt itself, verbatim.
+ */
+export function redactPromptEcho(text: string, systemPrompt?: string): string {
+  let out = text.replace(/<instructions>[\s\S]*?<\/instructions>/g, '[instructions redacted]');
+  out = out.replace(/^[\s\S]*?<\/instructions>/, '[instructions redacted]'); // its start fell outside the window
+  out = out.replace(/<instructions>[\s\S]*$/, '[instructions redacted]'); // its end fell outside the window
+  if (systemPrompt && systemPrompt.trim().length >= 20) out = out.split(systemPrompt).join('[instructions redacted]');
+  return out;
+}
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPES = /\u001b\[[0-9;?]*[A-Za-z]/g;
+
+/** A failed turn as the UI sees it: the error and the end of the agent's stderr, prompt echoes redacted, both bounded. */
+export function formatAcpFailure(providerId: string, err: unknown, stderrLog: string, systemPrompt?: string): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const clip = (t: string, max: number, from: 'start' | 'end') =>
+    t.length <= max ? t : from === 'start' ? `${t.slice(0, max)}…` : `…${t.slice(-max)}`;
+  const message = clip(redactPromptEcho(raw.replace(ANSI_ESCAPES, ''), systemPrompt).trim(), ERROR_MESSAGE_MAX_CHARS, 'start');
+  const stderr = clip(redactPromptEcho(stderrLog.replace(ANSI_ESCAPES, ''), systemPrompt).trim(), ERROR_STDERR_MAX_CHARS, 'end');
+  return `ACP turn failed (${providerId}): ${message}${stderr ? `\n${stderr}` : ''}`;
 }
 
 type ResumeMode = 'resume' | 'load' | 'new';
@@ -188,6 +262,7 @@ export async function runAcpClientTurn(
   let fullText = '';
   let activeSessionId: string | null = null;
   let replaying = false;
+  let modelState: SessionModelState | null = null;
   const toolCalls: RuntimeTurnResult['toolCalls'] = [];
   /** Tool calls running now, by id: updates after the first may leave out the title. */
   const running = new Map<string, string>();
@@ -210,6 +285,9 @@ export async function runAcpClientTurn(
         req.onToolEvent?.({ phase: 'end', name });
         toolCalls.push({ name, args: {}, result: update.status });
       }
+    } else if (update.sessionUpdate === 'config_option_update') {
+      // The agent changed its options mid-turn (e.g. a model fallback): report what it says now.
+      modelState = readSessionModelState(update) ?? modelState;
     }
   };
 
@@ -234,25 +312,37 @@ export async function runAcpClientTurn(
 
   let prompt = '';
   let inputTokens = 0;
+  let resumeFailed = false;
+  let modelNote: string | undefined;
   const sessionId = await acpClient.connectWith(target, async (agent) => {
     const init = await agent.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
     const mode = chooseResumeMode(req.externalSessionId, init);
-    let id: string;
+    let id: string | null = null;
+    let resumed = false;
     if (mode === 'resume' || mode === 'load') {
-      id = req.externalSessionId!;
-      activeSessionId = id;
+      activeSessionId = req.externalSessionId!;
       replaying = mode === 'load';
       try {
-        await agent.request(mode === 'resume' ? 'session/resume' : 'session/load', { sessionId: id, cwd, mcpServers });
+        const res = await agent.request(mode === 'resume' ? 'session/resume' : 'session/load', { sessionId: activeSessionId, cwd, mcpServers });
+        modelState = readSessionModelState(res);
+        id = activeSessionId;
+        resumed = true;
+      } catch {
+        // A stale, expired or foreign session id: start a new session and send it everything (instructions included).
+        resumeFailed = true;
+        activeSessionId = null;
       } finally {
         replaying = false;
       }
-    } else {
+    }
+    if (id === null) {
       const created = await agent.request('session/new', { cwd, mcpServers });
       id = created.sessionId;
       activeSessionId = id;
+      modelState = readSessionModelState(created);
     }
-    const blocks = promptBlocks(req, mode !== 'new', init.agentCapabilities?.promptCapabilities);
+    modelNote = await selectModel(agent, id, req.model, () => modelState, (next) => (modelState = next));
+    const blocks = promptBlocks(req, resumed, init.agentCapabilities?.promptCapabilities);
     prompt = blocks[0]!.type === 'text' ? blocks[0]!.text : '';
     inputTokens = promptTokens(blocks);
     const res = await agent.request('session/prompt', { sessionId: id, prompt: blocks });
@@ -265,7 +355,49 @@ export async function runAcpClientTurn(
     return id;
   });
 
-  return { text: fullText, externalSessionId: sessionId, toolCalls, prompt, inputTokens };
+  const activeModel = (modelState as SessionModelState | null)?.current ?? null;
+  return { text: fullText, externalSessionId: sessionId, toolCalls, prompt, inputTokens, activeModel, modelNote, resumeFailed };
+}
+
+/** The model id a driver uses to mean "whatever the agent runs by default". */
+const AGENT_DEFAULT_MODEL = 'default';
+
+type AgentConnection = Parameters<Parameters<ReturnType<typeof client>['connectWith']>[1]>[0];
+
+/**
+ * Ask the session for `requested` when it reports a model and runs another one: over `session/set_config_option`
+ * (ACP stable), else `session/set_model` (the legacy `models` state). The agent validates the value; when it refuses,
+ * the session keeps its model and the refusal is returned as a note (the turn reports the model that actually ran).
+ * Nothing is sent when the agent reports no model, nothing was requested, or `default` was asked of an agent that does
+ * not list it.
+ */
+async function selectModel(
+  agent: AgentConnection,
+  sessionId: string,
+  requested: string,
+  read: () => SessionModelState | null,
+  write: (next: SessionModelState | null) => void,
+): Promise<string | undefined> {
+  const state = read();
+  const want = requested.trim();
+  if (!state || !want || state.current === want) return undefined;
+  // `default` (e.g. OpenCode's driver default) means "the agent's own default" unless the agent lists it as a value.
+  if (want === AGENT_DEFAULT_MODEL && !state.values.includes(want)) return undefined;
+  try {
+    if (state.source === 'config') {
+      const res = await agent.request('session/set_config_option', { sessionId, configId: state.configId, value: want });
+      // The answer lists every option as it now is; an answer without the model option leaves it as asked.
+      write(readSessionModelState(res) ?? { ...state, current: want });
+    } else {
+      await agent.request('session/set_model', { sessionId, modelId: want });
+      write({ ...state, current: want });
+    }
+    const now = read();
+    return now && now.current !== want ? `Asked for model "${want}"; the agent runs "${now.current}".` : undefined;
+  } catch (err) {
+    const reason = redactPromptEcho((err as Error).message ?? String(err)).slice(0, 200);
+    return `The agent refused model "${want}" (${reason}); the turn ran on "${state.current}".`;
+  }
 }
 
 /**
@@ -329,8 +461,7 @@ export class AcpRuntime implements AgentRuntime {
       );
       outcome = await Promise.race([runAcpClientTurn(stream, req, cwd), failure]);
     } catch (err) {
-      const tail = stderrLog ? `\n${stderrLog.slice(-600)}` : '';
-      throw new Error(`ACP turn failed (${spec.id}): ${(err as Error).message}${tail}`);
+      throw new Error(formatAcpFailure(spec.id, err, stderrLog, req.systemPrompt));
     } finally {
       clearTimeout(timer);
       req.signal?.removeEventListener('abort', onAbort);
@@ -343,7 +474,9 @@ export class AcpRuntime implements AgentRuntime {
     return {
       text: outcome.text,
       provider: req.provider,
-      model: req.model || spec.defaultModel,
+      // What the agent says ran; only an agent that reports no model is described by what was asked for.
+      model: outcome.activeModel ?? (req.model || spec.defaultModel),
+      ...(outcome.modelNote ? { modelNote: outcome.modelNote } : {}),
       tier: 'managed_cli',
       family: familyOfProvider(req.provider),
       usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },

@@ -79,6 +79,8 @@ export class ContextEngine {
           model: input.model,
           tier: input.tier,
           modelWindow,
+          // Another provider, tier or model cannot resume the old agent's session: the next turn starts a new one.
+          ...(changed ? { externalSessionId: null } : {}),
         })!;
       }
       return existing;

@@ -132,3 +132,37 @@ test('ContextEngine refuses surgical pruning on Tier 2 ACP CLIs and uses Compile
   assert.equal(store.getSession(ses.id)?.externalSessionId, null);
   assert.ok(rotated.snapshot.items.some((i) => i.label === pinned.label && i.pinned));
 });
+
+test('ContextEngine.ensureSession forgets the external session when the provider, tier or model changes', () => {
+  const store = new Store(openDatabase(':memory:'));
+  const engine = new ContextEngine(store);
+  const project = store.createProject({ name: 'Switch', repoPath: '/tmp/switch-repo' });
+  const base = {
+    projectId: project.id,
+    agentRole: 'studio:architect',
+    scopeType: 'project',
+    scopeId: project.id,
+    provider: 'claude-acp' as const,
+    model: 'claude-sonnet-5-5',
+    tier: 'managed_cli' as const,
+  };
+  const ses = engine.ensureSession(base);
+  store.updateSession(ses.id, { externalSessionId: 'claude-sess-1' });
+
+  // Same provider, tier and model: the session resumes.
+  assert.equal(engine.ensureSession(base).externalSessionId, 'claude-sess-1');
+  // A window-only change keeps it too.
+  assert.equal(engine.ensureSession({ ...base, modelWindow: 500_000 }).externalSessionId, 'claude-sess-1');
+
+  // Another model of the same provider: never resume the old one's session.
+  assert.equal(engine.ensureSession({ ...base, model: 'claude-opus-5-5' }).externalSessionId, null);
+
+  store.updateSession(ses.id, { externalSessionId: 'claude-sess-2' });
+  const switched = engine.ensureSession({ ...base, provider: 'codex-acp', model: 'gpt-6.2-sol' });
+  assert.equal(switched.id, ses.id, 'the same session row');
+  assert.equal(switched.provider, 'codex-acp');
+  assert.equal(switched.externalSessionId, null, 'a Codex turn never tries to resume a Claude session id');
+
+  store.updateSession(ses.id, { externalSessionId: 'codex-sess-1' });
+  assert.equal(engine.ensureSession({ ...base, provider: 'pi-openai', model: 'gpt-6.2-sol', tier: 'owned' }).externalSessionId, null);
+});

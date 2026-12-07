@@ -532,6 +532,7 @@ export function App() {
           <NewProjectModal
             key={projectForm.state.session.seq}
             open={projectForm.state.open}
+            providers={providers}
             onClose={() => projectForm.close(projectForm.state!.session)}
             onCreated={(id) => {
               if (stillOpen(projectForm)) switchProject(id);
