@@ -15,3 +15,4 @@ export {
   type FolderOwnership,
   type LockRetry,
 } from './attachments.ts';
+export { SecretStore, SecretStoreError, defaultSecretsDir, isSecretName } from './secrets.ts';
