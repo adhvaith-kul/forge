@@ -20,13 +20,10 @@ An open-source, local-first, zero-telemetry AI software studio for solo founders
 - Node.js 22.18+ (tested on Node 26 with built-in `node:sqlite`)
 - Git + GitHub CLI (`gh`) for PR/CI automation
 - Any supported agent CLI (**Claude Code**, **Codex CLI**, **Antigravity / Gemini CLI**, **OpenCode**) and/or API keys via `pi-ai` (Anthropic, OpenAI, Google, OpenRouter)
-- A checkout of the `chassis` repository at `~/Developer/chassis` (or elsewhere, with `CHASSIS_ROOT` set): `npm install` runs `scripts/link-chassis.mjs`, which links `@chassis/chat` from it and fails when it is missing
 
 ## Quick Start
 ```sh
-# only when chassis is not at ~/Developer/chassis:
-# export CHASSIS_ROOT=/path/to/chassis
-npm install            # also links @chassis/chat from $CHASSIS_ROOT
+npm install            # everything, @namay-foundry/chat included, comes from public npm
 npm run build:web
 npm start              # → http://127.0.0.1:4317/
 ```
@@ -39,7 +36,6 @@ npm run dev:demo       # → http://127.0.0.1:4317/ with pre-seeded demo project
 ## Development
 ```sh
 npm test               # full unit + integration + axiomatic-design test suite
-npm run postinstall    # re-link @chassis/chat (for example in a new git worktree)
 npm run typecheck      # server, packages, and web TypeScript checks
 npm run build:web      # production Vite bundle
 ```

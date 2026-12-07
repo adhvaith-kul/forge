@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowDown, CircleAlert } from 'lucide-react';
-import { MessageList, useStickyFollow } from '@chassis/chat';
-import type { ChatMessage } from '@chassis/chat/runtime';
+import { MessageList, useStickyFollow } from '@namay-foundry/chat';
+import type { ChatMessage } from '@namay-foundry/chat/runtime';
 import type { ModelFamily, Project, RailUpdateMeta, StudioMessage, Turn } from '#shared';
 import { useLive, type LiveStore } from '../../live.ts';
 import { announcer } from '../../shell/announcements.ts';

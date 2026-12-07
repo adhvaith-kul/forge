@@ -29,7 +29,6 @@
     "#build/*": "./packages/build/src/*.ts"
   },
   "scripts": {
-    "postinstall": "node scripts/link-chassis.mjs",
     "start": "node apps/server/src/cli.ts",
     "dev": "node --watch apps/server/src/cli.ts",
     "dev:demo": "AL_DEMO=1 AL_FAKE_LIVE=1 node apps/server/src/cli.ts",
@@ -46,6 +45,7 @@
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@hono/node-server": "^1.19.11",
     "@mariozechner/pi-ai": "^0.73.1",
+    "@namay-foundry/chat": "1.0.0-rc.0",
     "@pierre/diffs": "1.6.4",
     "@pierre/trees": "1.0.0",
     "diff": "^8.0.2",

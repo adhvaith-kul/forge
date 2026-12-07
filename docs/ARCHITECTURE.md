@@ -6,7 +6,7 @@ An open-source, local-first, zero-telemetry AI software studio for solo founders
 
 ## 0. Setting up a checkout
 
-`npm install` runs `scripts/link-chassis.mjs` (the `postinstall` script), which links `@chassis/chat` into `node_modules` from `$CHASSIS_ROOT`, by default `~/Developer/chassis`. The install fails with a message when that checkout is missing. Because the link is made per checkout, a new git worktree needs `npm run postinstall` (or `npm ci`) of its own.
+`npm install` (or `npm ci`) is all a checkout needs. Every dependency comes from public npm, the chat surfaces included: `@namay-foundry/chat` is pinned to an exact version in `package.json`. No sibling repository or credential is required.
 
 ---
 

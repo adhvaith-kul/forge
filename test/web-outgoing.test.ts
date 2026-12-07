@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ComposerAttachment } from '@chassis/chat/attachments';
+import type { ComposerAttachment } from '@namay-foundry/chat/attachments';
 import type { Initiative, MessageAttachment, SideChat, StudioMessage, Turn } from '#shared';
 import { SILENT, announceReply, createAnnouncer } from '../apps/web/src/shell/announcements.ts';
 import { createCallSeqs } from '../apps/web/src/shell/callSeqs.ts';

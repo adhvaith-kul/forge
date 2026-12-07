@@ -1,6 +1,6 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/chat/ChatComposer.tsx
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ChatComposer } from '@chassis/chat';
+import { ChatComposer } from '@namay-foundry/chat';
 import { ATTACHMENT_ACCEPT, type Project } from '#shared';
 import { attachmentSendBlock, composerAttachments } from '../../shell/composerAttachments.ts';
 import {
