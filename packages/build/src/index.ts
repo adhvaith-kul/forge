@@ -27,3 +27,12 @@ export {
 } from './verifier.ts';
 export { WORKER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, DIFFMAP_SYSTEM_PROMPT } from './prompts.ts';
 export { createWorkspaceTools, resolveJailedPath, WORKSPACE_LIMITS } from './workspace-tools.ts';
+export { PrWatcher, prBlockerTitle, prEndLogText, PR_WATCH_INTERVAL_MS, type PrPollResult, type PrWatcherDeps } from './pr-watch.ts';
+export {
+  BROWSER_MCP_NAME,
+  buildBrowserMcpServer,
+  findPlaywrightMcpCli,
+  resolveBrowserMcpServer,
+  type BrowserMcpResolution,
+  type StdioMcpServer,
+} from './browser-mcp.ts';

@@ -28,7 +28,16 @@ export {
 } from './repo.ts';
 export { describeTaskWorktree, forceRemoveTaskWorktree, removeTaskWorktree, type WorktreeRemoval } from './worktree-removal.ts';
 export { worktreeIdentity, type TaskWorktree } from './worktree-identity.ts';
-export { GitHubClient, githubRefusal, type PullRequestResult, type PullRequestSnapshot, type PullRequestStatus } from './github.ts';
+export {
+  GITHUB_CI_LIMITS,
+  GitHubClient,
+  githubRefusal,
+  type FailingCi,
+  type PullRequestResult,
+  type PullRequestSnapshot,
+  type PullRequestStatus,
+  type ReviewThread,
+} from './github.ts';
 export {
   MAX_MEMORY_MD_BYTES,
   blueprintFilePath,

@@ -49,6 +49,7 @@ import { newId, type Store } from '#store';
 import { readPair } from './commit-diffs.ts';
 import { dropMalformedTourFields, normalizeDiffmap } from './diffmap-normalize.ts';
 import { TaskMerger, type MergeLimits, type MergeOptions, type MergePoint } from './merger.ts';
+import { resolveBrowserMcpServer } from './browser-mcp.ts';
 import type { PreviewManager } from './preview.ts';
 import { DIFFMAP_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT, reviewerSystemPrompt } from './prompts.ts';
 import { RunLog } from './run-log.ts';
@@ -805,6 +806,12 @@ export class BuildOrchestrator {
       this.createMcpSession && workerTier === 'managed_cli'
         ? this.createMcpSession({ projectId: project.id, taskId: task.id, actor: `agent:worker:${task.id}` })
         : undefined;
+    // Tier 2 workers with Playwright on get browser tools for the project's verify URL, and only its loopback origin.
+    // Not the task's preview: the run stopped it above, and it cannot be started again while the run owns the task.
+    const appUrl = project.settings.verifyUrl;
+    const browser = workerTier === 'managed_cli' && project.settings.playwrightEnabled && appUrl ? resolveBrowserMcpServer({ url: appUrl }) : null;
+    if (browser?.server) log(`Browser tools attached for ${browser.server.args.at(-1)}.`);
+    else if (browser) log(browser.reason, 'warn');
     const commentIds = comments.map((c) => c.id);
     /** Until the worker shows activity, or completes its turn, the send is pending; the turn over, nothing confirms it. */
     let awaitingActivity = false;
@@ -835,6 +842,7 @@ export class BuildOrchestrator {
       workerRes = await this.runtime.runTurn({
         mcpServerUrl: mcp?.url,
         mcpBearerToken: mcp?.token,
+        extraMcpServers: browser?.server ? [browser.server] : undefined,
         provider: workerCfg.provider,
         model: workerCfg.model,
         systemPrompt: WORKER_SYSTEM_PROMPT,

@@ -8,7 +8,7 @@ import { Hono } from 'hono';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 import { BlueprintWriter } from '#blueprint';
-import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type MergeLimits, type PreviewTimeLimits } from '#build';
+import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, PrWatcher, PR_WATCH_INTERVAL_MS, type MergeLimits, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
 import { GitHubClient, inspectRepo, type RepoInspection } from '#git';
 import { DefaultRuntimeRegistry, createProviderSetup, type ProviderSetup, type RuntimeRegistry } from '#runtime';
@@ -36,6 +36,7 @@ import { StudioService } from '#studio';
 import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, sendClaiming, trackMessageArrival, type AttachmentLimits } from './attachment-routes.ts';
 import { seedDemoData } from './demo.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
+import { mountPrRoutes } from './pr-routes.ts';
 import { mountProviderRoutes } from './provider-routes.ts';
 import { mountSideChatRoutes } from './side-chat-routes.ts';
 import { readTaskDiff } from './task-diff.ts';
@@ -170,6 +171,11 @@ export interface CreateAppOptions {
     onInstall: (state: ProviderInstallState) => void;
     onChanged: (provider: ProviderKind) => void;
   }) => ProviderSetup;
+  /**
+   * How often open PRs are read from GitHub for CI and conflicts (see `PrWatcher`); 0 never. Default every two
+   * minutes, never in demo mode (its PRs are not on GitHub).
+   */
+  prWatchIntervalMs?: number;
 }
 
 /** How often a server that started while another held the attachments folder tries to take its lock (see `LockRetry`). */
@@ -392,6 +398,19 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   // Merges an earlier process began are settled, and what they left to do is done, while the server already answers.
   const mergesRecovered = build.merger.recover();
 
+  // Open PRs are read from GitHub on a timer: CI that fails or passes, conflicts, PRs merged or closed elsewhere.
+  const prWatcher = new PrWatcher({
+    store,
+    github,
+    intervalMs: opts.prWatchIntervalMs ?? (opts.demo ? 0 : PR_WATCH_INTERVAL_MS),
+    isTaskBusy: (taskId) => build.isTaskBusy(taskId),
+    onTaskUpdated: (projectId, taskId) => broadcast({ type: 'task.updated', projectId, taskId }),
+    onInboxUpdated: (projectId) => broadcast({ type: 'inbox.updated', projectId }),
+    onTaskEvent: (projectId, taskId, event) => broadcast({ type: 'task.event', projectId, taskId, event }),
+  });
+  prWatcher.start();
+  undo.push(() => void prWatcher.dispose());
+
   // Demo mode seeds once into an empty database, backed by a real local git repo.
   const demoSeed = opts.demo && store.listProjects().length === 0 ? seedDemoData(store, context, { dbPath: opts.dbPath ?? ':memory:' }) : null;
   if (demoSeed !== null) undo.push(() => demoSeed.dispose());
@@ -462,12 +481,15 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
     store,
     context,
     registry: mcpRegistry,
+    github,
     onInboxUpdated: (projectId) => broadcast({ type: 'inbox.updated', projectId }),
+    onTaskUpdated: (projectId, taskId) => broadcast({ type: 'task.updated', projectId, taskId }),
   });
   /** A run or merge is using the task's records and worktree: nothing that holds them can be deleted. */
   const assertNotBusy = (task: Task) =>
     assert(!build.isTaskBusy(task.id), 'TASK_BUSY', `Task "${task.title}" is building or merging; delete it when that ends`);
   mountTaskRoutes(app, { store, build, previews, broadcast, editors: opts.editors });
+  mountPrRoutes(app, { store, github, broadcast });
   mountSideChatRoutes(app, { store, studio, afterDelete: sweepAttachments });
   mountAttachmentRoutes(app, { store, limits: attachmentLimits });
   mountProviderRoutes(app, { setup: providerSetup });
@@ -943,6 +965,7 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
     mergesRecovered,
     mcpRegistry,
     createMcpSession,
+    prWatcher,
     /** Path of the seeded demo git repo (demo mode only). */
     demoRepoPath: demoSeed?.repoPath ?? null,
     /**
@@ -969,9 +992,10 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
         attachmentsReleased = store.attachments.drained(ATTACHMENT_DRAIN_MS).then(releaseAttachments);
       }
       build.merger.close();
+      const watchStopped = prWatcher.dispose();
       const stopped = previews.dispose();
       const previewsDone = previews.activeCount > 0 ? stopped.then(() => demoSeed?.dispose()) : (demoSeed?.dispose(), stopped);
-      return Promise.all([previewsDone, attachmentsReleased]).then(() => undefined);
+      return Promise.all([previewsDone, attachmentsReleased, watchStopped]).then(() => undefined);
     },
     listen(port = 4317, hostname = '127.0.0.1') {
       const server = serve({ fetch: app.fetch, port, hostname });

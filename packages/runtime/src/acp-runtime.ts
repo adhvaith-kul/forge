@@ -856,16 +856,22 @@ export async function runAcpClientTurn(
     })
     .onNotification('session/update', (ctx) => onUpdate(ctx.params));
 
-  const mcpServers: McpServer[] = req.mcpServerUrl
-    ? [
-        {
-          type: 'http',
-          name: 'assembly-line',
-          url: req.mcpServerUrl,
-          headers: req.mcpBearerToken ? [{ name: 'Authorization', value: `Bearer ${req.mcpBearerToken}` }] : [],
-        },
-      ]
-    : [];
+  const mcpServers: McpServer[] = [
+    ...(req.mcpServerUrl
+      ? [
+          {
+            type: 'http' as const,
+            name: 'assembly-line',
+            url: req.mcpServerUrl,
+            headers: req.mcpBearerToken ? [{ name: 'Authorization', value: `Bearer ${req.mcpBearerToken}` }] : [],
+          },
+        ]
+      : []),
+    // ACP stdio servers carry no `type`; `env` is required.
+    ...(req.extraMcpServers ?? []).map((s) => ({ name: s.name, command: s.command, args: [...s.args], env: (s.env ?? []).map((e) => ({ ...e })) })),
+  ];
+  const names = mcpServers.map((s) => s.name);
+  assert(new Set(names).size === names.length, 'ACP_MCP_NAMES', `MCP server names must differ: ${names.join(', ')}`);
 
   let prompt = '';
   let inputTokens = 0;
