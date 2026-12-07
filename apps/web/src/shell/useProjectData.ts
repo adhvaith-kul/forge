@@ -100,6 +100,28 @@ export function useProjectData(onError: (message: string) => void) {
     setActiveProjectId((cur) => cur ?? projRes.projects[0]?.id ?? null);
   }, [globalOrder]);
 
+  /**
+   * Checks the providers again (only them, not the projects or the active project's data). Calls close together are
+   * merged into one, and an answer older than the latest one asked for is dropped.
+   */
+  const providerSeq = useRef(0);
+  const providerTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const refreshProviders = useCallback(() => {
+    clearTimeout(providerTimer.current);
+    providerTimer.current = setTimeout(() => {
+      const seq = ++providerSeq.current;
+      api
+        .providers()
+        .then((res) => {
+          if (seq !== providerSeq.current) return;
+          setProviders(res.providers);
+          setGithub(res.github);
+        })
+        .catch(() => {});
+    }, 300);
+  }, []);
+  useEffect(() => () => clearTimeout(providerTimer.current), []);
+
   // A project deleted here leaves the list at once, and no list loaded before that brings it back.
   useEffect(
     () =>
@@ -170,16 +192,21 @@ export function useProjectData(onError: (message: string) => void) {
       connectEvents(
         (event) => {
           liveStore.dispatch({ type: 'event', event });
-          if (event.projectId === activeId.current && reloadsProject(event)) load(event.projectId);
+          // A sign-in, sign-out or install ended: provider readiness may have changed wherever it is shown.
+          if (event.type === 'provider.updated') refreshProviders();
+          else if (event.projectId === activeId.current && reloadsProject(event)) load(event.projectId);
         },
         (status) => {
           setLive(status);
           if (status === 'offline') for (const store of [liveStore, sideLiveStore]) store.dispatch({ type: 'gap' });
           // Whatever changed before the stream (re)opened was not announced here.
-          else if (status === 'live' && activeId.current !== null) load(activeId.current);
+          else if (status === 'live') {
+            refreshProviders();
+            if (activeId.current !== null) load(activeId.current);
+          }
         },
       ),
-    [load],
+    [load, refreshProviders],
   );
 
   /** Reloads everything. `load` ignores a project that is no longer active. */
@@ -207,6 +234,7 @@ export function useProjectData(onError: (message: string) => void) {
     project,
     setActiveProjectId,
     providers,
+    refreshProviders,
     github,
     live,
     data: scoped ? loaded.data : NO_DATA,

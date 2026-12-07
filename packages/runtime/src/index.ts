@@ -11,7 +11,28 @@ export type {
   RuntimeTurnResult,
   TurnUsage,
 } from './types.ts';
-export { ACP_DRIVERS, PI_AI_PROVIDERS, detectAllProviders, familyOfProvider, tierOfProvider, type AcpDriverSpec } from './drivers.ts';
+export {
+  ACP_DRIVERS,
+  acpDrivers,
+  PI_AI_PROVIDERS,
+  STATUS_TIMEOUT_MS,
+  deriveReadiness,
+  detectAcpProvider,
+  detectAllProviders,
+  familyOfProvider,
+  findProviderCli,
+  parseVersion,
+  resolveAdapterCommand,
+  resolveDriverCommand,
+  tierOfProvider,
+  withCodexPath,
+  type AcpDriverSpec,
+  type DetectOptions,
+  type ResolveDeps,
+  type ResolvedCommand,
+} from './drivers.ts';
+export * from './adapter-install.ts';
+export * from './auth/index.ts';
 export { PiAiRuntime, resolvePiModel, toPiMessages, roundsExhaustedText } from './pi-runtime.ts';
 export {
   AcpRuntime,

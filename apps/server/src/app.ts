@@ -11,7 +11,7 @@ import { BlueprintWriter } from '#blueprint';
 import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type MergeLimits, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
 import { GitHubClient, inspectRepo, type RepoInspection } from '#git';
-import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
+import { DefaultRuntimeRegistry, createProviderSetup, type ProviderSetup, type RuntimeRegistry } from '#runtime';
 import {
   BlueprintKindSchema,
   InitiativePatchInputSchema,
@@ -25,6 +25,9 @@ import {
   StudioMessageInputSchema,
   TaskTrackSchema,
   type ProjectSettings,
+  type ProviderAuthState,
+  type ProviderInstallState,
+  type ProviderKind,
   type ServerEvent,
   type Task,
 } from '#shared';
@@ -33,6 +36,7 @@ import { StudioService } from '#studio';
 import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, sendClaiming, trackMessageArrival, type AttachmentLimits } from './attachment-routes.ts';
 import { seedDemoData } from './demo.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
+import { mountProviderRoutes } from './provider-routes.ts';
 import { mountSideChatRoutes } from './side-chat-routes.ts';
 import { readTaskDiff } from './task-diff.ts';
 import { assertProjectSettings, mountTaskRoutes, optionalJson, statusOfInvariant, type TaskRoutesDeps } from './task-routes.ts';
@@ -154,6 +158,18 @@ export interface CreateAppOptions {
    * `dispose()` removes. Keys are never written to the database.
    */
   secretsDir?: string;
+  /**
+   * The app's data folder. Pinned ACP adapters installed from Settings go to `<dataDir>/tools/<agentId>/<version>/`;
+   * without one, none are installed or used (the pinned npx fallback still is).
+   */
+  dataDir?: string;
+  /** Provider sign-in and install, replaceable in tests (default: the official CLIs). */
+  providerSetup?: (callbacks: {
+    toolsDir: string | null;
+    onAuth: (state: ProviderAuthState) => void;
+    onInstall: (state: ProviderInstallState) => void;
+    onChanged: (provider: ProviderKind) => void;
+  }) => ProviderSetup;
 }
 
 /** How often a server that started while another held the attachments folder tries to take its lock (see `LockRetry`). */
@@ -254,7 +270,9 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   // A server that started read-only and has now taken the folder's lock sweeps at once, then on the schedule above.
   store.attachments.onOwner(sweepAttachments);
   const context = new ContextEngine(store);
-  const runtime = opts.runtime ?? new DefaultRuntimeRegistry();
+  // Pinned adapters installed from Settings live under `<dataDir>/tools` (resolved: a relative data dir works too).
+  const toolsDir = opts.dataDir ? path.resolve(opts.dataDir, 'tools') : null;
+  const runtime = opts.runtime ?? new DefaultRuntimeRegistry({ toolsDir });
   const github = opts.github ?? new GitHubClient();
 
   const sockets = new Set<WebSocket>();
@@ -273,6 +291,16 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   /** Which keys are set (not empty); the one answer both routes give. */
   const configuredKeys = (): Record<string, boolean> =>
     Object.fromEntries(Object.entries(getApiKeys()).map(([k, v]) => [k, Boolean(v && v.trim().length > 0)]));
+
+  // Provider sign-in and confirmed installs, into the same tools folder the runtime reads.
+  const providerCallbacks = {
+    toolsDir,
+    onAuth: (state: ProviderAuthState) => broadcast({ type: 'provider.auth', projectId: '', provider: state.provider, state }),
+    onInstall: (state: ProviderInstallState) => broadcast({ type: 'provider.install', projectId: '', provider: state.provider, state }),
+    onChanged: (provider: ProviderKind) => broadcast({ type: 'provider.updated', projectId: '', provider }),
+  };
+  const providerSetup = opts.providerSetup ? opts.providerSetup(providerCallbacks) : createProviderSetup(providerCallbacks);
+  undo.push(() => providerSetup.dispose());
 
   // Per-turn MCP tokens for Tier 2 ACP CLIs; the URL is finalized once `listen()` knows the real port.
   const mcpRegistry = new McpSessionRegistry();
@@ -442,6 +470,7 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   mountTaskRoutes(app, { store, build, previews, broadcast, editors: opts.editors });
   mountSideChatRoutes(app, { store, studio, afterDelete: sweepAttachments });
   mountAttachmentRoutes(app, { store, limits: attachmentLimits });
+  mountProviderRoutes(app, { setup: providerSetup });
 
   // -------------------------------------------------------------------------
   // Health, Providers & Settings
@@ -925,6 +954,7 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
      */
     dispose(): Promise<void> {
       clearInterval(attachmentSweeper);
+      providerSetup.dispose();
       store.attachments.stopAccepting();
       const releaseAttachments = () => {
         store.attachments.release();
