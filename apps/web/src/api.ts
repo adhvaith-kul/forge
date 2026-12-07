@@ -381,6 +381,14 @@ export const api = {
     request<{ task: Task }>(`/api/projects/${projectId}/tasks`, { method: 'POST', body: JSON.stringify(input) }),
   /** Returns once the run is accepted; what happens next arrives as task events. */
   runTask: (taskId: string) => request<{ task: Task; run: number }>(`/api/tasks/${taskId}/run`, { method: 'POST' }),
+  /**
+   * Stops the task's running build; the task answered is blocked ("Cancelled by user"). With `run`, only that run:
+   * refused with `TASK_RUN_CHANGED` when another one is running.
+   */
+  cancelTask: (taskId: string, opts: { run?: number } = {}) =>
+    request<{ task: Task }>(`/api/tasks/${taskId}/cancel`, { method: 'POST', body: JSON.stringify(opts) }),
+  /** Reads the CI status of the task's PR from GitHub again. */
+  refreshTaskCi: (taskId: string) => request<{ task: Task }>(`/api/tasks/${taskId}/refresh-ci`, { method: 'POST' }),
   /** Merges exactly the reviewed commit (null: the task has none); refused with `HEAD_CHANGED` when another one is recorded. */
   mergeTask: (taskId: string, headSha: string | null) =>
     request<{ task: Task }>(`/api/tasks/${taskId}/merge`, { method: 'POST', body: JSON.stringify({ headSha }) }),

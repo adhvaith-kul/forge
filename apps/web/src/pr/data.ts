@@ -235,7 +235,7 @@ export function useTextDraft(key: string): string | undefined {
 
 // ---- Requests ----------------------------------------------------------------
 
-export const actionKey = (action: 'editor' | 'preview' | 'worktree' | `step ${MergeStepKind}`, taskId: string) => `${action}:${taskId}`;
+export const actionKey = (action: 'editor' | 'preview' | 'worktree' | 'cancel' | 'ci' | `step ${MergeStepKind}`, taskId: string) => `${action}:${taskId}`;
 export const noteKey = (taskId: string) => `note:${taskId}`;
 export { commentKey };
 
@@ -261,6 +261,19 @@ export function taskAction(subject: string, action: TaskAction, call: () => Prom
       throw isHeadChanged(e) ? new Error(HEAD_CHANGED) : e;
     }
   });
+}
+
+/**
+ * Stops the task's running build; the task, blocked, arrives as `task.updated`. `run` is the run that was shown:
+ * when another one has started since, it is not stopped.
+ */
+export function cancelTask(taskId: string, run: number | null): Promise<boolean> {
+  return requests.run(actionKey('cancel', taskId), () => api.cancelTask(taskId, run === null ? {} : { run }));
+}
+
+/** Reads the CI status of the task's PR from GitHub again; the task arrives as `task.updated`. */
+export function refreshTaskCi(taskId: string): Promise<boolean> {
+  return requests.run(actionKey('ci', taskId), () => api.refreshTaskCi(taskId));
 }
 
 /** Does a step after a merge again; whether it worked is on the task. */

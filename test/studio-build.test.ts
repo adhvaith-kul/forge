@@ -6,7 +6,7 @@ import test from 'node:test';
 import { BuildOrchestrator } from '#build';
 import { ContextEngine } from '#context';
 import { execBin, initRepo } from '#git';
-import { DefaultRuntimeRegistry } from '#runtime';
+import { DefaultRuntimeRegistry, type RuntimeRegistry } from '#runtime';
 import { openDatabase, Store } from '#store';
 import { StudioService } from '#studio';
 
@@ -22,7 +22,17 @@ test('Full lifecycle: Studio Deepen → Axiomatic Challenge → Plan → Build �
 
     const store = new Store(openDatabase(':memory:'));
     const context = new ContextEngine(store);
-    const runtime = new DefaultRuntimeRegistry();
+    const offline = new DefaultRuntimeRegistry();
+    // The offline worker writes nothing; this one adds the export, so the run has a change to verify and review.
+    const runtime: RuntimeRegistry = {
+      detectProviders: (k) => offline.detectProviders(k),
+      familyOf: (p) => offline.familyOf(p),
+      tierOf: (p) => offline.tierOf(p),
+      runTurn: async (req) => {
+        if (req.permissionPolicy === 'workspace_write') fs.writeFileSync(path.join(req.cwd!, 'export.js'), 'export const exportJson = (data) => JSON.stringify(data);\n');
+        return offline.runTurn(req);
+      },
+    };
     const studio = new StudioService({ store, runtime, context });
     const build = new BuildOrchestrator({ store, runtime, context });
 

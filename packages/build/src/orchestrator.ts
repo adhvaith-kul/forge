@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import {
   DiffmapSchema,
   InboxOptionSchema,
-  LIMITS,
   ReviewVerdictSchema,
   assert,
   TASK_EVENT_LIMITS,
@@ -40,13 +39,14 @@ import {
   requireBaseBranch,
   resolveTaskWorktreePath,
   revParse,
+  type PullRequestStatus,
 } from '#git';
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
 import { readPair } from './commit-diffs.ts';
 import { TaskMerger, type MergeLimits, type MergeOptions, type MergePoint } from './merger.ts';
 import type { PreviewManager } from './preview.ts';
-import { DIFFMAP_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT } from './prompts.ts';
+import { DIFFMAP_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT, reviewerSystemPrompt } from './prompts.ts';
 import { RunLog } from './run-log.ts';
 import { runVerificationSuite, verifyHttpEndpoint, type BrowserCheck } from './verifier.ts';
 import { createWorkspaceTools } from './workspace-tools.ts';
@@ -70,6 +70,16 @@ const IN_FLIGHT_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(['buildi
 const MAX_DECISION_OPTIONS = 6;
 const NOT_STARTED = 'The worker did not start; the feedback was not delivered';
 const DEFAULT_MEMORY_DOC = '# Project Memory & Conventions\n';
+const CANCELLED = 'Cancelled by user';
+const NO_CHANGES = 'Worker completed without making any file changes';
+
+/** Thrown at the first checkpoint after {@link BuildOrchestrator.cancelTask}; the task has recorded it already. */
+class RunCancelled extends Error {
+  constructor() {
+    super(CANCELLED);
+    this.name = 'RunCancelled';
+  }
+}
 
 export interface BuildHooks {
   onTaskUpdated?: (projectId: string, taskId: string) => void;
@@ -104,6 +114,12 @@ interface ActiveRun {
   request: RunRequest;
   /** The open comments were read and handed to the worker. */
   commentsTaken: boolean;
+  /** Aborted by {@link BuildOrchestrator.cancelTask}: every model turn of the run gets its signal. */
+  controller: AbortController;
+  /** Where the run is now. */
+  phase: { current: string };
+  /** The run's log: a cancel writes the worker's buffered text before its own event. */
+  log: RunLog;
 }
 
 /**
@@ -185,6 +201,9 @@ export class BuildOrchestrator {
   readonly merger: TaskMerger;
   /** In-process locks (TigerStyle: one build, one resolution per entity at a time). */
   private readonly activeRuns = new Map<string, ActiveRun>();
+  /** The latest CI read of each task's PR: an answer to an earlier one, arriving later, is not recorded. */
+  private readonly ciReads = new Map<string, number>();
+  private ciReadSeq = 0;
   private readonly resolvingInbox = new Set<string>();
 
   constructor(deps: {
@@ -318,6 +337,79 @@ export class BuildOrchestrator {
     return this.activeRuns.has(taskId) || this.merger.isBusy(taskId);
   }
 
+  /**
+   * Stops the task's running build. Synchronous: the task is `blocked` ("Cancelled by user") when this returns, with
+   * that in its log, and feedback no worker confirmed is owed again. The run's model turn is aborted; the run itself
+   * ends at its next checkpoint, which releases its lock (until then a new run is refused: one worktree, one writer).
+   * Stopping a run that is already stopping changes nothing. With `run`, only that run is stopped: a Stop pressed on
+   * a run that has ended since does not stop the next one (`TASK_RUN_CHANGED`).
+   */
+  cancelTask(taskId: string, opts: { run?: number } = {}): Task {
+    const task = this.store.getTask(taskId);
+    assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
+    const active = this.activeRuns.get(taskId);
+    assert(active, 'TASK_NOT_RUNNING', `Task "${task.title}" is ${task.status}; only a running build can be stopped`);
+    assert(
+      opts.run === undefined || opts.run === active.run,
+      'TASK_RUN_CHANGED',
+      `Run ${opts.run} of "${task.title}" has ended; run ${active.run} is running now and was not stopped`,
+    );
+    if (active.controller.signal.aborted) return task;
+    active.controller.abort(new RunCancelled());
+    // What the worker said before the cancel comes before it in the log, and nothing it says after is kept.
+    active.log.endAgent();
+    this.returnFeedback(taskId, `${CANCELLED} before the worker showed any activity; the feedback was not delivered`);
+    const { updated, event } = this.store.transaction(() => ({
+      updated: this.store.updateTask(taskId, { status: 'blocked', blockedReason: CANCELLED })!,
+      event: this.store.taskEvents.append(taskId, active.run, { kind: 'failed', level: 'warn', text: CANCELLED, data: { phase: active.phase.current } }),
+    }));
+    if (event) this.emitEvent(event);
+    this.hooks.onTaskUpdated?.(task.projectId, taskId);
+    return updated;
+  }
+
+  /**
+   * Reads the CI status of the task's PR from GitHub and records it on the task, only as the CI of the commit that
+   * was reviewed: a PR whose head is another commit is refused (`PR_HEAD_MISMATCH`), and so is nothing recorded. An
+   * answer that a later read has overtaken, or that is about a PR or a head the task no longer has, is not recorded.
+   */
+  async refreshPrStatus(taskId: string): Promise<Task> {
+    const task = this.store.getTask(taskId);
+    assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
+    const { prNumber, headSha } = task;
+    assert(prNumber !== null, 'TASK_NO_PR', `Task "${task.title}" has no pull request`);
+    const project = this.store.getProject(task.projectId);
+    assert(project, 'PROJECT_NOT_FOUND', `Project ${task.projectId} not found`);
+    const read = ++this.ciReadSeq;
+    this.ciReads.set(taskId, read);
+    let overtaken = false;
+    let status: PullRequestStatus;
+    try {
+      status = await this.github.getPullRequestStatus(project.repoPath, prNumber);
+    } finally {
+      // A later read started meanwhile (it may have ended already): what it finds is what is recorded.
+      overtaken = this.ciReads.get(taskId) !== read;
+      if (!overtaken) this.ciReads.delete(taskId);
+    }
+    const now = this.store.getTask(taskId);
+    assert(now, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
+    if (overtaken) return now;
+    assert(status.state !== 'UNKNOWN', 'PR_VIEW_FAILED', `Cannot read PR #${prNumber} from GitHub; check that gh is installed and signed in`);
+    // A run may have opened another PR, or pushed another commit, meanwhile: this answer is not about it.
+    if (now.prNumber !== prNumber || now.headSha !== headSha) return now;
+    if (headSha !== null && status.headSha !== null && status.headSha.toLowerCase() !== headSha.toLowerCase()) {
+      assert(
+        false,
+        'PR_HEAD_MISMATCH',
+        `PR #${prNumber} is at ${status.headSha.slice(0, 7)} on GitHub, not at the reviewed commit ${headSha.slice(0, 7)}: its CI is not this commit's, and was not recorded. Run the task again so the new commits are verified and reviewed.`,
+      );
+    }
+    if (now.ciStatus === status.ciStatus) return now;
+    const updated = this.store.updateTask(taskId, { ciStatus: status.ciStatus })!;
+    this.hooks.onTaskUpdated?.(project.id, taskId);
+    return updated;
+  }
+
   private emitEvent(event: TaskEvent): void {
     this.hooks.onTaskEvent?.(event.projectId, event.taskId, event);
   }
@@ -403,7 +495,12 @@ export class BuildOrchestrator {
     assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
     const project = this.store.getProject(task.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${task.projectId} not found`);
-    assert(!this.activeRuns.has(taskId), 'TASK_ALREADY_RUNNING', `Task "${task.title}" is already building`);
+    const active = this.activeRuns.get(taskId);
+    assert(
+      active === undefined,
+      'TASK_ALREADY_RUNNING',
+      active?.controller.signal.aborted ? `Task "${task.title}" is still stopping; run it again in a moment` : `Task "${task.title}" is already building`,
+    );
     assert(!IN_FLIGHT_STATUSES.has(task.status), 'TASK_ALREADY_RUNNING', `Task "${task.title}" is already ${task.status}`);
     assert(
       statuses.has(task.status),
@@ -460,9 +557,9 @@ export class BuildOrchestrator {
       }
       return { run, events, started: this.store.updateTask(task.id, { status: 'building', blockedReason: null })! };
     });
-    const active: ActiveRun = { run, request, commentsTaken: false };
-    this.activeRuns.set(task.id, active);
     const log = new RunLog({ store: this.store, taskId: task.id, run, emit: (event) => this.emitEvent(event) });
+    const active: ActiveRun = { run, request, commentsTaken: false, controller: new AbortController(), phase: { current: 'starting' }, log };
+    this.activeRuns.set(task.id, active);
     const done = this.executeRun(started, project, active, log, () => {
       for (const event of events) if (event) this.emitEvent(event);
       this.hooks.onTaskUpdated?.(project.id, task.id);
@@ -472,11 +569,16 @@ export class BuildOrchestrator {
   }
 
   private async executeRun(task: Task, project: Project, active: ActiveRun, log: RunLog, announce: () => void): Promise<Task> {
-    const phase = { current: 'starting' };
+    const { phase } = active;
     try {
       announce();
       return await this.executeTask(task, project, active, log, phase);
     } catch (err) {
+      if (active.controller.signal.aborted) {
+        // `cancelTask` recorded it on the task and in its log; what stopped the run is only how.
+        log.log(`Run stopped during ${phase.current}.`, 'warn');
+        return this.store.getTask(task.id) ?? task;
+      }
       const reason = `Build failed during ${phase.current}: ${err instanceof Error ? err.message : String(err)}`;
       // The task first: it must end up blocked even if its log cannot be written.
       this.store.updateTask(task.id, { status: 'blocked', blockedReason: reason.slice(0, 2_000) });
@@ -485,7 +587,7 @@ export class BuildOrchestrator {
       this.hooks.onTaskUpdated?.(project.id, task.id);
       throw err;
     } finally {
-      this.activeRuns.delete(task.id);
+      if (this.activeRuns.get(task.id) === active) this.activeRuns.delete(task.id);
       try {
         log.endAgent();
       } catch {
@@ -497,10 +599,16 @@ export class BuildOrchestrator {
   private async executeTask(initial: Task, project: Project, active: ActiveRun, runLog: RunLog, phase: { current: string }): Promise<Task> {
     let task = initial;
     const log = runLog.log.bind(runLog);
+    const { signal } = active.controller;
+    /** After every wait: a cancelled run writes nothing more to its task. */
+    const checkpoint = () => {
+      if (signal.aborted) throw new RunCancelled();
+    };
 
     // The app preview runs from this worktree; it ends before anything here touches it.
     phase.current = 'worktree setup';
     await this.previews?.stop(task.id);
+    checkpoint();
 
     const workerCfg = this.resolveRole(project.id, 'worker');
     const workerTier = this.runtime.tierOf(workerCfg.provider);
@@ -528,6 +636,7 @@ export class BuildOrchestrator {
 
     // 1. Prepare isolated git worktree when repoPath is a real git repository (reused on retry/rework)
     const repoInfo = await inspectRepo(project.repoPath);
+    checkpoint();
     let workCwd = project.repoPath;
     let branch = task.branch;
     let worktreePath = task.worktreePath;
@@ -555,12 +664,9 @@ export class BuildOrchestrator {
       }
     }
 
-    task = this.store.updateTask(task.id, {
-      status: 'building',
-      branch,
-      worktreePath,
-      blockedReason: null,
-    })!;
+    // Recorded also when the run was cancelled meanwhile: the next run reuses this worktree.
+    task = this.store.updateTask(task.id, { branch, worktreePath })!;
+    checkpoint();
     this.supersedeOpenTaskItems(project.id, task.id, 'Superseded by a new build run');
     this.hooks.onTaskUpdated?.(project.id, task.id);
 
@@ -578,6 +684,9 @@ export class BuildOrchestrator {
     const comments = owed?.reason === 'changes' ? this.store.comments.toSend(task.id, againFrom) : [];
     const feedback = owed ? this.buildFeedback(initial, owed.reason, owed.inboxId ? (this.store.getInboxItem(owed.inboxId) ?? null) : null, owed.note, comments) : '';
     if (owed && againFrom !== null) log(`Sending the feedback of run ${againFrom} again: its worker did not finish.`);
+    // Exactly the answers this worker is told; one given after this, it never sees (the sign-off gate below).
+    const answeredInBrief = this.taskDecisions(project.id, task.id, 'resolved');
+    const briefAnswers = new Set(answeredInBrief.map((d) => d.id));
 
     const brief = [
       `# Task: ${task.title} (${task.track} track)`,
@@ -592,6 +701,7 @@ export class BuildOrchestrator {
         ? `## Approved Blueprint\n${approvedDocs.map((d) => `### [${d.kind}] ${d.title} (approved v${d.approvedVersion})\n${d.content.slice(0, 2000)}`).join('\n\n')}`
         : '',
       feedback ? `## Feedback From The Previous Attempt (address every point)\n${feedback}` : '',
+      this.decisionsBrief(answeredInBrief, this.taskDecisions(project.id, task.id, 'open')),
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -628,7 +738,7 @@ export class BuildOrchestrator {
     /** Until the worker shows activity, or completes its turn, the send is pending; the turn over, nothing confirms it. */
     let awaitingActivity = false;
     const onActivity = () => {
-      if (!awaitingActivity) return;
+      if (!awaitingActivity || signal.aborted) return;
       this.confirmFeedback(task.id, active.run);
       awaitingActivity = false;
     };
@@ -663,20 +773,24 @@ export class BuildOrchestrator {
         permissionPolicy: 'workspace_write',
         externalSessionId: resumeExternal,
         apiKeys: this.getApiKeys(),
+        signal,
         tools: [
           ...this.workerCoreTools(project.id, task),
           // Tier 1 owned loops get jailed file tools so they can actually implement code.
           ...(workerTier === 'owned' ? createWorkspaceTools(workCwd) : []),
         ],
         onTextDelta: (delta) => {
+          if (signal.aborted) return;
           if (delta.length > 0) onActivity();
           runLog.text(delta);
         },
         onToolEvent: (ev) => {
+          if (signal.aborted) return;
           onActivity();
           runLog.tool(ev);
         },
       });
+      checkpoint();
       onActivity(); // a completed turn has read its feedback
     } catch (err) {
       if (awaitingActivity) {
@@ -728,14 +842,17 @@ export class BuildOrchestrator {
     if (pair) diff = await readPair(this.store, project, pair);
     const headSha = pair?.headSha ?? null;
     let changedFiles: string[] = [];
+    // What was committed is recorded also when the run was cancelled meanwhile; only the status is not moved on.
+    const stopped = signal.aborted;
     task = this.store.transaction(() => {
       if (pair) diff = this.store.diffs.save(project.id, pair, diff);
       // From what is stored: another reader may have stored this pair first.
       changedFiles = diff.files.map((f) => f.path);
-      const updated = this.store.updateTask(task.id, { status: 'verifying', changedFiles, headSha, baseSha: pair?.baseSha ?? null })!;
+      const updated = this.store.updateTask(task.id, { ...(stopped ? {} : { status: 'verifying' as const }), changedFiles, headSha, baseSha: pair?.baseSha ?? null })!;
       this.store.diffs.prune(project.id);
       return updated;
     });
+    checkpoint();
     let unifiedDiff = commitDiffText(diff);
     if (headSha !== null) {
       const committed = headSha !== startSha;
@@ -749,6 +866,48 @@ export class BuildOrchestrator {
     }
     this.hooks.onTaskUpdated?.(project.id, task.id);
 
+    // Gate: the worker asked the founder something. Nothing advances until it is answered; the next run gets the answer.
+    const openDecisions = this.taskDecisions(project.id, task.id, 'open');
+    if (openDecisions.length > 0) {
+      for (const d of openDecisions) log(`Waiting on Inbox decision ${d.id}: ${d.title}`, 'warn');
+      const titles = openDecisions.map((d) => `"${d.title}"`).join(', ');
+      const reason = `Waiting on ${openDecisions.length === 1 ? 'a decision' : `${openDecisions.length} decisions`}: ${titles}. Answer it in the Inbox, then run the task again.`;
+      task = this.store.updateTask(task.id, { status: 'blocked', blockedReason: reason.slice(0, 2_000) })!;
+      runLog.write({ kind: 'failed', level: 'warn', text: task.blockedReason!, data: { phase: 'decision' } });
+      this.hooks.onTaskUpdated?.(project.id, task.id);
+      return task;
+    }
+    // Gate: answered while the worker ran (also a question asked and answered in this run). Its work did not follow
+    // the answer, so it is not signed off; the next run's brief has it.
+    const answeredLate = this.taskDecisions(project.id, task.id, 'resolved').filter((d) => !briefAnswers.has(d.id));
+    if (answeredLate.length > 0) {
+      for (const d of answeredLate) log(`Inbox decision ${d.id} was answered while the worker ran; it did not see the answer: ${d.title}`, 'warn');
+      const titles = answeredLate.map((d) => `"${d.title}"`).join(', ');
+      const reason = `Answered after the worker started: ${titles}. The worker did not see ${answeredLate.length === 1 ? 'the answer' : 'the answers'}; run the task again to build with ${answeredLate.length === 1 ? 'it' : 'them'}.`;
+      task = this.store.updateTask(task.id, { status: 'blocked', blockedReason: reason.slice(0, 2_000) })!;
+      runLog.write({ kind: 'failed', level: 'warn', text: task.blockedReason!, data: { phase: 'decision' } });
+      this.raiseBlocker(project.id, task, runLog, { title: `Decision answered during the run of "${task.title}"`, body: task.blockedReason! });
+      this.hooks.onTaskUpdated?.(project.id, task.id);
+      return task;
+    }
+
+    // Gate: a worker that changed nothing has nothing to verify, review or open a PR for.
+    if (pair !== null && changedFiles.length === 0) {
+      task = this.store.updateTask(task.id, { status: 'blocked', verifications: [], blockedReason: NO_CHANGES })!;
+      runLog.write({ kind: 'failed', level: 'error', text: NO_CHANGES, data: { phase: phase.current } });
+      this.raiseBlocker(project.id, task, runLog, {
+        title: `No changes from the worker on "${task.title}"`,
+        body: [
+          `${NO_CHANGES}: \`${pair.baseSha.slice(0, 7)}..${pair.headSha.slice(0, 7)}\` has no changed files, so there is nothing to verify, review or merge.`,
+          workerRes.text.trim() ? `\n**Worker report:**\n${clipText(workerRes.text.trim(), 2_000)}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      });
+      this.hooks.onTaskUpdated?.(project.id, task.id);
+      return task;
+    }
+
     // 4. Verification Runner (commands vaulted in ContextVault)
     phase.current = 'verification';
 
@@ -759,8 +918,10 @@ export class BuildOrchestrator {
           cwd: workCwd,
           commands: project.settings.checkCommands,
           context: this.context,
+          signal,
         })
       : [];
+    checkpoint();
 
     if (project.settings.verifyUrl) {
       verifications.push(
@@ -770,8 +931,10 @@ export class BuildOrchestrator {
           url: project.settings.verifyUrl,
           context: this.context,
           browserCheck: project.settings.playwrightEnabled ? this.browserCheck : undefined,
+          signal,
         })),
       );
+      checkpoint();
     }
 
     for (const v of verifications) {
@@ -801,26 +964,14 @@ export class BuildOrchestrator {
         blockedReason: `Verification failed (${verifications.filter((v) => !v.passed).map((v) => v.command).join(', ')})`,
       })!;
       runLog.write({ kind: 'failed', level: 'error', text: task.blockedReason ?? 'Verification failed', data: { phase: phase.current } });
-      if (retries >= LIMITS.MAX_TASK_RETRIES || task.track === 'quick') {
-        const blocker = this.store.createInboxItem({
-          projectId: project.id,
-          kind: 'blocker',
-          title: `Verification failed on "${task.title}"`,
-          body: verifications
-            .filter((v) => !v.passed)
-            .map((v) => `- \`${v.command}\`: ${v.summary}`)
-            .join('\n'),
-          entityType: 'task',
-          entityId: task.id,
-          options: [
-            { id: 'retry', label: 'Retry build with failure output', consequence: 'Re-runs worker with vaulted check logs', recommended: true },
-            { id: 'inspect', label: 'Pause and inspect manually', consequence: 'Keeps worktree intact for local debugging' },
-          ],
-          requestedBy: 'system',
-        });
-        runLog.write({ kind: 'signoff', level: 'warn', text: blocker.title, data: { inboxId: blocker.id, itemKind: 'blocker' } });
-        this.hooks.onInboxUpdated?.(project.id);
-      }
+      // Always in the Inbox: a blocked task nobody is told about is stranded.
+      this.raiseBlocker(project.id, task, runLog, {
+        title: `Verification failed on "${task.title}"${retries > 1 ? ` (attempt ${retries})` : ''}`,
+        body: verifications
+          .filter((v) => !v.passed)
+          .map((v) => `- \`${v.command}\`: ${v.summary}`)
+          .join('\n'),
+      });
       this.hooks.onTaskUpdated?.(project.id, task.id);
       return task;
     }
@@ -832,7 +983,8 @@ export class BuildOrchestrator {
 
     const reviewCwd = worktreePath ?? project.repoPath;
     log('Generating Visual Diffmap walkthrough...');
-    const diffmap = await this.generateDiffmap(project.id, task, changedFiles, unifiedDiff, workerRes.text, reviewCwd);
+    const diffmap = await this.generateDiffmap(project.id, task, changedFiles, unifiedDiff, workerRes.text, reviewCwd, signal);
+    checkpoint();
     runLog.write({ kind: 'diffmap', text: diffmap.summary, data: { nodes: diffmap.nodes.length } });
 
     // 6. Cross-Family Simplicity & TigerStyle Safety Review — read-only, in the worktree
@@ -848,7 +1000,10 @@ export class BuildOrchestrator {
       workerRes.text,
       verifications.map((v) => `${v.command}: ${v.summary}`).join('\n'),
       reviewCwd,
+      project.settings.tigerStyleReview,
+      signal,
     );
+    checkpoint();
 
     runLog.write({
       kind: 'review',
@@ -873,10 +1028,16 @@ export class BuildOrchestrator {
     let ciStatus = task.ciStatus;
     if (repoInfo.isGitRepo && repoInfo.githubRepo && branch && worktreePath && headSha) {
       const ghAuth = await this.github.isAuthenticated();
+      checkpoint();
       if (!ghAuth.available) {
         log(`GitHub CLI not authenticated; PR not opened (${ghAuth.reason ?? 'unknown'}). Merging will fail until it is.`, 'warn');
       } else {
         const pushed = await pushBranch(worktreePath, branch, headSha);
+        if (pushed.ok && signal.aborted) {
+          // Stopped while pushing: a PR it has is at the new commit now (its CI is not known); none is opened.
+          if (prNumber) this.store.updateTask(task.id, { ciStatus: 'pending' });
+          checkpoint();
+        }
         if (!pushed.ok) {
           log(`git push failed: ${pushed.error}`, 'warn');
         } else if (prNumber) {
@@ -908,6 +1069,8 @@ export class BuildOrchestrator {
             prNumber = pr.number;
             prUrl = pr.url ?? null;
             ciStatus = 'pending';
+            // Kept also when the run was cancelled meanwhile: the next run pushes to this PR instead of opening another.
+            if (signal.aborted) this.store.updateTask(task.id, { prNumber, prUrl, ciStatus });
             runLog.write({ kind: 'pr', text: `Opened PR #${pr.number}`, data: { action: 'opened', number: pr.number, url: prUrl } });
             log(`Opened GitHub PR #${pr.number}: ${pr.url}`);
           } else {
@@ -915,6 +1078,7 @@ export class BuildOrchestrator {
           }
         }
       }
+      checkpoint();
     }
 
     phase.current = 'sign-off';
@@ -970,6 +1134,57 @@ export class BuildOrchestrator {
     this.hooks.onInboxUpdated?.(project.id);
     this.hooks.onTaskUpdated?.(project.id, task.id);
     return task;
+  }
+
+  /** A `retry` / `inspect` blocker in the Inbox for a run that stopped in `blocked`, and its line in the run log. */
+  private raiseBlocker(projectId: string, task: Task, runLog: RunLog, { title, body }: { title: string; body: string }): void {
+    const blocker = this.store.createInboxItem({
+      projectId,
+      kind: 'blocker',
+      title,
+      body,
+      entityType: 'task',
+      entityId: task.id,
+      options: [
+        { id: 'retry', label: 'Retry build with this feedback', consequence: 'Re-runs the worker on the same branch with what went wrong', recommended: true },
+        { id: 'inspect', label: 'Pause and inspect manually', consequence: 'Keeps the worktree intact for local debugging' },
+      ],
+      requestedBy: 'system',
+    });
+    runLog.write({ kind: 'signoff', level: 'warn', text: blocker.title, data: { inboxId: blocker.id, itemKind: 'blocker' } });
+    this.hooks.onInboxUpdated?.(projectId);
+  }
+
+  /** The task's `decision` items (raised by its worker, in process or through MCP) that are open, or were answered. */
+  private taskDecisions(projectId: string, taskId: string, status: 'open' | 'resolved'): InboxItem[] {
+    return this.store
+      .listInbox(projectId, status === 'resolved')
+      .filter((i) => i.kind === 'decision' && i.entityType === 'task' && i.entityId === taskId && i.status === status)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  /** What the founder answered, and what is still open, for the worker's brief. Empty when there is neither. */
+  private decisionsBrief(answered: InboxItem[], open: InboxItem[]): string {
+    const sections: string[] = [];
+    if (answered.length > 0) {
+      const lines = answered.map((d) => {
+        const option = d.options.find((o) => o.id === d.chosenOption);
+        return [
+          `### ${d.title}`,
+          `- **Choice:** ${option ? `${option.label} (${option.consequence})` : 'No option chosen'}`,
+          d.resolutionNote?.trim() ? `- **Note:** ${d.resolutionNote.trim()}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n');
+      });
+      sections.push(`## Founder Decisions (follow these; do not ask again)\n${lines.join('\n\n')}`);
+    }
+    if (open.length > 0) {
+      sections.push(
+        `## Open Questions (not answered yet: do not guess; do only the work that does not depend on them)\n${open.map((d) => `- ${d.title}`).join('\n')}`,
+      );
+    }
+    return clipText(sections.join('\n\n'), 8_000);
   }
 
   /** In-process tools every worker gets (Tier 2 gets the same through MCP). */
@@ -1070,6 +1285,7 @@ export class BuildOrchestrator {
     unifiedDiff: string,
     workerSummary: string,
     cwd: string,
+    signal: AbortSignal,
   ): Promise<Diffmap> {
     const cfg = this.resolveRole(projectId, 'orchestrator');
     const diffSnippet = unifiedDiff.slice(0, 12_000) || '(diff empty or demo run)';
@@ -1093,6 +1309,7 @@ export class BuildOrchestrator {
       cwd,
       permissionPolicy: 'read_only',
       apiKeys: this.getApiKeys(),
+      signal,
     });
 
     const parsed = DiffmapSchema.parse({
@@ -1111,11 +1328,13 @@ export class BuildOrchestrator {
     workerSummary: string,
     verificationSummary: string,
     cwd: string,
+    tigerStyle: boolean,
+    signal: AbortSignal,
   ): Promise<ReviewVerdict> {
     const res = await this.runtime.runTurn({
       provider: reviewerCfg.provider,
       model: reviewerCfg.model,
-      systemPrompt: REVIEWER_SYSTEM_PROMPT,
+      systemPrompt: reviewerSystemPrompt({ tigerStyle }),
       messages: [
         {
           role: 'user',
@@ -1132,6 +1351,7 @@ export class BuildOrchestrator {
       cwd,
       permissionPolicy: 'read_only',
       apiKeys: this.getApiKeys(),
+      signal,
     });
 
     const verdict = ReviewVerdictSchema.parse({
@@ -1237,9 +1457,15 @@ export class BuildOrchestrator {
     const lines: string[] = [];
     if (reason === 'retry') {
       const failed = task.verifications.filter((v) => !v.passed);
-      lines.push('The previous attempt failed verification:');
-      for (const v of failed) {
-        lines.push(`- \`${v.command}\`: ${v.summary}${v.vaultHandle ? ` (full log: context_query(handle="${v.vaultHandle}"))` : ''}`);
+      if (failed.length > 0) {
+        lines.push('The previous attempt failed verification:');
+        for (const v of failed) {
+          lines.push(`- \`${v.command}\`: ${v.summary}${v.vaultHandle ? ` (full log: context_query(handle="${v.vaultHandle}"))` : ''}`);
+        }
+      } else {
+        // Stopped before verification (e.g. it changed no files): what the blocker said is what went wrong.
+        lines.push(`The previous attempt was blocked: ${item?.title ?? 'it did not finish'}`);
+        if (item?.body.trim()) lines.push(item.body.trim());
       }
     } else if (item === null || item.kind === 'signoff') {
       lines.push('The founder requested changes before merging.');

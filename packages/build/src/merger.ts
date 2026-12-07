@@ -127,6 +127,7 @@ export class TaskMerger {
    *  - a task that has a branch or a head is merged by git alone, exactly at that head: on GitHub (a PR exists, `gh` is
    *    authenticated, the PR's head is the reviewed one, its base has what that was reviewed against, GitHub is told to
    *    merge no other head), or locally, into the default branch of a clean checkout.
+   *  - on GitHub, the PR's CI has not failed, unless `override` (see {@link assertCiNotFailed}).
    * What follows the merge never fails it.
    */
   async merge(taskId: string, opts: MergeOptions): Promise<Task> {
@@ -314,6 +315,7 @@ export class TaskMerger {
       return this.settleMerged(task.id, begun);
     }
     assert(!pr.autoMerge, 'PR_AUTO_MERGE', `Auto-merge is on for PR #${prNumber}: GitHub would merge whatever is pushed to it. Turn it off on GitHub first.`);
+    if (!begun.override) await this.assertCiNotFailed(task, prNumber, cwd, begun.headSha);
     // Only what was reviewed goes in: what comes before it has to be in GitHub's base already, wherever the local one is.
     if (task.baseSha !== null) {
       const base = pr.baseSha === null ? ({ ok: true, contained: false } as const) : await github.containsCommit(cwd, pr.baseSha, task.baseSha);
@@ -338,6 +340,32 @@ export class TaskMerger {
     const why = now.state === 'unknown' ? now.why : `GitHub accepted it, but PR #${prNumber} is not merged yet`;
     this.unknown(task, { ...intent, accepted: true }, why);
     this.assertKnown({ state: 'unknown', why });
+  }
+
+  /**
+   * Reads the CI status of the PR's head, which must be `headSha` (the reviewed one, checked before this: a PR moved
+   * since is refused with `PR_HEAD_MISMATCH`, never judged by another commit's checks), and records it on the task.
+   * Refuses with `CI_FAILED` when CI failed; an explicit override skips this. A status that cannot be read refuses
+   * nothing: GitHub still enforces its own required checks.
+   */
+  private async assertCiNotFailed(task: Task, prNumber: number, cwd: string, headSha: string): Promise<void> {
+    const status = await this.deps.github.getPullRequestStatus(cwd, prNumber);
+    if (status.state === 'UNKNOWN') return;
+    assert(
+      status.headSha === null || status.headSha.toLowerCase() === headSha.toLowerCase(),
+      'PR_HEAD_MISMATCH',
+      `PR #${prNumber} head is ${short(status.headSha ?? '')} but the verified & reviewed commit is ${short(headSha)}; nothing was merged. Run the task again so new commits are verified and reviewed.`,
+    );
+    const now = this.requireTask(task.id);
+    if (status.ciStatus !== now.ciStatus && now.headSha?.toLowerCase() === headSha.toLowerCase()) {
+      this.store.updateTask(task.id, { ciStatus: status.ciStatus });
+      this.deps.onTaskUpdated(task.projectId, task.id);
+    }
+    assert(
+      status.ciStatus !== 'failed',
+      'CI_FAILED',
+      `CI failed on PR #${prNumber} at ${short(headSha)}; nothing was merged. Fix the failing checks (Request Changes, or run the task again), then merge once CI passes.`,
+    );
   }
 
   /** Runs a command that can merge, in a process that is stored in the intent before it is told to go. */

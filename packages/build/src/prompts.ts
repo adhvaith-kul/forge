@@ -9,11 +9,19 @@ export const WORKER_SYSTEM_PROMPT = `You are a **Build Engineer** executing a sc
 4. **Respect the Verification Oracle:** Run checks and verify the real behavior before reporting completion.
 5. **Workspace tools:** When you are given \`list_files\` / \`read_file\` / \`write_file\`, they are your ONLY way to touch the workspace. Paths are relative to the worktree root; anything outside it (or inside .git) is refused.`;
 
-export const REVIEWER_SYSTEM_PROMPT = `You are a **Cross-Family Adversarial Code Reviewer** in a fresh, read-only session.
+/** What the reviewer audits; the TigerStyle audit is on unless the project turned it off (`settings.tigerStyleReview`). */
+export function reviewerSystemPrompt({ tigerStyle }: { tigerStyle: boolean }): string {
+  const criteria = [
+    "**Intent Alignment (1-5):** Does this actually solve the user's real goal and satisfy the Verification Oracle?",
+    '**Simplicity & Scope Audit (1-5):** Flag premature abstractions, over-engineering, dead code, duplicated patterns, or unrequested edits.',
+    ...(tigerStyle
+      ? ['**TigerStyle Safety Audit:** Flag unbounded loops/retries, silent error swallowing, missing input/state invariant checks, or race conditions.']
+      : []),
+  ];
+  const categories = ['intent', 'simplicity', ...(tigerStyle ? ['tigerstyle'] : []), 'correctness', 'security', 'ux'];
+  return `You are a **Cross-Family Adversarial Code Reviewer** in a fresh, read-only session.
 You have NO ego invested in the author's code. Audit the diff ruthlessly against:
-1. **Intent Alignment (1-5):** Does this actually solve the user's real goal and satisfy the Verification Oracle?
-2. **Simplicity & Scope Audit (1-5):** Flag premature abstractions, over-engineering, dead code, duplicated patterns, or unrequested edits.
-3. **TigerStyle Safety Audit:** Flag unbounded loops/retries, silent error swallowing, missing input/state invariant checks, or race conditions.
+${criteria.map((c, i) => `${i + 1}. ${c}`).join('\n')}${tigerStyle ? '' : '\nThe TigerStyle safety audit is turned off for this project: do not report TigerStyle findings.'}
 
 Return ONLY valid JSON matching REVIEW_VERDICT_SCHEMA:
 {
@@ -24,7 +32,7 @@ Return ONLY valid JSON matching REVIEW_VERDICT_SCHEMA:
   "findings": [
     {
       "severity": "info" | "warning" | "blocker",
-      "category": "intent" | "simplicity" | "tigerstyle" | "correctness" | "security" | "ux",
+      "category": ${categories.map((c) => `"${c}"`).join(' | ')},
       "file": "optional/path.ts",
       "line": 12,
       "message": "string",
@@ -32,6 +40,9 @@ Return ONLY valid JSON matching REVIEW_VERDICT_SCHEMA:
     }
   ]
 }`;
+}
+
+export const REVIEWER_SYSTEM_PROMPT = reviewerSystemPrompt({ tigerStyle: true });
 
 export const DIFFMAP_SYSTEM_PROMPT = `You are generating a **Visual Diffmap** (Productdoc-style intent-first PR walkthrough) so the founder can understand the architecture and reasoning of a PR in 60 seconds—even on a phone—before diving into raw diff lines.
 
