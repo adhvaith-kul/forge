@@ -36,3 +36,13 @@ export function createPref<V extends string>(key: string, allowed: readonly V[] 
 }
 
 export type Pref<V extends string> = ReturnType<typeof createPref<V>>;
+
+const browserStorage = () => localStorage;
+
+/** How a newly opened Sacred Inbox item reaches the owner outside the page. */
+export const NOTIFICATION_MODES = ['off', 'notify', 'sound', 'both'] as const;
+export type NotificationMode = (typeof NOTIFICATION_MODES)[number];
+export const notificationMode = createPref<NotificationMode>('al.notifications', NOTIFICATION_MODES, 'notify', browserStorage);
+
+/** The owner chose to skip the first-run setup page; it is not shown again on this browser. */
+export const onboardingDismissed = createPref('al.onboarding', ['', 'dismissed'], '', browserStorage);

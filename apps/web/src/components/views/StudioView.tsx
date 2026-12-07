@@ -8,6 +8,7 @@ import type {
   ModelFamily,
   Project,
   ProviderKind,
+  ProviderStatus,
   StudioMessage,
 } from '#shared';
 import { ApiError, api } from '../../api.ts';
@@ -30,6 +31,7 @@ import { canApplyEdits, createPlanEdits, draftEdit, lostEdits, serverPlan, withP
 import { ReplyFailed, createStudioRequests, type OutgoingMessage } from '../../shell/studioRequests.ts';
 import { mergeMessages } from '../../shell/thread.ts';
 import { verificationDrafts } from '../../shell/verificationDrafts.ts';
+import { STUDIO_ROLES, ProviderStatusBanner } from '../providers/ProviderStatusBanner.tsx';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import {
   Badge,
@@ -140,6 +142,8 @@ export function StudioView({
   selectedId,
   panel,
   onNewInitiative,
+  providers,
+  onOpenSettings,
 }: {
   project: Project;
   initiatives: Initiative[];
@@ -152,6 +156,8 @@ export function StudioView({
   /** The selected initiative's side panel. */
   panel: PanelHost | null;
   onNewInitiative: () => void;
+  providers: ProviderStatus[];
+  onOpenSettings: () => void;
 }) {
   // Each carries the initiative it belongs to; anything for another initiative is never shown or written to.
   const [thread, setThread] = useState<{ initiativeId: string; messages: StudioMessage[] } | null>(null);
@@ -433,6 +439,8 @@ export function StudioView({
                 </>
               }
             />
+
+            <ProviderStatusBanner project={project} providers={providers} roleIds={STUDIO_ROLES} onOpenSettings={onOpenSettings} />
 
             <PhaseBar initiative={selected} busy={busy} onPhase={setPhase} onHasUi={setHasUi} />
 
