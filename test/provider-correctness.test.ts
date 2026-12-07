@@ -3,12 +3,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { getModels } from '@mariozechner/pi-ai';
-import { agent, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
+import { fauxAssistantMessage, fauxText, fauxToolCall, getApiProvider, getModels, registerApiProvider, registerFauxProvider } from '@mariozechner/pi-ai';
+import { agent, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
 import type { ProviderStatus } from '#shared';
 import { boundOutput, createWorkspaceTools, parseWorkerCommand } from '../packages/build/src/workspace-tools.ts';
 import {
+  AcpRuntime,
+  FakeRuntime,
   formatAcpFailure,
+  PiAiRuntime,
+  resolvePiModel,
+  type AcpDriverSpec,
   PI_AI_PROVIDERS,
   readSessionModelState,
   redactPromptEcho,
@@ -16,14 +21,27 @@ import {
   runAcpClientTurn,
   type RuntimeTurnRequest,
 } from '#runtime';
-import { defaultRoles } from '../apps/web/src/components/defaultRoles.ts';
+import { defaultRoles, effectiveFamily } from '../apps/web/src/components/defaultRoles.ts';
 
 // ---------------------------------------------------------------------------
 // ACP: a fake agent that reports its model, takes or refuses selection, and may fail a resume
 // ---------------------------------------------------------------------------
 type ModelReport = 'config' | 'legacy' | 'none';
 
-function modelAgent(opts: { report: ModelReport; refuse?: boolean; resume?: 'ok' | 'throws'; current?: string }) {
+function modelAgent(opts: {
+  report: ModelReport;
+  refuse?: boolean;
+  /** The error a refused selection throws. */
+  refuseMessage?: string;
+  resume?: 'ok' | 'throws';
+  /** `session/resume` streams stray output before it answers (or fails). */
+  resumeNoise?: boolean;
+  current?: string;
+  /** `session/set_config_option` answers without the model option. */
+  setAnswerOmitsModel?: boolean;
+  /** During the prompt, the agent reports its model options over `config_option_update`. */
+  reportDuringPrompt?: boolean;
+}) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   let current = opts.current ?? 'sonnet';
   const configOptions = () => [
@@ -54,16 +72,21 @@ function modelAgent(opts: { report: ModelReport; refuse?: boolean; resume?: 'ok'
       calls.push({ method: 'session/new', params: ctx.params as never });
       return { sessionId: 'sess-new', ...sessionFields() } as never;
     })
-    .onRequest('session/resume', (ctx) => {
+    .onRequest('session/resume', async (ctx) => {
       calls.push({ method: 'session/resume', params: ctx.params as never });
+      if (opts.resumeNoise) {
+        const sessionId = (ctx.params as { sessionId: string }).sessionId;
+        await ctx.client.notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'STALE OUTPUT ' } } });
+        await ctx.client.notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'stale-1', title: 'stale_tool', status: 'completed' } });
+      }
       if (opts.resume === 'throws') throw new Error('Session not found: sess-stale');
       return sessionFields() as never;
     })
     .onRequest('session/set_config_option', (ctx) => {
       calls.push({ method: 'session/set_config_option', params: ctx.params as never });
-      if (opts.refuse) throw new Error('Invalid value for config option model');
+      if (opts.refuse) throw opts.refuseMessage ? new RequestError(-32602, opts.refuseMessage) : new Error('Invalid value for config option model');
       current = String((ctx.params as { value: unknown }).value);
-      return { configOptions: configOptions() };
+      return { configOptions: opts.setAnswerOmitsModel ? configOptions().slice(0, 1) : configOptions() };
     })
     .onRequest('session/set_model', (p: unknown) => p as { sessionId: string; modelId: string }, (ctx) => {
       calls.push({ method: 'session/set_model', params: ctx.params as never });
@@ -73,6 +96,12 @@ function modelAgent(opts: { report: ModelReport; refuse?: boolean; resume?: 'ok'
     })
     .onRequest('session/prompt', async (ctx) => {
       calls.push({ method: 'session/prompt', params: ctx.params as never });
+      if (opts.reportDuringPrompt) {
+        await ctx.client.notify('session/update', {
+          sessionId: ctx.params.sessionId,
+          update: { sessionUpdate: 'config_option_update', configOptions: configOptions() },
+        });
+      }
       await ctx.client.notify('session/update', {
         sessionId: ctx.params.sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `ran on ${current}` } },
@@ -141,6 +170,9 @@ test('ACP model: an agent that reports no model is sent no selection and reports
   const out = await runAcpClientTurn(fake.app, req(), '/tmp');
   assert.deepEqual(fake.calls.map((c) => c.method), ['session/new', 'session/prompt']);
   assert.equal(out.activeModel, null);
+  assert.equal(out.modelNote, 'The agent did not report which model it runs; "claude-opus-5-5" was asked for and is unconfirmed.');
+  const bare = await runAcpClientTurn(modelAgent({ report: 'none' }).app, req({ model: 'default' }), '/tmp');
+  assert.equal(bare.modelNote, 'The agent did not report which model it runs.');
 });
 
 test('ACP model: readSessionModelState prefers the model-category option, then id "model", then legacy models', () => {
@@ -333,4 +365,291 @@ test('ACP model: "default" asks nothing of an agent that does not list it', asyn
   assert.ok(!fake.calls.some((c) => c.method === 'session/set_config_option'));
   assert.equal(out.activeModel, 'sonnet');
   assert.equal(out.modelNote, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// Review findings: ACP start/stop, output gating, scrubbing, honest model notes
+// ---------------------------------------------------------------------------
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
+function testDriver(resolveCommand: AcpDriverSpec['resolveCommand']): AcpDriverSpec {
+  return { id: 'claude-acp', label: 'Test agent', family: 'claude', defaultModel: 'sonnet', models: ['sonnet'], resolveCommand };
+}
+
+test('ACP start: a cancel during command discovery never spawns the agent', async () => {
+  const dir = tmpDir('al-acp-start-');
+  try {
+    const marker = path.join(dir, 'spawned');
+    const lookup = deferred<{ bin: string; args: string[] }>();
+    const runtime = new AcpRuntime([testDriver(() => lookup.promise)]);
+    const ac = new AbortController();
+    const turn = runtime.runTurn(req({ signal: ac.signal, cwd: dir }));
+    ac.abort();
+    lookup.resolve({ bin: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`] });
+    await assert.rejects(turn, /ACP_ABORTED|aborted before start/);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(fs.existsSync(marker), false, 'no child was started');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ACP stop: an aborted turn settles only after the agent process has exited', async () => {
+  const dir = tmpDir('al-acp-stop-');
+  try {
+    const pidFile = path.join(dir, 'pid');
+    const exitedFile = path.join(dir, 'exited');
+    // Takes SIGTERM slowly (300ms of cleanup, well inside the 2s grace) and never answers ACP.
+    const script = [
+      `const fs = require('fs');`,
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+      `process.on('SIGTERM', () => setTimeout(() => { fs.writeFileSync(${JSON.stringify(exitedFile)}, 'x'); process.exit(0); }, 300));`,
+      `process.stdin.resume();`,
+    ].join('\n');
+    const runtime = new AcpRuntime([testDriver(async () => ({ bin: process.execPath, args: ['-e', script] }))]);
+    const ac = new AbortController();
+    const turn = runtime.runTurn(req({ signal: ac.signal, cwd: dir }));
+    const started = Date.now();
+    while (!fs.existsSync(pidFile) && Date.now() - started < 5_000) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(fs.existsSync(pidFile), 'the agent started');
+    ac.abort();
+    await assert.rejects(turn, /aborted/);
+    // Checked synchronously at settle time: the child finished its SIGTERM cleanup and is gone.
+    assert.ok(fs.existsSync(exitedFile), 'the turn waited for the child to exit');
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    assert.throws(() => process.kill(pid, 0), /ESRCH/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ACP resume: output streamed by a resume that then fails is dropped before the fresh session runs', async () => {
+  const fake = modelAgent({ report: 'none', resume: 'throws', resumeNoise: true });
+  const deltas: string[] = [];
+  const tools: string[] = [];
+  const out = await runAcpClientTurn(
+    fake.app,
+    req({ externalSessionId: 'sess-stale', onTextDelta: (d) => deltas.push(d), onToolEvent: (e) => tools.push(`${e.phase}:${e.name}`) }),
+    '/tmp',
+  );
+  assert.deepEqual(fake.calls.map((c) => c.method), ['session/resume', 'session/new', 'session/prompt']);
+  assert.equal(out.text, 'ran on sonnet');
+  assert.deepEqual(deltas, ['ran on sonnet']);
+  assert.deepEqual(tools, []);
+  assert.deepEqual(out.toolCalls, []);
+
+  // A resume that succeeds is gated the same way: only what `session/prompt` streams counts.
+  const ok = modelAgent({ report: 'none', resume: 'ok', resumeNoise: true });
+  const resumed = await runAcpClientTurn(ok.app, req({ externalSessionId: 'sess-live' }), '/tmp');
+  assert.equal(resumed.text, 'ran on sonnet');
+  assert.deepEqual(resumed.toolCalls, []);
+});
+
+test('ACP scrubbing: a short system prompt is redacted, and a refusal note carries no ANSI or prompt echo', async () => {
+  assert.equal(redactPromptEcho('echo: Be terse. done', 'Be terse.'), 'echo: [instructions redacted] done');
+  assert.equal(redactPromptEcho('echo: hi there', '  hi  '), 'echo: [instructions redacted] there', 'trimmed too');
+  assert.equal(redactPromptEcho('nothing to hide', '   '), 'nothing to hide', 'a blank prompt redacts nothing');
+  assert.ok(!formatAcpFailure('claude-acp', new Error('bad: Be terse.'), '', 'Be terse.').includes('Be terse.'));
+
+  const sys = 'Be terse.';
+  const fake = modelAgent({ report: 'config', refuse: true, refuseMessage: `\u001b[31mInvalid model\u001b[0m for prompt: ${sys}` });
+  const out = await runAcpClientTurn(fake.app, req({ systemPrompt: sys }), '/tmp');
+  assert.ok(out.modelNote);
+  assert.ok(!out.modelNote.includes('\u001b['), out.modelNote);
+  assert.ok(!out.modelNote.includes(sys), out.modelNote);
+  assert.match(out.modelNote, /refused model "claude-opus-5-5" \(Invalid model for prompt: \[instructions redacted\]\); the turn ran on "sonnet"/);
+});
+
+test('ACP model: a selection the agent accepts without reporting the model is unconfirmed until it does', async () => {
+  const silent = modelAgent({ report: 'config', setAnswerOmitsModel: true });
+  const out = await runAcpClientTurn(silent.app, req(), '/tmp');
+  assert.equal(out.activeModel, null, 'never claims an unconfirmed model');
+  assert.match(out.modelNote ?? '', /accepted model "claude-opus-5-5" but did not report the model it runs; it is unconfirmed/);
+
+  // A later `config_option_update` that reports the model confirms it, and the note goes away.
+  const later = modelAgent({ report: 'config', setAnswerOmitsModel: true, reportDuringPrompt: true });
+  const confirmed = await runAcpClientTurn(later.app, req(), '/tmp');
+  assert.equal(confirmed.activeModel, 'claude-opus-5-5');
+  assert.equal(confirmed.modelNote, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// Review findings: edit_file and run_command
+// ---------------------------------------------------------------------------
+test('Tier 1 edit_file: overlapping matches are ambiguous; invalid UTF-8 is refused; hard links and BOMs survive', async () => {
+  const work = tmpDir('al-edit2-');
+  const outside = tmpDir('al-edit2-outside-');
+  try {
+    const tools = Object.fromEntries(createWorkspaceTools(work).map((t) => [t.name, t]));
+    const edit = async (args: Record<string, unknown>) => tools.edit_file!.execute(args);
+
+    fs.writeFileSync(path.join(work, 'aaa.txt'), 'aaa');
+    await assert.rejects(Promise.resolve().then(() => edit({ path: 'aaa.txt', oldText: 'aa', newText: 'b' })), /WORKSPACE_EDIT_AMBIGUOUS/);
+    assert.equal(fs.readFileSync(path.join(work, 'aaa.txt'), 'utf8'), 'aaa');
+
+    const binary = Buffer.from([0x63, 0x6f, 0x6e, 0x73, 0x74, 0x20, 0xff, 0xfe, 0x0a]); // "const " + invalid bytes
+    fs.writeFileSync(path.join(work, 'bin.dat'), binary);
+    await assert.rejects(Promise.resolve().then(() => edit({ path: 'bin.dat', oldText: 'const', newText: 'let' })), /WORKSPACE_NOT_TEXT/);
+    assert.deepEqual(fs.readFileSync(path.join(work, 'bin.dat')), binary, 'bytes untouched');
+
+    // A hard link to a file outside the jail: the edit replaces the worktree's entry, never the shared inode.
+    fs.writeFileSync(path.join(outside, 'shared.txt'), 'shared value');
+    fs.linkSync(path.join(outside, 'shared.txt'), path.join(work, 'linked.txt'));
+    fs.chmodSync(path.join(work, 'linked.txt'), 0o640);
+    await edit({ path: 'linked.txt', oldText: 'value', newText: 'edited' });
+    assert.equal(fs.readFileSync(path.join(work, 'linked.txt'), 'utf8'), 'shared edited');
+    assert.equal(fs.readFileSync(path.join(outside, 'shared.txt'), 'utf8'), 'shared value');
+    assert.equal(fs.statSync(path.join(work, 'linked.txt')).mode & 0o777, 0o640, 'permission bits kept');
+
+    fs.writeFileSync(path.join(work, 'bom.txt'), '﻿hello');
+    await edit({ path: 'bom.txt', oldText: 'hello', newText: 'bye' });
+    assert.deepEqual([...fs.readFileSync(path.join(work, 'bom.txt'))].slice(0, 3), [0xef, 0xbb, 0xbf]);
+    assert.ok(!fs.readdirSync(work).some((f) => f.endsWith('.tmp')), 'no temporary file left behind');
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+async function waitGone(pid: number, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
+}
+
+test('Tier 1 run_command: a timeout kills the whole process group and says it timed out', async () => {
+  const work = tmpDir('al-run-group-');
+  try {
+    // Starts a background grandchild in the same process group, records its pid, then never exits.
+    fs.writeFileSync(
+      path.join(work, 'spawner.js'),
+      [
+        `const { spawn } = require('child_process');`,
+        `const fs = require('fs');`,
+        `const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });`,
+        `fs.writeFileSync('grandchild.pid', String(g.pid));`,
+        `console.log('started');`,
+        `setInterval(() => {}, 1000);`,
+      ].join('\n'),
+    );
+    const tools = Object.fromEntries(createWorkspaceTools(work, { commandTimeoutMs: 700 }).map((t) => [t.name, t]));
+    const out = await tools.run_command!.execute({ command: `${process.execPath} spawner.js` });
+    assert.match(out, /\[timed out after 0\.7s; its processes were killed, \d+ms\]/);
+    assert.ok(out.includes('started'), out);
+    const grandchild = Number(fs.readFileSync(path.join(work, 'grandchild.pid'), 'utf8'));
+    assert.ok(await waitGone(grandchild, 3_000), 'the background grandchild did not outlive the timeout');
+
+    // A command that exits on its own is not reported as timed out, and what it left running is ended too.
+    fs.writeFileSync(
+      path.join(work, 'leaver.js'),
+      [
+        `const { spawn } = require('child_process');`,
+        `const g = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });`,
+        `require('fs').writeFileSync('left.pid', String(g.pid));`,
+        `process.exit(0);`,
+      ].join('\n'),
+    );
+    const quick = await tools.run_command!.execute({ command: `${process.execPath} leaver.js` });
+    assert.match(quick, /\[exit 0, \d+ms\]/);
+    assert.ok(await waitGone(Number(fs.readFileSync(path.join(work, 'left.pid'), 'utf8')), 3_000));
+
+    // The echoed command is bounded; a missing executable says it failed to start.
+    const long = await tools.run_command!.execute({ command: `${process.execPath} -e 1 ${'x'.repeat(500)}` });
+    assert.ok(long.split('\n')[0]!.length <= 2 + 200 + 1, long.split('\n')[0]);
+    const missing = await tools.run_command!.execute({ command: 'al-no-such-binary-xyz' });
+    assert.match(missing, /\[failed to start: .*ENOENT/);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Review findings: OpenRouter's effective family, pi-ai round exhaustion
+// ---------------------------------------------------------------------------
+test('New project roles: OpenRouter counts as the family of its default model', () => {
+  const claude = status({ id: 'claude-acp', family: 'claude', tier: 'managed_cli' });
+  const routerClaude = status({ id: 'pi-openrouter', family: 'open', tier: 'owned', defaultModel: 'anthropic/claude-sonnet-4.6' });
+  assert.equal(effectiveFamily(routerClaude), 'claude');
+  assert.equal(effectiveFamily({ ...routerClaude, defaultModel: 'openai/gpt-5.5' }), 'openai');
+  assert.equal(effectiveFamily({ ...routerClaude, defaultModel: 'google/gemini-3.1-pro-preview' }), 'gemini');
+  assert.equal(effectiveFamily({ ...routerClaude, defaultModel: 'deepseek/deepseek-v3.2' }), 'open');
+
+  // Claude + OpenRouter serving Claude is one family: the checking roles stay on the primary, not a fake "cross-family".
+  const sameFamily = defaultRoles([claude, routerClaude]);
+  assert.equal(sameFamily.reviewer?.provider, 'claude-acp');
+  // OpenRouter serving another vendor is a real second family.
+  const cross = defaultRoles([claude, { ...routerClaude, defaultModel: 'openai/gpt-5.5' }]);
+  assert.equal(cross.reviewer?.provider, 'pi-openrouter');
+});
+
+test('pi-ai runTurn: a model that keeps calling tools stops at the round limit with its last text kept', async () => {
+  const model = resolvePiModel('pi-anthropic', '');
+  assert.ok(model);
+  const builtin = getApiProvider(model.api);
+  const faux = registerFauxProvider({ api: model.api });
+  try {
+    faux.setResponses([
+      fauxAssistantMessage([fauxText('Reading first.'), fauxToolCall('probe', { n: 1 })], { stopReason: 'toolUse' }),
+      fauxAssistantMessage([fauxText('Still working.'), fauxToolCall('probe', { n: 2 })], { stopReason: 'toolUse' }),
+      fauxAssistantMessage('never reached'),
+    ]);
+    let probes = 0;
+    const out = await new PiAiRuntime().runTurn({
+      provider: 'pi-anthropic',
+      model: model.id,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'go' }],
+      apiKeys: { 'pi-anthropic': 'test-key' },
+      maxToolRounds: 2,
+      tools: [{ name: 'probe', description: 'probe', parameters: { type: 'object', properties: {} }, execute: () => `probe ${++probes}` }],
+    });
+    assert.equal(faux.state.callCount, 2, 'no third round');
+    assert.equal(probes, 2);
+    assert.match(out.text, /^Still working\.\n\n\[Stopped after 2 tool rounds without a final answer/);
+    assert.deepEqual(out.toolCalls.map((c) => c.result), ['probe 1', 'probe 2']);
+  } finally {
+    faux.unregister();
+    if (builtin) registerApiProvider(builtin as never);
+  }
+});
+
+test('Demo mode: a simulated Build worker writes a deterministic note so the run has a real diff', async () => {
+  const work = tmpDir('al-demo-worker-');
+  const prev = process.env.AL_DEMO;
+  try {
+    const tools = createWorkspaceTools(work);
+    const brief = '# Prior Working Context\nnone\n\n# Task: Input guard with hard bounds (quick track)\nDP1: validate inputs.';
+    const turn = () => new FakeRuntime(undefined, false).runTurn({ provider: 'fake', model: '', systemPrompt: 'worker', messages: [{ role: 'user', content: brief }], tools });
+    const note = path.join(work, 'demo-worker-notes/input-guard-with-hard-bounds.md');
+
+    delete process.env.AL_DEMO;
+    await turn();
+    assert.equal(fs.existsSync(note), false, 'outside demo mode the simulator writes nothing');
+
+    process.env.AL_DEMO = '1';
+    const first = await turn();
+    assert.equal(fs.readFileSync(note, 'utf8'), '# Input guard with hard bounds\n\nWritten by the offline simulator in demo mode so this run has a real change.\n\n- Revision 1\n');
+    assert.deepEqual(first.toolCalls.map((c) => c.name), ['write_file']);
+    await turn(); // a rework turn changes the file again
+    assert.ok(fs.readFileSync(note, 'utf8').endsWith('- Revision 1\n- Revision 2\n'));
+
+    // A turn without write_file (any non-worker role) writes nothing.
+    const chat = await new FakeRuntime(undefined, false).runTurn({ provider: 'fake', model: '', systemPrompt: 's', messages: [{ role: 'user', content: 'hi' }] });
+    assert.deepEqual(chat.toolCalls, []);
+  } finally {
+    if (prev === undefined) delete process.env.AL_DEMO;
+    else process.env.AL_DEMO = prev;
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });

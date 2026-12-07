@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertRealPathInside, execBin, isWithin } from '#git';
+import { assertRealPathInside, isWithin, scrubbedEnv } from '#git';
 import { assert, InvariantError } from '#shared';
 import type { RuntimeToolSpec } from '#runtime';
 import { splitCommandSafe } from './verifier.ts';
@@ -15,6 +17,12 @@ export const WORKSPACE_LIMITS = {
   COMMAND_TIMEOUT_MS: 60_000,
   MAX_COMMAND_OUTPUT_CHARS: 12_000,
   MAX_COMMAND_BUFFER_BYTES: 8 * 1024 * 1024,
+  /** After SIGTERM to a timed-out command's process group, how long before SIGKILL. */
+  COMMAND_KILL_GRACE_MS: 2_000,
+  /** How long after the command exits (or is killed) its output pipes may stay open before the result is given anyway. */
+  COMMAND_CLOSE_WAIT_MS: 2_000,
+  /** Characters of the command echoed back in `run_command`'s result. */
+  MAX_ECHOED_COMMAND_CHARS: 200,
 } as const;
 
 /**
@@ -55,10 +63,142 @@ function lexicalPath(realRoot: string, rel: string): string {
   return path.join(realRoot, ...relSegments(rel));
 }
 
+/** Every start index of `needle`, overlapping matches included ("aa" is in "aaa" twice). */
 function countOccurrences(haystack: string, needle: string): number {
   let count = 0;
-  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + needle.length)) count++;
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) count++;
   return count;
+}
+
+/** Strict UTF-8: invalid bytes are an error, never U+FFFD; a BOM is kept as text so writing back preserves it. */
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/**
+ * Replace `file` with `content` through a temporary file in the same (verified) directory and an atomic rename: a
+ * hard link to the file elsewhere is left as it was, and a path swapped for a symlink is replaced, never written
+ * through. The file keeps its permission bits.
+ */
+function replaceFileAtomically(realRoot: string, file: string, content: string, mode: number): void {
+  const dir = path.dirname(file);
+  const tmp = path.join(dir, `.${path.basename(file)}.al-edit-${randomBytes(6).toString('hex')}.tmp`);
+  fs.writeFileSync(tmp, content, { encoding: 'utf8', flag: 'wx', mode: mode & 0o777 });
+  try {
+    assert(isWithin(realRoot, fs.realpathSync(dir), { allowEqual: true }), 'WORKSPACE_PATH_ESCAPE', `Parent of ${file} escapes the workspace`);
+    fs.renameSync(tmp, file);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+export interface WorkerCommandResult {
+  /** The exit code; null when the command was killed by a signal or never started. */
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  /** True when the wall-clock limit ended the command (its whole process group was killed). */
+  timedOut: boolean;
+  /** Set when the command could not be started (e.g. not on PATH). */
+  spawnError?: string;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+}
+
+/** Keeps the first and last `max / 2` characters of a stream, counting what falls between. */
+class BoundedText {
+  private head = '';
+  private tail = '';
+  private omitted = 0;
+  private readonly half: number;
+
+  constructor(max: number) {
+    this.half = Math.floor(max / 2);
+  }
+
+  push(chunk: string): void {
+    if (this.head.length < this.half) {
+      const take = chunk.slice(0, this.half - this.head.length);
+      this.head += take;
+      chunk = chunk.slice(take.length);
+    }
+    if (!chunk) return;
+    const tail = this.tail + chunk;
+    if (tail.length > this.half) {
+      this.omitted += tail.length - this.half;
+      this.tail = tail.slice(-this.half);
+    } else {
+      this.tail = tail;
+    }
+  }
+
+  text(): string {
+    return this.omitted > 0 ? `${this.head}\n…[${this.omitted} characters omitted]…\n${this.tail}` : this.head + this.tail;
+  }
+}
+
+/**
+ * Run a worker's command with no shell, the git/gh credentials scrubbed (as `execBin` does), CI=1, in its own process
+ * group (POSIX). On timeout the whole group gets SIGTERM, then SIGKILL after a grace period, so a background process it
+ * started cannot outlive the limit; when the command ends on its own, anything it left running in its group is killed
+ * too. `timedOut` says whether the limit ended it.
+ */
+export function runWorkerCommand(bin: string, args: string[], opts: { cwd: string; timeoutMs: number }): Promise<WorkerCommandResult> {
+  const start = Date.now();
+  const posix = process.platform !== 'win32';
+  return new Promise((resolve) => {
+    const stdout = new BoundedText(WORKSPACE_LIMITS.MAX_COMMAND_BUFFER_BYTES);
+    const stderr = new BoundedText(WORKSPACE_LIMITS.MAX_COMMAND_BUFFER_BYTES);
+    let timedOut = false;
+    let spawnError: string | undefined;
+    let exit: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+    let settled = false;
+    const timers: NodeJS.Timeout[] = [];
+
+    const child = spawn(bin, args, {
+      cwd: opts.cwd,
+      env: scrubbedEnv({ CI: '1' }, { allowGitCredentials: false }),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: posix,
+      windowsHide: true,
+    });
+    const killGroup = (signal: NodeJS.Signals) => {
+      if (child.pid === undefined) return;
+      try {
+        if (posix) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch {
+        // the group is already gone
+      }
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      for (const t of timers) clearTimeout(t);
+      resolve({ code: exit?.code ?? null, signal: exit?.signal ?? null, timedOut, spawnError, stdout: stdout.text(), stderr: stderr.text(), durationMs: Date.now() - start });
+    };
+
+    child.stdout!.setEncoding('utf8').on('data', (c: string) => stdout.push(c));
+    child.stderr!.setEncoding('utf8').on('data', (c: string) => stderr.push(c));
+    child.once('error', (err) => {
+      spawnError = err.message;
+      finish();
+    });
+    child.once('exit', (code, signal) => {
+      exit = { code, signal };
+      // Nothing it started outlives it; then give the pipes a bounded moment to drain.
+      killGroup('SIGKILL');
+      timers.push(setTimeout(finish, WORKSPACE_LIMITS.COMMAND_CLOSE_WAIT_MS));
+    });
+    child.once('close', finish);
+    timers.push(
+      setTimeout(() => {
+        if (exit) return; // it ended on its own; only its pipes are still draining
+        timedOut = true;
+        killGroup('SIGTERM');
+        timers.push(setTimeout(() => killGroup('SIGKILL'), WORKSPACE_LIMITS.COMMAND_KILL_GRACE_MS));
+      }, opts.timeoutMs),
+    );
+  });
 }
 
 /** Output longer than `max` keeps its head and tail (failures print at the end) with a marker between. */
@@ -95,8 +235,9 @@ export function parseWorkerCommand(command: unknown): string[] {
  * Tier 1 (owned / pi-ai) Build Worker file tools, jailed strictly inside `fs.realpathSync(workCwd)`.
  * The jail root is resolved lazily so a missing workspace surfaces as a tool error, not a crash.
  */
-export function createWorkspaceTools(workCwd: string): RuntimeToolSpec[] {
+export function createWorkspaceTools(workCwd: string, opts: { commandTimeoutMs?: number } = {}): RuntimeToolSpec[] {
   const root = () => fs.realpathSync(workCwd);
+  const commandTimeoutMs = opts.commandTimeoutMs ?? WORKSPACE_LIMITS.COMMAND_TIMEOUT_MS;
 
   return [
     {
@@ -193,7 +334,12 @@ export function createWorkspaceTools(workCwd: string): RuntimeToolSpec[] {
         assert(stat, 'WORKSPACE_NOT_FOUND', `No such file: ${args.path}`);
         assert(stat.isFile(), 'WORKSPACE_NOT_FILE', `${args.path} is not a regular file`);
         assert(stat.size <= WORKSPACE_LIMITS.MAX_READ_BYTES, 'WORKSPACE_FILE_TOO_LARGE', `${args.path} is ${stat.size} bytes (max ${WORKSPACE_LIMITS.MAX_READ_BYTES})`);
-        const before = fs.readFileSync(file, 'utf8');
+        let before: string;
+        try {
+          before = STRICT_UTF8.decode(fs.readFileSync(file));
+        } catch {
+          throw new InvariantError('WORKSPACE_NOT_TEXT', `${args.path} is not valid UTF-8 text; edit_file only edits text files`);
+        }
         const count = countOccurrences(before, args.oldText);
         assert(count > 0, 'WORKSPACE_EDIT_NOT_FOUND', `oldText was not found in ${args.path}; read the file and copy the text exactly`);
         assert(count === 1, 'WORKSPACE_EDIT_AMBIGUOUS', `oldText appears ${count} times in ${args.path}; include more surrounding text so it is unique`);
@@ -201,7 +347,10 @@ export function createWorkspaceTools(workCwd: string): RuntimeToolSpec[] {
         const after = before.slice(0, at) + args.newText + before.slice(at + args.oldText.length);
         const bytes = Buffer.byteLength(after, 'utf8');
         assert(bytes <= WORKSPACE_LIMITS.MAX_WRITE_BYTES, 'WORKSPACE_WRITE_TOO_LARGE', `result is ${bytes} bytes (max ${WORKSPACE_LIMITS.MAX_WRITE_BYTES})`);
-        fs.writeFileSync(file, after, 'utf8');
+        // Re-prove the path is still a regular file (not swapped for a symlink) right before replacing it.
+        const now = fs.lstatSync(file, { throwIfNoEntry: false });
+        assert(now?.isFile(), 'WORKSPACE_PATH_ESCAPE', `${args.path} changed while it was edited`);
+        replaceFileAtomically(realRoot, file, after, stat.mode);
         const lines = (t: string) => (t.length === 0 ? 0 : t.split('\n').length);
         return `Edited ${path.relative(realRoot, file)}: replaced ${lines(args.oldText)} line(s) with ${lines(args.newText)} line(s)`;
       },
@@ -210,24 +359,28 @@ export function createWorkspaceTools(workCwd: string): RuntimeToolSpec[] {
       name: 'run_command',
       description:
         'Run one command in the workspace root without a shell (e.g. "npm test", "npx tsc --noEmit"): no pipes, ' +
-        `redirects, $ or backslashes. ${WORKSPACE_LIMITS.COMMAND_TIMEOUT_MS / 1000}s limit; output bounded to ` +
-        `${WORKSPACE_LIMITS.MAX_COMMAND_OUTPUT_CHARS} characters. No credentials; git is read-only; network tools are refused.`,
+        `redirects, $ or backslashes. ${commandTimeoutMs / 1000}s limit, after which the command and everything it ` +
+        `started are killed; output bounded to ${WORKSPACE_LIMITS.MAX_COMMAND_OUTPUT_CHARS} characters. It runs as the ` +
+        'user in the worktree with git/gh credentials removed from its environment; git is read-only and network tools ' +
+        'are refused. This is not an OS sandbox: a program it runs can still read and write what the user can.',
       parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
       execute: async (args) => {
         const [bin, ...rest] = parseWorkerCommand(args.command);
         const realRoot = root();
         // No GH_TOKEN / GITHUB_TOKEN / SSH_AUTH_SOCK; CI=1 keeps test runners out of watch mode.
-        const res = await execBin(bin!, rest, {
-          cwd: realRoot,
-          timeoutMs: WORKSPACE_LIMITS.COMMAND_TIMEOUT_MS,
-          maxBuffer: WORKSPACE_LIMITS.MAX_COMMAND_BUFFER_BYTES,
-          allowGitCredentials: false,
-          env: { CI: '1' },
-        });
+        const res = await runWorkerCommand(bin!, rest, { cwd: realRoot, timeoutMs: commandTimeoutMs });
         const output = `${res.stdout}${res.stderr ? `${res.stdout ? '\n' : ''}${res.stderr}` : ''}`.trim();
-        const timedOut = res.code !== 0 && res.durationMs >= WORKSPACE_LIMITS.COMMAND_TIMEOUT_MS;
-        const status = timedOut ? `timed out after ${WORKSPACE_LIMITS.COMMAND_TIMEOUT_MS / 1000}s` : `exit ${res.code}`;
-        return `$ ${args.command}\n[${status}, ${res.durationMs}ms]\n${boundOutput(output) || '(no output)'}`;
+        const status = res.timedOut
+          ? `timed out after ${commandTimeoutMs / 1000}s; its processes were killed`
+          : res.spawnError
+            ? `failed to start: ${res.spawnError}`
+            : res.code !== null
+              ? `exit ${res.code}`
+              : `killed by ${res.signal}`;
+        const command = String(args.command).replace(/\s+/g, ' ');
+        const max = WORKSPACE_LIMITS.MAX_ECHOED_COMMAND_CHARS;
+        const echoed = command.length > max ? `${command.slice(0, max)}…` : command;
+        return `$ ${echoed}\n[${status}, ${res.durationMs}ms]\n${boundOutput(output) || '(no output)'}`;
       },
     },
   ];

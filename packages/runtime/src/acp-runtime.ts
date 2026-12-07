@@ -16,7 +16,7 @@ import {
   type ToolKind,
 } from '@agentclientprotocol/sdk';
 import { ATTACHMENT_LIMITS, assert, type ProviderKind } from '#shared';
-import { ACP_DRIVERS, familyOfProvider } from './drivers.ts';
+import { ACP_DRIVERS, familyOfProvider, type AcpDriverSpec } from './drivers.ts';
 import { attachmentNotes, attachmentUri, resourceLinkText } from './attachment-notes.ts';
 import type { AgentRuntime, PermissionPolicy, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
 
@@ -24,6 +24,8 @@ import type { AgentRuntime, PermissionPolicy, RuntimeTurnRequest, RuntimeTurnRes
 export const ACP_DEFAULT_TURN_TIMEOUT_MS = 30 * 60_000;
 const ACP_MAX_TURN_TIMEOUT_MS = 2 * 60 * 60_000;
 const KILL_GRACE_MS = 2_000;
+/** After SIGKILL, how long a caller waits for the child's `exit` before it stops waiting (bounded: nothing hangs forever). */
+const KILL_EXIT_WAIT_MS = 3_000;
 const STDERR_TAIL_CHARS = 8_000;
 /** What of a failed turn's message and stderr reaches the UI (after {@link redactPromptEcho}). */
 const ERROR_MESSAGE_MAX_CHARS = 600;
@@ -78,25 +80,38 @@ export function choosePermissionOption(options: PermissionOption[]): { optionId:
   return pick ? { optionId: pick.optionId } : null;
 }
 
-/** SIGTERM now, SIGKILL after a grace period unless the child already exited. Idempotent. */
-export function killChildReliably(child: ChildProcess, graceMs = KILL_GRACE_MS): void {
+/**
+ * SIGTERM now, SIGKILL after a grace period unless the child already exited. Idempotent. Resolves once the child has
+ * exited, or (bounded) `exitWaitMs` after the SIGKILL, or at once when it never started (no pid).
+ */
+export function killChildReliably(child: ChildProcess, graceMs = KILL_GRACE_MS, exitWaitMs = KILL_EXIT_WAIT_MS): Promise<void> {
   const exited = () => child.exitCode !== null || child.signalCode !== null;
-  if (exited()) return;
-  try {
-    child.kill('SIGTERM');
-  } catch {
-    // already gone
-  }
-  const timer = setTimeout(() => {
-    if (exited()) return;
+  if (exited() || child.pid === undefined) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let killTimer: NodeJS.Timeout | undefined;
+    let giveUpTimer: NodeJS.Timeout | undefined;
+    const finish = () => {
+      clearTimeout(killTimer);
+      clearTimeout(giveUpTimer);
+      child.off('exit', finish);
+      resolve();
+    };
+    child.once('exit', finish);
     try {
-      child.kill('SIGKILL');
+      child.kill('SIGTERM');
     } catch {
       // already gone
     }
-  }, graceMs);
-  timer.unref();
-  child.once('exit', () => clearTimeout(timer));
+    killTimer = setTimeout(() => {
+      if (exited()) return finish();
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // already gone
+      }
+      giveUpTimer = setTimeout(finish, exitWaitMs);
+    }, graceMs);
+  });
 }
 
 export interface AcpTurnOutcome {
@@ -158,20 +173,28 @@ export function redactPromptEcho(text: string, systemPrompt?: string): string {
   let out = text.replace(/<instructions>[\s\S]*?<\/instructions>/g, '[instructions redacted]');
   out = out.replace(/^[\s\S]*?<\/instructions>/, '[instructions redacted]'); // its start fell outside the window
   out = out.replace(/<instructions>[\s\S]*$/, '[instructions redacted]'); // its end fell outside the window
-  if (systemPrompt && systemPrompt.trim().length >= 20) out = out.split(systemPrompt).join('[instructions redacted]');
+  // Any non-blank system prompt, however short, verbatim and trimmed (a CLI may echo either).
+  for (const echo of new Set([systemPrompt ?? '', systemPrompt?.trim() ?? ''])) {
+    if (echo.trim().length > 0) out = out.split(echo).join('[instructions redacted]');
+  }
   return out;
 }
 
 // eslint-disable-next-line no-control-regex
 const ANSI_ESCAPES = /\u001b\[[0-9;?]*[A-Za-z]/g;
 
+/** An agent's text as the UI may see it: ANSI escapes stripped, prompt echoes redacted. */
+export function scrubAgentText(text: string, systemPrompt?: string): string {
+  return redactPromptEcho(text.replace(ANSI_ESCAPES, ''), systemPrompt);
+}
+
 /** A failed turn as the UI sees it: the error and the end of the agent's stderr, prompt echoes redacted, both bounded. */
 export function formatAcpFailure(providerId: string, err: unknown, stderrLog: string, systemPrompt?: string): string {
   const raw = err instanceof Error ? err.message : String(err);
   const clip = (t: string, max: number, from: 'start' | 'end') =>
     t.length <= max ? t : from === 'start' ? `${t.slice(0, max)}…` : `…${t.slice(-max)}`;
-  const message = clip(redactPromptEcho(raw.replace(ANSI_ESCAPES, ''), systemPrompt).trim(), ERROR_MESSAGE_MAX_CHARS, 'start');
-  const stderr = clip(redactPromptEcho(stderrLog.replace(ANSI_ESCAPES, ''), systemPrompt).trim(), ERROR_STDERR_MAX_CHARS, 'end');
+  const message = clip(scrubAgentText(raw, systemPrompt).trim(), ERROR_MESSAGE_MAX_CHARS, 'start');
+  const stderr = clip(scrubAgentText(stderrLog, systemPrompt).trim(), ERROR_STDERR_MAX_CHARS, 'end');
   return `ACP turn failed (${providerId}): ${message}${stderr ? `\n${stderr}` : ''}`;
 }
 
@@ -253,6 +276,10 @@ export function promptTokens(blocks: readonly ContentBlock[]): number {
 /**
  * Drive one prompt turn over an already-connected ACP transport (a child's stdio stream, or an
  * in-process `AgentApp` for tests). Streams updates through the request callbacks.
+ *
+ * Output rule: text and tool calls count only while `session/prompt` runs on the active session. Anything an agent
+ * sends while a session is set up (`session/load` history replay, a `session/resume` that fails partway and falls back
+ * to `session/new`, model selection) is not this turn's output and is dropped.
  */
 export async function runAcpClientTurn(
   target: Stream | AgentApp,
@@ -261,14 +288,28 @@ export async function runAcpClientTurn(
 ): Promise<AcpTurnOutcome & { prompt: string; inputTokens: number }> {
   let fullText = '';
   let activeSessionId: string | null = null;
-  let replaying = false;
+  /** `setup`: a session is being resumed, loaded or created; `ready`: it exists; `prompting`: `session/prompt` runs. */
+  let phase: 'setup' | 'ready' | 'prompting' = 'setup';
   let modelState: SessionModelState | null = null;
+  let selection: ModelSelection | null = null;
   const toolCalls: RuntimeTurnResult['toolCalls'] = [];
   /** Tool calls running now, by id: updates after the first may leave out the title. */
   const running = new Map<string, string>();
 
   const onUpdate = ({ sessionId, update }: SessionNotification) => {
-    if (replaying || sessionId !== activeSessionId) return; // history replay from session/load is not new output
+    if (sessionId !== activeSessionId) return;
+    if (update.sessionUpdate === 'config_option_update') {
+      // The agent changed its options (e.g. a model fallback): report what it says now. History replayed during setup
+      // is superseded by the session's own answer.
+      if (phase === 'setup') return;
+      const next = readSessionModelState(update);
+      if (next) {
+        modelState = next;
+        if (selection?.outcome === 'unconfirmed') selection = { ...selection, outcome: 'confirmed' };
+      }
+      return;
+    }
+    if (phase !== 'prompting') return; // not this turn's output (see the output rule above)
     if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
       fullText += update.content.text;
       req.onTextDelta?.(update.content.text);
@@ -285,9 +326,6 @@ export async function runAcpClientTurn(
         req.onToolEvent?.({ phase: 'end', name });
         toolCalls.push({ name, args: {}, result: update.status });
       }
-    } else if (update.sessionUpdate === 'config_option_update') {
-      // The agent changed its options mid-turn (e.g. a model fallback): report what it says now.
-      modelState = readSessionModelState(update) ?? modelState;
     }
   };
 
@@ -313,7 +351,6 @@ export async function runAcpClientTurn(
   let prompt = '';
   let inputTokens = 0;
   let resumeFailed = false;
-  let modelNote: string | undefined;
   const sessionId = await acpClient.connectWith(target, async (agent) => {
     const init = await agent.request('initialize', { protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} });
     const mode = chooseResumeMode(req.externalSessionId, init);
@@ -321,7 +358,6 @@ export async function runAcpClientTurn(
     let resumed = false;
     if (mode === 'resume' || mode === 'load') {
       activeSessionId = req.externalSessionId!;
-      replaying = mode === 'load';
       try {
         const res = await agent.request(mode === 'resume' ? 'session/resume' : 'session/load', { sessionId: activeSessionId, cwd, mcpServers });
         modelState = readSessionModelState(res);
@@ -331,8 +367,6 @@ export async function runAcpClientTurn(
         // A stale, expired or foreign session id: start a new session and send it everything (instructions included).
         resumeFailed = true;
         activeSessionId = null;
-      } finally {
-        replaying = false;
       }
     }
     if (id === null) {
@@ -341,10 +375,12 @@ export async function runAcpClientTurn(
       activeSessionId = id;
       modelState = readSessionModelState(created);
     }
-    modelNote = await selectModel(agent, id, req.model, () => modelState, (next) => (modelState = next));
+    phase = 'ready';
+    selection = await selectModel(agent, id, req.model, req.systemPrompt, () => modelState, (next) => (modelState = next));
     const blocks = promptBlocks(req, resumed, init.agentCapabilities?.promptCapabilities);
     prompt = blocks[0]!.type === 'text' ? blocks[0]!.text : '';
     inputTokens = promptTokens(blocks);
+    phase = 'prompting';
     const res = await agent.request('session/prompt', { sessionId: id, prompt: blocks });
     // An aborted or refused turn is a failure, never a successful (possibly partial) answer.
     assert(
@@ -355,7 +391,11 @@ export async function runAcpClientTurn(
     return id;
   });
 
-  const activeModel = (modelState as SessionModelState | null)?.current ?? null;
+  const finalState = modelState as SessionModelState | null;
+  const finalSelection = selection as ModelSelection | null;
+  // An accepted but unconfirmed selection names no model: the agent never said which one ran.
+  const activeModel = finalSelection?.outcome === 'unconfirmed' ? null : (finalState?.current ?? null);
+  const modelNote = describeModelOutcome(req.model, finalState, finalSelection);
   return { text: fullText, externalSessionId: sessionId, toolCalls, prompt, inputTokens, activeModel, modelNote, resumeFailed };
 }
 
@@ -365,39 +405,68 @@ const AGENT_DEFAULT_MODEL = 'default';
 type AgentConnection = Parameters<Parameters<ReturnType<typeof client>['connectWith']>[1]>[0];
 
 /**
+ * A model selection sent to the agent and how it ended:
+ *  - `confirmed`: the agent reported the model option after the change (its answer, or a later `config_option_update`),
+ *    or accepted `session/set_model` (whose answer carries no state by protocol).
+ *  - `unconfirmed`: `session/set_config_option` succeeded but its answer left the model option out.
+ *  - `refused`: the agent rejected the value; `reason` is its error, scrubbed and bounded.
+ */
+export type ModelSelection = { want: string; outcome: 'confirmed' | 'unconfirmed' | 'refused'; reason?: string };
+
+/**
  * Ask the session for `requested` when it reports a model and runs another one: over `session/set_config_option`
  * (ACP stable), else `session/set_model` (the legacy `models` state). The agent validates the value; when it refuses,
- * the session keeps its model and the refusal is returned as a note (the turn reports the model that actually ran).
- * Nothing is sent when the agent reports no model, nothing was requested, or `default` was asked of an agent that does
- * not list it.
+ * the session keeps its model. Nothing is sent (null) when the agent reports no model, nothing was requested, or
+ * `default` was asked of an agent that does not list it.
  */
 async function selectModel(
   agent: AgentConnection,
   sessionId: string,
   requested: string,
+  systemPrompt: string | undefined,
   read: () => SessionModelState | null,
   write: (next: SessionModelState | null) => void,
-): Promise<string | undefined> {
+): Promise<ModelSelection | null> {
   const state = read();
   const want = requested.trim();
-  if (!state || !want || state.current === want) return undefined;
+  if (!state || !want || state.current === want) return null;
   // `default` (e.g. OpenCode's driver default) means "the agent's own default" unless the agent lists it as a value.
-  if (want === AGENT_DEFAULT_MODEL && !state.values.includes(want)) return undefined;
+  if (want === AGENT_DEFAULT_MODEL && !state.values.includes(want)) return null;
   try {
     if (state.source === 'config') {
       const res = await agent.request('session/set_config_option', { sessionId, configId: state.configId, value: want });
-      // The answer lists every option as it now is; an answer without the model option leaves it as asked.
-      write(readSessionModelState(res) ?? { ...state, current: want });
+      // The answer lists every option as it now is; one without the model option confirms nothing.
+      const reported = readSessionModelState(res);
+      if (!reported) return { want, outcome: 'unconfirmed' };
+      write(reported);
     } else {
       await agent.request('session/set_model', { sessionId, modelId: want });
       write({ ...state, current: want });
     }
-    const now = read();
-    return now && now.current !== want ? `Asked for model "${want}"; the agent runs "${now.current}".` : undefined;
+    return { want, outcome: 'confirmed' };
   } catch (err) {
-    const reason = redactPromptEcho((err as Error).message ?? String(err)).slice(0, 200);
-    return `The agent refused model "${want}" (${reason}); the turn ran on "${state.current}".`;
+    const reason = scrubAgentText((err as Error).message ?? String(err), systemPrompt).trim().slice(0, 200);
+    return { want, outcome: 'refused', reason };
   }
+}
+
+/** What the turn says about its model, when it is not simply the one asked for and confirmed by the agent. */
+export function describeModelOutcome(requested: string, state: SessionModelState | null, selection: ModelSelection | null): string | undefined {
+  const want = requested.trim();
+  if (selection?.outcome === 'refused') {
+    const ran = state ? `"${state.current}"` : 'a model the agent did not report';
+    return `The agent refused model "${selection.want}" (${selection.reason}); the turn ran on ${ran}.`;
+  }
+  if (selection?.outcome === 'unconfirmed') {
+    return `The agent accepted model "${selection.want}" but did not report the model it runs; it is unconfirmed.`;
+  }
+  if (!state) {
+    return want && want !== AGENT_DEFAULT_MODEL
+      ? `The agent did not report which model it runs; "${want}" was asked for and is unconfirmed.`
+      : 'The agent did not report which model it runs.';
+  }
+  if (selection && state.current !== selection.want) return `Asked for model "${selection.want}"; the agent runs "${state.current}".`;
+  return undefined;
 }
 
 /**
@@ -408,8 +477,15 @@ async function selectModel(
 export class AcpRuntime implements AgentRuntime {
   readonly id = 'acp';
 
+  /** `drivers` defaults to the real CLIs; tests pass their own (e.g. a deferred `resolveCommand`). */
+  private readonly drivers: readonly AcpDriverSpec[];
+
+  constructor(drivers: readonly AcpDriverSpec[] = ACP_DRIVERS) {
+    this.drivers = drivers;
+  }
+
   supports(provider: ProviderKind): boolean {
-    return ACP_DRIVERS.some((d) => d.id === provider);
+    return this.drivers.some((d) => d.id === provider);
   }
 
   tierOf() {
@@ -418,11 +494,13 @@ export class AcpRuntime implements AgentRuntime {
 
   async runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult> {
     const start = Date.now();
-    const spec = ACP_DRIVERS.find((d) => d.id === req.provider);
+    const spec = this.drivers.find((d) => d.id === req.provider);
     assert(spec, 'ACP_UNSUPPORTED_PROVIDER', `AcpRuntime does not support ${req.provider}`);
     assert(!req.signal?.aborted, 'ACP_ABORTED', 'ACP turn aborted before start');
 
     const cmd = await spec.resolveCommand();
+    // A cancel that came while the command was looked up never starts a child.
+    assert(!req.signal?.aborted, 'ACP_ABORTED', 'ACP turn aborted before start');
     assert(cmd, 'ACP_BINARY_MISSING', `${spec.label} binary not found on PATH. Install it or select another provider.`);
 
     const timeoutMs = Math.min(req.timeoutMs ?? ACP_DEFAULT_TURN_TIMEOUT_MS, ACP_MAX_TURN_TIMEOUT_MS);
@@ -440,16 +518,17 @@ export class AcpRuntime implements AgentRuntime {
       failTurn = reject;
     });
     failure.catch(() => {}); // never an unhandled rejection when the turn wins the race
+    // Abort and timeout fail the turn now and start ending the child; `finally` waits for it to exit.
     const onAbort = () => {
       failTurn(new Error('aborted'));
-      killChildReliably(child);
+      void killChildReliably(child);
     };
     req.signal?.addEventListener('abort', onAbort, { once: true });
     child.once('error', (err) => failTurn(err));
     child.once('exit', (code, sig) => failTurn(new Error(`agent process exited early (code ${code}, signal ${sig})`)));
     const timer = setTimeout(() => {
       failTurn(new Error(`timed out after ${timeoutMs}ms`));
-      killChildReliably(child);
+      void killChildReliably(child);
     }, timeoutMs);
 
     let outcome: AcpTurnOutcome & { prompt: string; inputTokens: number };
@@ -465,7 +544,9 @@ export class AcpRuntime implements AgentRuntime {
     } finally {
       clearTimeout(timer);
       req.signal?.removeEventListener('abort', onAbort);
-      killChildReliably(child);
+      // The turn settles only once the child is gone (bounded): a caller that releases the worktree and retries never
+      // overlaps a CLI that is still writing to it.
+      await killChildReliably(child);
     }
 
     const inputTokens = Math.max(50, outcome.inputTokens);
