@@ -79,7 +79,7 @@ export interface McpDeps {
   /** Called when a tool wrote a Sacred Inbox item, so the UI refreshes. */
   onInboxUpdated?: (projectId: string) => void;
   /** GitHub, for the PR tools of a task with a PR; without it they are not offered. */
-  github?: Pick<GitHubClient, 'getFailingCiLogs' | 'rerunFailedCi' | 'listReviewThreads' | 'replyToReviewThread'>;
+  github?: Pick<GitHubClient, 'getFailingCiLogs' | 'rerunFailedCi' | 'replyToReviewThread' | 'reviewThreadBelongsToPr'>;
   /** Called when a tool changed a task (its CI status), so the UI refreshes. */
   onTaskUpdated?: (projectId: string, taskId: string) => void;
 }
@@ -135,7 +135,8 @@ function prOf(session: McpSessionRequest, deps: McpDeps) {
   assert(task.prNumber !== null, 'TASK_NO_PR', `Task "${task.title}" has no pull request`);
   const project = deps.store.getProject(task.projectId);
   assert(project !== undefined && project.id === session.projectId, 'PROJECT_NOT_FOUND', `Project ${task.projectId} not found`);
-  return { github: deps.github, task, prNumber: task.prNumber, cwd: project.repoPath };
+  assert(project.githubRepo !== null, 'PROJECT_NO_GITHUB', `Project "${project.name}" is not on GitHub`);
+  return { github: deps.github, task, prNumber: task.prNumber, cwd: project.repoPath, repo: project.githubRepo };
 }
 
 function clip(text: string): string {
@@ -289,8 +290,8 @@ const TOOLS: ToolDef[] = [
     },
     run: async (args, session, deps) => {
       const input = CiLogsArgs.parse(args);
-      const { github, prNumber, cwd } = prOf(session, deps);
-      const res = await github.getFailingCiLogs(cwd, prNumber, input);
+      const { github, prNumber, cwd, repo } = prOf(session, deps);
+      const res = await github.getFailingCiLogs(cwd, prNumber, { ...input, repo });
       if (!res.ok) throw new Error(`Could not read the CI logs of PR #${prNumber}: ${res.error}`);
       if (res.runIds.length === 0) {
         return res.checkNames.length === 0
@@ -329,12 +330,12 @@ const TOOLS: ToolDef[] = [
     inputSchema: { type: 'object', properties: { check: { type: 'string', description: 'Only the check with exactly this name' } } },
     run: async (args, session, deps) => {
       const input = CiRerunArgs.parse(args);
-      const { github, task, prNumber, cwd } = prOf(session, deps);
-      const res = await github.rerunFailedCi(cwd, prNumber, input);
+      const { github, task, prNumber, cwd, repo } = prOf(session, deps);
+      const res = await github.rerunFailedCi(cwd, prNumber, { ...input, repo });
       if (!res.ok) throw new Error(`Could not rerun CI on PR #${prNumber}: ${res.error}`);
-      // Only if the task still has that PR: a run may have opened another meanwhile.
+      // Only if the task is still there with that PR at that head: a run may have pushed another, or opened another PR.
       const now = deps.store.getTask(task.id);
-      if (now?.prNumber === prNumber && now.ciStatus !== 'pending') {
+      if (now && now.prNumber === prNumber && now.headSha === task.headSha && now.ciStatus !== 'pending') {
         deps.store.updateTask(task.id, { ciStatus: 'pending' });
         deps.onTaskUpdated?.(session.projectId, task.id);
       }
@@ -355,11 +356,11 @@ const TOOLS: ToolDef[] = [
     },
     run: async (args, session, deps) => {
       const input = RespondArgs.parse(args);
-      const { github, prNumber, cwd } = prOf(session, deps);
-      // Only a thread of this task's PR: the id alone could name any thread gh can reach.
-      const threads = await github.listReviewThreads(cwd, prNumber, { includeResolved: true });
-      if (!threads.ok) throw new Error(`Could not read the review threads of PR #${prNumber}: ${threads.error}`);
-      assert(threads.threads.some((t) => t.id === input.threadId), 'PR_THREAD_NOT_FOUND', `PR #${prNumber} has no review thread ${input.threadId}`);
+      const { github, prNumber, cwd, repo } = prOf(session, deps);
+      // Only a thread of this task's PR in this project's repo: the id alone could name any thread gh can reach.
+      const owner = await github.reviewThreadBelongsToPr(cwd, input.threadId, prNumber, repo);
+      if (!owner.ok) throw new Error(`Could not read review thread ${input.threadId}: ${owner.error}`);
+      assert(owner.belongs, 'PR_THREAD_NOT_FOUND', `PR #${prNumber} has no review thread ${input.threadId}`);
       const res = await github.replyToReviewThread(cwd, input.threadId, input.body);
       if (!res.ok) throw new Error(`Could not reply on PR #${prNumber}: ${res.error}`);
       return `Replied on PR #${prNumber}: ${res.url}`;
@@ -369,8 +370,11 @@ const TOOLS: ToolDef[] = [
 
 /** The tools this session is offered: PR tools only to a task's session whose task has a PR, when there is GitHub. */
 function toolsOf(session: McpSessionRequest, deps: McpDeps): ToolDef[] {
-  const hasPr = (): boolean =>
-    deps.github !== undefined && session.taskId !== undefined && (deps.store.getTask(session.taskId)?.prNumber ?? null) !== null;
+  const hasPr = (): boolean => {
+    if (deps.github === undefined || session.taskId === undefined) return false;
+    const task = deps.store.getTask(session.taskId);
+    return task !== undefined && task.prNumber !== null && Boolean(deps.store.getProject(session.projectId)?.githubRepo);
+  };
   return TOOLS.filter((t) => (session.tools === undefined || session.tools.includes(t.name)) && (!t.needsPr || hasPr()));
 }
 
@@ -394,7 +398,7 @@ async function callTool(params: Record<string, unknown> | undefined, session: Mc
     return { content: [{ type: 'text', text: await tool.run(args, session, deps) }], isError: false };
   } catch (err) {
     const message = err instanceof z.ZodError ? `Invalid arguments: ${z.prettifyError(err)}` : (err as Error).message;
-    return { content: [{ type: 'text', text: message }], isError: true };
+    return { content: [{ type: 'text', text: clip(message) }], isError: true };
   }
 }
 

@@ -42,11 +42,24 @@ export function prBlockerTitle(kind: 'ci_failed' | 'conflict', prNumber: number,
 }
 
 /**
+ * The line logged when a task's PR was merged or closed on GitHub outside Assembly Line. The same state and PR always
+ * give the same text, and only the watcher writes it: a log event with it is that line (an exact rule, never a match on
+ * words), so it is not logged again after a restart.
+ */
+export function prEndLogText(state: 'MERGED' | 'CLOSED', prNumber: number): string {
+  return state === 'MERGED'
+    ? `PR #${prNumber} was merged on GitHub outside Assembly Line. The task was left as it is; merge it here to record the merge and finish what follows it.`
+    : `PR #${prNumber} was closed on GitHub without being merged. The task was left as it is; reopen the PR, or run the task again.`;
+}
+
+/**
  * Reads the PRs of open tasks (`pr_open`, a PR number, a reviewed head, a project on GitHub) every `intervalMs` and
  * records what changed on GitHub, only for the commit that was reviewed: a PR whose head is another commit is left
  * alone. CI that newly failed raises one blocker; CI that newly passed is recorded; a merge conflict raises one
  * blocker; a PR merged or closed outside Assembly Line is written to the task's log (the task itself is left as it is:
- * only a merge here settles what follows a merge). Polls never overlap, and `dispose()` waits for the one under way.
+ * only a merge here settles what follows a merge), and that PR is not read again. A poll reads at most `maxTasksPerPoll`
+ * PRs, those read least recently first, so every watched PR is read in turn. Polls never overlap, and `dispose()` waits
+ * for the one under way.
  */
 export class PrWatcher {
   private readonly deps: PrWatcherDeps;
@@ -55,10 +68,15 @@ export class PrWatcher {
   private timer: NodeJS.Timeout | null = null;
   private polling: Promise<PrPollResult> | null = null;
   private disposed = false;
-  /** Conflict blockers raised by this process, so one resolved while the conflict stays is not raised again each poll. */
+  /** Conflict blockers raised by this process (`task:head`), so one resolved while the conflict stays is not raised again each poll. */
   private readonly conflictsRaised = new Set<string>();
-  /** External merges and closes already logged, by task and state. */
-  private readonly endsLogged = new Set<string>();
+  /** Conflicts (`task:head`) this process saw go away: one that comes back is a new conflict, raised again. */
+  private readonly conflictsCleared = new Set<string>();
+  /** PRs (`task:prNumber`) seen merged or closed on GitHub: they are not read again. */
+  private readonly ended = new Set<string>();
+  /** The poll each watched task was last read in, so the least recently read go first. */
+  private readonly lastPolled = new Map<string, number>();
+  private polls = 0;
 
   constructor(deps: PrWatcherDeps) {
     this.deps = deps;
@@ -96,23 +114,38 @@ export class PrWatcher {
     await this.polling?.catch(() => undefined);
   }
 
+  /** The open tasks with a reviewed PR on GitHub, without those whose PR was seen merged or closed. */
   private watched(): Array<{ project: Project; task: Task }> {
     const out: Array<{ project: Project; task: Task }> = [];
+    const live = new Set<string>();
     for (const project of this.deps.store.listProjects()) {
       if (!project.githubRepo) continue;
       for (const task of this.deps.store.listTasks(project.id, 'pr_open')) {
-        if (task.prNumber !== null && task.headSha !== null && task.mergeIntent === null) out.push({ project, task });
+        if (task.prNumber === null || task.headSha === null || task.mergeIntent !== null) continue;
+        const endKey = `${task.id}:${task.prNumber}`;
+        live.add(endKey);
+        if (!this.ended.has(endKey)) out.push({ project, task });
       }
+    }
+    // What is kept is about the tasks watched now, nothing more (TigerStyle: bounded).
+    for (const key of this.ended) if (!live.has(key)) this.ended.delete(key);
+    const ids = new Set(out.map(({ task }) => task.id));
+    for (const id of this.lastPolled.keys()) if (!ids.has(id)) this.lastPolled.delete(id);
+    for (const keys of [this.conflictsRaised, this.conflictsCleared]) {
+      for (const key of keys) if (!ids.has(key.slice(0, key.lastIndexOf(':')))) keys.delete(key);
     }
     return out;
   }
 
   private async poll(): Promise<PrPollResult> {
     const result: PrPollResult = { checked: 0, updated: [], blockers: [], skipped: 0 };
-    const all = this.watched();
+    const poll = ++this.polls;
+    // Least recently read first (never read: first of all); a stable sort keeps the store's order among equals.
+    const all = this.watched().sort((a, b) => (this.lastPolled.get(a.task.id) ?? 0) - (this.lastPolled.get(b.task.id) ?? 0));
     result.skipped = Math.max(0, all.length - this.maxTasks);
     for (const { project, task } of all.slice(0, this.maxTasks)) {
       if (this.disposed) break;
+      this.lastPolled.set(task.id, poll);
       if (this.deps.isTaskBusy?.(task.id)) continue;
       try {
         const status = await this.deps.github.getPullRequestStatus(project.repoPath, task.prNumber!);
@@ -137,6 +170,8 @@ export class PrWatcher {
       task.status !== 'pr_open' ||
       task.prNumber !== seen.prNumber ||
       task.headSha !== seen.headSha ||
+      // A rerun (or a refresh) set CI meanwhile: this answer is older than it, and must not undo it.
+      task.ciStatus !== seen.ciStatus ||
       task.mergeIntent !== null ||
       this.deps.isTaskBusy?.(task.id)
     ) {
@@ -146,18 +181,12 @@ export class PrWatcher {
     const headSha = task.headSha!;
 
     if (status.state === 'MERGED' || status.state === 'CLOSED') {
-      const key = `${task.id}:${status.state}:${prNumber}`;
-      if (this.endsLogged.has(key)) return;
-      this.endsLogged.add(key);
-      this.event(task, {
-        kind: 'log',
-        level: 'warn',
-        data: {},
-        text:
-          status.state === 'MERGED'
-            ? `PR #${prNumber} was merged on GitHub outside Assembly Line. The task was left as it is; merge it here to record the merge and finish what follows it.`
-            : `PR #${prNumber} was closed on GitHub without being merged. The task was left as it is; reopen the PR, or run the task again.`,
-      });
+      // Not read again: a merged or closed PR does not change, and this one is logged once.
+      this.ended.add(`${task.id}:${prNumber}`);
+      const text = prEndLogText(status.state, prNumber);
+      // Logged before this process started (the watcher ran before a restart): not again.
+      if (this.hasLogged(task.id, text)) return;
+      this.event(task, { kind: 'log', level: 'warn', data: {}, text });
       this.deps.onTaskUpdated?.(project.id, task.id);
       return;
     }
@@ -169,7 +198,8 @@ export class PrWatcher {
       this.deps.store.updateTask(task.id, { ciStatus: status.ciStatus });
       result.updated.push(task.id);
       if (status.ciStatus === 'failed') {
-        const item = this.raiseOnce(project, task, 'ci_failed', prNumber, headSha, {
+        // Raised on CI turning failed only (a restart finds it failed already), so a failure after a rerun raises again.
+        const item = this.raiseOnce(project, task, 'ci_failed', prNumber, headSha, false, {
           body: `GitHub CI failed on PR #${prNumber} at the reviewed commit ${headSha.slice(0, 7)}. The failing logs, and a button that reruns the failed jobs, are under the task's Checks.`,
           options: [
             {
@@ -189,7 +219,10 @@ export class PrWatcher {
     if (status.mergeable === 'CONFLICTING') {
       if (!this.conflictsRaised.has(conflictKey)) {
         this.conflictsRaised.add(conflictKey);
-        const item = this.raiseOnce(project, task, 'conflict', prNumber, headSha, {
+        // A conflict this process saw go away is a new one; otherwise (first seen since a restart) a blocker already
+        // raised for this head, even one resolved, is this conflict's.
+        const comeBack = this.conflictsCleared.delete(conflictKey);
+        const item = this.raiseOnce(project, task, 'conflict', prNumber, headSha, !comeBack, {
           body: `PR #${prNumber} conflicts with its base branch at the reviewed commit ${headSha.slice(0, 7)}. It cannot be merged until the conflict is resolved and the new commit is reviewed.`,
           options: [
             {
@@ -203,24 +236,25 @@ export class PrWatcher {
         if (item) result.blockers.push(item.id);
       }
     } else if (status.mergeable === 'MERGEABLE') {
-      this.conflictsRaised.delete(conflictKey);
+      if (this.conflictsRaised.delete(conflictKey)) this.conflictsCleared.add(conflictKey);
     }
   }
 
-  /** A blocker, unless one with the same task, kind and head is open. */
+  /** A blocker, unless one with the same task, kind and head is open (or was ever raised, with `evenResolved`). */
   private raiseOnce(
     project: Project,
     task: Task,
     kind: 'ci_failed' | 'conflict',
     prNumber: number,
     headSha: string,
+    evenResolved: boolean,
     content: { body: string; options: InboxItem['options'] },
   ): InboxItem | null {
     const title = prBlockerTitle(kind, prNumber, headSha);
-    const open = this.deps.store
-      .listInbox(project.id)
+    const raised = this.deps.store
+      .listInbox(project.id, evenResolved)
       .some((i) => i.kind === 'blocker' && i.entityType === 'task' && i.entityId === task.id && i.title === title);
-    if (open) return null;
+    if (raised) return null;
     const item = this.deps.store.createInboxItem({
       projectId: project.id,
       kind: 'blocker',
@@ -234,6 +268,17 @@ export class PrWatcher {
     this.event(task, { kind: 'signoff', text: title, level: 'warn', data: { inboxId: item.id, itemKind: 'blocker' } });
     this.deps.onInboxUpdated?.(project.id);
     return item;
+  }
+
+  /** True when the task's log has a `log` event with exactly `text` (read a page at a time; the log is bounded). */
+  private hasLogged(taskId: string, text: string): boolean {
+    let after = 0;
+    for (;;) {
+      const page = this.deps.store.taskEvents.page(taskId, { after });
+      if (page.events.some((e) => e.kind === 'log' && e.text === text)) return true;
+      if (!page.hasMore || page.events.length === 0) return false;
+      after = page.events.at(-1)!.seq;
+    }
   }
 
   private event(task: Task, input: TaskEventInput): void {
