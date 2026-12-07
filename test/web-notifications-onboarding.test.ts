@@ -1,15 +1,25 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import type { InboxItem, Project, ProviderKind, ProviderReadiness, ProviderStatus } from '#shared';
 import { shouldShowOnboarding } from '../apps/web/src/components/providers/onboarding.ts';
-import { BUILD_ROLES, STUDIO_ROLES, unreadyRoleIssues } from '../apps/web/src/components/providers/roleIssues.ts';
+import {
+  BUILD_ROLES,
+  STUDIO_ROLES,
+  describeIssueGroup,
+  forgetResolved,
+  groupRoleIssues,
+  issueSignature,
+  unreadyRoleIssues,
+} from '../apps/web/src/components/providers/roleIssues.ts';
 import {
   badgeLabel,
   describeNotification,
   notificationPermission,
   observeInbox,
   planNotification,
+  playChime,
   sacredOpen,
+  setFaviconBadge,
   showInboxNotification,
 } from '../apps/web/src/shell/notifications.ts';
 import { NOTIFICATION_MODES, notificationMode, onboardingDismissed } from '../apps/web/src/shell/prefs.ts';
@@ -191,26 +201,26 @@ const claudeSignedOut = provider('claude-acp', 'signIn');
 const fake = provider('fake', 'ready');
 
 test('onboarding shows on a true first run', () => {
-  assert.equal(shouldShowOnboarding({ projects: [], providers: [claudeSignedOut, fake], dismissed: false }), true);
+  assert.equal(shouldShowOnboarding({ globalLoaded: true, projects: [], providers: [claudeSignedOut, fake], dismissed: false }), true);
 });
 
 test('a project, a ready real provider, or a dismissal each end onboarding', () => {
-  assert.equal(shouldShowOnboarding({ projects: [{ id: 'p' }], providers: [claudeSignedOut, fake], dismissed: false }), false);
-  assert.equal(shouldShowOnboarding({ projects: [], providers: [provider('claude-acp', 'ready'), fake], dismissed: false }), false);
-  assert.equal(shouldShowOnboarding({ projects: [], providers: [claudeSignedOut, fake], dismissed: true }), false);
+  assert.equal(shouldShowOnboarding({ globalLoaded: true, projects: [{ id: 'p' }], providers: [claudeSignedOut, fake], dismissed: false }), false);
+  assert.equal(shouldShowOnboarding({ globalLoaded: true, projects: [], providers: [provider('claude-acp', 'ready'), fake], dismissed: false }), false);
+  assert.equal(shouldShowOnboarding({ globalLoaded: true, projects: [], providers: [claudeSignedOut, fake], dismissed: true }), false);
 });
 
 test('the offline simulator being ready is not a real provider', () => {
-  assert.equal(shouldShowOnboarding({ projects: [], providers: [fake], dismissed: false }), true);
+  assert.equal(shouldShowOnboarding({ globalLoaded: true, projects: [], providers: [fake], dismissed: false }), true);
 });
 
 test('a provider list that has not loaded is never first run', () => {
-  assert.equal(shouldShowOnboarding({ projects: [], providers: [], dismissed: false }), false);
+  assert.equal(shouldShowOnboarding({ globalLoaded: true, projects: [], providers: [], dismissed: false }), false);
 });
 
 test('an API-key provider that is ready counts as a real provider', () => {
   const key = provider('pi-anthropic', 'ready', { tier: 'owned' });
-  assert.equal(shouldShowOnboarding({ projects: [], providers: [claudeSignedOut, key], dismissed: false }), false);
+  assert.equal(shouldShowOnboarding({ globalLoaded: true, projects: [], providers: [claudeSignedOut, key], dismissed: false }), false);
 });
 
 // ---- unreadyRoleIssues ------------------------------------------------------------------------------------------
@@ -267,4 +277,188 @@ test('a role whose provider is absent from a loaded list is reported as not foun
   const [issue] = unreadyRoleIssues(p, [claudeSignedOut], STUDIO_ROLES);
   assert.equal(issue?.status, 'Provider not found');
   assert.equal(issue?.providerLabel, 'codex-acp');
+});
+
+test('onboarding never shows before the projects list has loaded, even with providers already in', () => {
+  // refreshProviders can resolve before loadGlobal: an existing user must not be latched into first run.
+  assert.equal(shouldShowOnboarding({ globalLoaded: false, projects: [], providers: [claudeSignedOut, fake], dismissed: false }), false);
+  assert.equal(shouldShowOnboarding({ globalLoaded: true, projects: [], providers: [claudeSignedOut, fake], dismissed: false }), true);
+});
+
+// ---- favicon badge (fake document) -------------------------------------------------------------------------------
+
+class FakeLink {
+  rel = '';
+  href = '';
+  type = '';
+  head: FakeHead;
+  constructor(head: FakeHead) {
+    this.head = head;
+  }
+  remove() {
+    this.head.links = this.head.links.filter((l) => l !== this);
+  }
+}
+class FakeHead {
+  links: FakeLink[] = [];
+  append(link: FakeLink) {
+    this.links.push(link);
+  }
+}
+
+function withFakeDocument(initialIcon: string | null, run: (head: FakeHead) => void) {
+  const g = globalThis as Record<string, unknown>;
+  const saved = g.document;
+  const head = new FakeHead();
+  if (initialIcon !== null) {
+    const link = new FakeLink(head);
+    link.rel = 'icon';
+    link.href = initialIcon;
+    head.links.push(link);
+  }
+  g.document = {
+    head,
+    querySelectorAll: () => head.links.filter((l) => l.rel.split(' ').includes('icon')),
+    createElement: (tag: string) =>
+      tag === 'canvas'
+        ? {
+            width: 0,
+            height: 0,
+            getContext: () => ({ beginPath() {}, arc() {}, fill() {}, fillText() {} }),
+            toDataURL: () => 'data:image/png;base64,BADGE',
+          }
+        : new FakeLink(head),
+  };
+  try {
+    run(head);
+  } finally {
+    setFaviconBadge(0);
+    g.document = saved;
+  }
+}
+
+test('the favicon badge replaces the page icon above 0 and restores it exactly at 0', () => {
+  withFakeDocument('/brand.svg', (head) => {
+    const original = head.links[0]!;
+    setFaviconBadge(3);
+    assert.equal(head.links.length, 1);
+    assert.equal(head.links[0]!.href, 'data:image/png;base64,BADGE');
+    setFaviconBadge(5);
+    assert.equal(head.links.length, 1, 'a second count reuses the badge icon');
+    setFaviconBadge(0);
+    assert.deepEqual(head.links, [original]);
+    assert.equal(original.href, '/brand.svg');
+  });
+});
+
+test('the favicon badge clears to a blank icon when the page had none', () => {
+  withFakeDocument(null, (head) => {
+    setFaviconBadge(2);
+    assert.equal(head.links[0]!.href, 'data:image/png;base64,BADGE');
+    setFaviconBadge(0);
+    assert.equal(head.links.length, 1);
+    assert.match(head.links[0]!.href, /^data:image\/png;base64,/);
+    assert.notEqual(head.links[0]!.href, 'data:image/png;base64,BADGE');
+    // Still a no-op when no badge is up.
+    setFaviconBadge(0);
+    assert.equal(head.links.length, 1);
+  });
+});
+
+// ---- chime (fake Web Audio) --------------------------------------------------------------------------------------
+
+test('a chime waits for a suspended context to resume, then suspends it again', async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = g.AudioContext;
+  const log: string[] = [];
+  let release: () => void = () => {};
+  class FakeAudio {
+    state = 'suspended';
+    currentTime = 0;
+    destination = {};
+    resume() {
+      log.push('resume');
+      return new Promise<void>((done) => {
+        release = () => {
+          this.state = 'running';
+          log.push('resumed');
+          done();
+        };
+      });
+    }
+    suspend() {
+      log.push('suspend');
+      this.state = 'suspended';
+      return Promise.resolve();
+    }
+    createOscillator() {
+      log.push('osc');
+      return { type: '', frequency: { value: 0 }, connect: (n: unknown) => n, start() {}, stop() {} };
+    }
+    createGain() {
+      return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (n: unknown) => n };
+    }
+  }
+  g.AudioContext = FakeAudio;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const done = playChime();
+    assert.deepEqual(log, ['resume'], 'no notes are scheduled while the context is still suspended');
+    release();
+    await done;
+    assert.deepEqual(log, ['resume', 'resumed', 'osc', 'osc']);
+    mock.timers.tick(499);
+    assert.equal(log.includes('suspend'), false);
+    mock.timers.tick(1);
+    assert.equal(log.at(-1), 'suspend');
+    // Already-suspended again: the next chime resumes first, once more.
+    const again = playChime();
+    release();
+    await again;
+    assert.equal(log.filter((e) => e === 'osc').length, 4);
+  } finally {
+    mock.timers.reset();
+    g.AudioContext = saved;
+  }
+});
+
+// ---- provider status banner grouping -----------------------------------------------------------------------------
+
+test('roles sharing a provider and problem read as one line', () => {
+  const claude = provider('claude-acp', 'signIn', { label: 'Claude Code' });
+  const issues = unreadyRoleIssues(
+    project({
+      pm: { provider: 'claude-acp', model: 'm' },
+      architect: { provider: 'claude-acp', model: 'm' },
+      designer: { provider: 'claude-acp', model: 'm' },
+    }),
+    [claude],
+    STUDIO_ROLES,
+  );
+  const groups = groupRoleIssues(issues);
+  assert.equal(groups.length, 1);
+  assert.equal(describeIssueGroup(groups[0]!), 'Product Lead, Architect and Designer run on Claude Code: Sign in required');
+});
+
+test('different providers or problems stay separate lines, and one role says "runs"', () => {
+  const claude = provider('claude-acp', 'signIn', { label: 'Claude Code' });
+  const codex = provider('codex-acp', 'install', { label: 'Codex' });
+  const issues = unreadyRoleIssues(
+    project({ pm: { provider: 'claude-acp', model: 'm' }, architect: { provider: 'codex-acp', model: 'm' } }),
+    [claude, codex],
+    STUDIO_ROLES,
+  );
+  assert.deepEqual(groupRoleIssues(issues).map(describeIssueGroup), ['Product Lead runs on Claude Code: Sign in required', 'Architect runs on Codex: CLI not installed']);
+});
+
+test('a closed banner is forgotten once its problem is gone, so a recurrence shows again', () => {
+  const claude = provider('claude-acp', 'signIn', { label: 'Claude Code' });
+  const p = project({ pm: { provider: 'claude-acp', model: 'm' } });
+  const sig = issueSignature('p1', unreadyRoleIssues(p, [claude], STUDIO_ROLES));
+  const closed = new Set<string>([sig, 'other|x']);
+  forgetResolved(closed, 'p1', sig);
+  assert.equal(closed.has(sig), true, 'the same problem stays closed');
+  forgetResolved(closed, 'p1', null);
+  assert.equal(closed.has(sig), false, 'resolved: forgotten');
+  assert.equal(closed.has('other|x'), true, 'another project is untouched');
 });

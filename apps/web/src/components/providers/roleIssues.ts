@@ -67,3 +67,41 @@ export function unreadyRoleIssues(
   }
   return issues;
 }
+
+/** Roles that share a provider and a problem, read as one line. */
+export interface RoleIssueGroup {
+  roleLabels: string[];
+  provider: ProviderKind;
+  providerLabel: string;
+  status: string;
+}
+
+/** Groups issues by (provider, status), in the order each group first appears. */
+export function groupRoleIssues(issues: readonly RoleIssue[]): RoleIssueGroup[] {
+  const groups: RoleIssueGroup[] = [];
+  for (const i of issues) {
+    const group = groups.find((g) => g.provider === i.provider && g.status === i.status);
+    if (group) group.roleLabels.push(i.roleLabel);
+    else groups.push({ roleLabels: [i.roleLabel], provider: i.provider, providerLabel: i.providerLabel, status: i.status });
+  }
+  return groups;
+}
+
+/** "Architect and Designer run on Claude Code: Sign in required" (one role: "runs"). */
+export function describeIssueGroup(g: RoleIssueGroup): string {
+  const names = g.roleLabels.length > 2 ? `${g.roleLabels.slice(0, -1).join(', ')} and ${g.roleLabels.at(-1)}` : g.roleLabels.join(' and ');
+  return `${names} ${g.roleLabels.length === 1 ? 'runs' : 'run'} on ${g.providerLabel}: ${g.status}`;
+}
+
+/** What a closed banner remembers: this project's problem as it was. A different problem has a different signature. */
+export function issueSignature(projectId: string, issues: readonly RoleIssue[]): string {
+  return `${projectId}|${issues.map((i) => `${i.role}:${i.provider}:${i.status}`).join(',')}`;
+}
+
+/**
+ * Forgets what the owner closed for `projectId` that is no longer the current problem (`current` is its signature, or
+ * null when nothing is wrong), so the same problem coming back later is shown again.
+ */
+export function forgetResolved(closed: Set<string>, projectId: string, current: string | null): void {
+  for (const sig of closed) if (sig.startsWith(`${projectId}|`) && sig !== current) closed.delete(sig);
+}

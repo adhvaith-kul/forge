@@ -3,16 +3,12 @@ import { TriangleAlert, X } from 'lucide-react';
 import type { Project, ProviderStatus } from '#shared';
 import type { RoleId } from '../defaultRoles.ts';
 import { Button, Notice } from '../ui/index.ts';
-import { type RoleIssue, unreadyRoleIssues } from './roleIssues.ts';
+import { describeIssueGroup, forgetResolved, groupRoleIssues, issueSignature, unreadyRoleIssues } from './roleIssues.ts';
 
 export { BUILD_ROLES, STUDIO_ROLES, unreadyRoleIssues, type RoleIssue } from './roleIssues.ts';
 
 /** Banners the owner closed this visit, by what they said: a different problem shows again. */
 const closed = new Set<string>();
-
-function signature(projectId: string, issues: readonly RoleIssue[]): string {
-  return `${projectId}|${issues.map((i) => `${i.role}:${i.provider}:${i.status}`).join(',')}`;
-}
 
 /**
  * A quiet one-line notice above a view when a role it needs is assigned to a provider that is not ready, with a way to
@@ -31,9 +27,10 @@ export function ProviderStatusBanner({
 }) {
   const [, rerender] = useState(0);
   const issues = unreadyRoleIssues(project, providers, roleIds);
-  if (issues.length === 0) return null;
-  const sig = signature(project.id, issues);
-  if (closed.has(sig)) return null;
+  const sig = issues.length === 0 ? null : issueSignature(project.id, issues);
+  // A problem that went away is forgotten, so it shows again if it comes back.
+  forgetResolved(closed, project.id, sig);
+  if (sig === null || closed.has(sig)) return null;
   return (
     <div className="shrink-0 border-b border-[var(--line)] px-3 py-2">
       <Notice
@@ -61,10 +58,10 @@ export function ProviderStatusBanner({
       >
         <TriangleAlert className="mt-px" />
         <span>
-          {issues.map((i, n) => (
-            <span key={i.role}>
+          {groupRoleIssues(issues).map((g, n) => (
+            <span key={`${g.provider}:${g.status}`}>
               {n > 0 && ' · '}
-              <span className="font-medium">{i.roleLabel}</span> runs on {i.providerLabel}: {i.status}
+              {describeIssueGroup(g)}
             </span>
           ))}
         </span>

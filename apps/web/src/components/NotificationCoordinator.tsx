@@ -35,12 +35,19 @@ export function NotificationCoordinator({
   const open = useRef(onOpenItem);
   open.current = onOpenItem;
 
-  // A click anywhere lets later chimes play with the tab in the background.
+  // A click or key press anywhere lets later chimes play with the tab in the background.
   useEffect(() => {
     if (mode !== 'sound' && mode !== 'both') return;
-    const unlock = () => void unlockAudio();
-    document.addEventListener('pointerdown', unlock, { once: true });
-    return () => document.removeEventListener('pointerdown', unlock);
+    const events = ['pointerdown', 'keydown'] as const;
+    const stop = () => {
+      for (const type of events) document.removeEventListener(type, unlock);
+    };
+    const unlock = () => {
+      stop();
+      void unlockAudio();
+    };
+    for (const type of events) document.addEventListener(type, unlock);
+    return stop;
   }, [mode]);
 
   useEffect(() => {
@@ -52,7 +59,7 @@ export function NotificationCoordinator({
     seen.current = next;
     const plan = planNotification({ mode, permission: notificationPermission(), away: isAway(), fresh });
     if (plan.notify.length > 0) showInboxNotification(plan.notify, (item) => open.current(item));
-    if (plan.chime) playChime();
+    if (plan.chime) void playChime();
     // `mode` is read for this render's decision only: changing it must not replay items already observed.
   }, [projectId, items]); // eslint-disable-line react-hooks/exhaustive-deps
 

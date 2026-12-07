@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Check, CircleAlert, GitBranch, RefreshCw } from 'lucide-react';
 import type { Project, ProjectObservabilitySummary, ProviderStatus } from '#shared';
 import { api, type LiveStatus } from '../../api.ts';
@@ -195,6 +195,13 @@ function NotificationSettings() {
   const wantsNotice = mode === 'notify' || mode === 'both';
   const wantsSound = mode === 'sound' || mode === 'both';
 
+  // The owner changes the browser's site settings elsewhere; coming back to this page shows what they chose.
+  useEffect(() => {
+    const refresh = () => setPermission(notificationPermission());
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
+
   function pick(next: NotificationMode) {
     notificationMode.set(next);
     setTested(null);
@@ -207,18 +214,22 @@ function NotificationSettings() {
   }
 
   async function test() {
+    setPermission(notificationPermission());
     const outcome = wantsNotice ? showTestNotification() : null;
     if (wantsSound) {
       await unlockAudio();
-      playChime();
+      await playChime();
     }
+    const chimed = wantsSound ? 'Played the chime. ' : '';
     setTested(
       outcome === 'shown'
-        ? 'Test notification sent.'
+        ? `${chimed}Test notification sent.`
         : outcome === 'blocked'
-          ? 'The browser blocked it. Enable browser notifications first.'
+          ? notificationPermission() === 'denied'
+            ? `${chimed}The browser notification is blocked in your browser’s site settings.`
+            : `${chimed}The browser notification was not shown. Enable browser notifications first.`
           : outcome === 'unsupported'
-            ? 'This browser does not support notifications.'
+            ? `${chimed}This browser does not support notifications.`
             : wantsSound
               ? 'Played the chime.'
               : 'Nothing to test while notifications are off.',

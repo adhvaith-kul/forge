@@ -7,15 +7,17 @@ export function isRealReady(p: ProviderStatus): boolean {
 }
 
 /**
- * True only on a true first run: nothing has loaded as "no providers" (an empty list means not loaded yet, never
- * first run), there is no project, no real provider is ready, and the owner has not skipped setup.
+ * True only on a true first run: the projects list and providers have loaded (`globalLoaded`; an empty list before
+ * that means not loaded yet, never first run), there is no project, no real provider is ready, and the owner has not skipped setup.
  */
 export function shouldShowOnboarding(input: {
+  /** The projects list has loaded; until it has, `projects` being empty says nothing. */
+  globalLoaded: boolean;
   projects: readonly Pick<Project, 'id'>[];
   providers: readonly ProviderStatus[];
   dismissed: boolean;
 }): boolean {
-  const { projects, providers, dismissed } = input;
-  if (dismissed || providers.length === 0 || projects.length > 0) return false;
+  const { globalLoaded, projects, providers, dismissed } = input;
+  if (!globalLoaded || dismissed || providers.length === 0 || projects.length > 0) return false;
   return !providers.some(isRealReady);
 }
