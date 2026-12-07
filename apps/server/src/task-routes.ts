@@ -28,6 +28,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'BLUEPRINT_FILES_PENDING',
   'BLUEPRINT_FILE_CHANGED',
   'CHANGES_NOT_ALLOWED',
+  'CI_FAILED',
   'COMMENT_LIMIT',
   'COMMENT_NOT_OPEN',
   'COMMITS_MISSING',
@@ -54,6 +55,8 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'SIDE_CHAT_LIMIT',
   'SIDE_CHAT_ROLE',
   'TASK_BUSY',
+  'TASK_NOT_RUNNING',
+  'TASK_NO_PR',
   'TASK_NOT_MERGED',
   'TASK_NO_HEAD',
   'WORKTREE_CHANGED',
@@ -147,6 +150,18 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
   app.post('/api/tasks/:id/run', (c) => {
     const { task, run } = build.startTask(c.req.param('id'));
     return c.json({ task, run }, 202);
+  });
+
+  /** Stops a running build; the task is blocked ("Cancelled by user") when this answers. */
+  app.post('/api/tasks/:id/cancel', (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ task: build.cancelTask(c.req.param('id')) });
+  });
+
+  /** Reads the CI status of the task's PR from GitHub and records it on the task. */
+  app.post('/api/tasks/:id/refresh-ci', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ task: await build.refreshPrStatus(c.req.param('id')) });
   });
 
   app.post('/api/tasks/:id/request-changes', async (c) => {
