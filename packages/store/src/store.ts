@@ -158,6 +158,22 @@ export class Store {
       .run(key, JSON.stringify(value), now);
   }
 
+  /**
+   * Removes a setting. The freed pages are overwritten and the write-ahead log emptied, so the old value is not left in
+   * the database file (a setting that held a secret).
+   */
+  deleteSetting(key: string): void {
+    const before = (this.db.prepare('PRAGMA secure_delete').get() as Row).secure_delete;
+    this.db.exec('PRAGMA secure_delete = ON');
+    try {
+      this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+    } finally {
+      this.db.exec(`PRAGMA secure_delete = ${Number(before)}`);
+    }
+    // A no-op for a database that does not use a write-ahead log.
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  }
+
   // -------------------------------------------------------------------------
   // Projects
   // -------------------------------------------------------------------------
