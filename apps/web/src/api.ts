@@ -439,6 +439,11 @@ export const api = {
     request<{ task: Task }>(`/api/tasks/${taskId}/cancel`, { method: 'POST', body: JSON.stringify(opts) }),
   /** Reads the CI status of the task's PR from GitHub again. */
   refreshTaskCi: (taskId: string) => request<{ task: Task }>(`/api/tasks/${taskId}/refresh-ci`, { method: 'POST' }),
+  /** The last lines of the failed jobs of the failing GitHub Actions checks on the task's PR. */
+  getTaskCiLogs: (taskId: string) =>
+    request<{ prNumber: number; logs: string; runIds: string[]; checkNames: string[] }>(`/api/tasks/${taskId}/ci-logs`),
+  /** Reruns the failed jobs of the failing GitHub Actions checks on the task's PR; its CI is pending after. */
+  rerunTaskCi: (taskId: string) => request<{ rerunIds: string[]; task: Task }>(`/api/tasks/${taskId}/ci-rerun`, { method: 'POST' }),
   /** Merges exactly the reviewed commit (null: the task has none); refused with `HEAD_CHANGED` when another one is recorded. */
   mergeTask: (taskId: string, headSha: string | null) =>
     request<{ task: Task }>(`/api/tasks/${taskId}/merge`, { method: 'POST', body: JSON.stringify({ headSha }) }),

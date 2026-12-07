@@ -3,6 +3,7 @@ import type { Hono } from 'hono';
 import { z } from 'zod';
 import type { McpSessionHandle, McpSessionRequest } from '#build';
 import type { ContextEngine } from '#context';
+import type { GitHubClient } from '#git';
 import { assert, InboxOptionSchema, type InboxItem } from '#shared';
 import type { Store } from '#store';
 
@@ -77,13 +78,19 @@ export interface McpDeps {
   registry: McpSessionRegistry;
   /** Called when a tool wrote a Sacred Inbox item, so the UI refreshes. */
   onInboxUpdated?: (projectId: string) => void;
+  /** GitHub, for the PR tools of a task with a PR; without it they are not offered. */
+  github?: Pick<GitHubClient, 'getFailingCiLogs' | 'rerunFailedCi' | 'replyToReviewThread' | 'reviewThreadBelongsToPr'>;
+  /** Called when a tool changed a task (its CI status), so the UI refreshes. */
+  onTaskUpdated?: (projectId: string, taskId: string) => void;
 }
 
 interface ToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  run: (args: Record<string, unknown>, session: McpSessionRequest, deps: McpDeps) => string;
+  run: (args: Record<string, unknown>, session: McpSessionRequest, deps: McpDeps) => string | Promise<string>;
+  /** Offered only to a task's session whose task has a PR, when the server has GitHub. */
+  needsPr?: boolean;
 }
 
 const optionalString = z.string().optional();
@@ -104,6 +111,33 @@ const MemoryArgs = z.object({
   convention: z.string().min(1).max(600),
   rationale: z.string().min(1).max(1_200),
 });
+
+const CiLogsArgs = z.object({
+  check: z.string().min(1).max(200).optional(),
+  tailLines: z.number().int().positive().max(1_000).optional(),
+});
+const CiRerunArgs = z.object({ check: z.string().min(1).max(200).optional() });
+const MAX_REPLY_CHARS = 4_000;
+const RespondArgs = z.object({
+  threadId: z.string().regex(/^[A-Za-z0-9_=-]{1,128}$/, 'a review thread id as GitHub gives it'),
+  body: z.string().trim().min(1).max(MAX_REPLY_CHARS),
+});
+/** Lines of failing CI log a tool answer shows; the rest is in the vault. */
+const CI_TAIL_LINES = 60;
+const CI_TAIL_CHARS = 4_000;
+
+/** The task of a session with a PR, its PR and where its repo is; refused otherwise. */
+function prOf(session: McpSessionRequest, deps: McpDeps) {
+  assert(deps.github !== undefined, 'MCP_NO_GITHUB', 'GitHub is not available to this server');
+  assert(session.taskId !== undefined, 'MCP_BAD_SCOPE', 'PR tools are for a task session');
+  const task = deps.store.getTask(session.taskId);
+  assert(task !== undefined, 'TASK_NOT_FOUND', `Task ${session.taskId} not found`);
+  assert(task.prNumber !== null, 'TASK_NO_PR', `Task "${task.title}" has no pull request`);
+  const project = deps.store.getProject(task.projectId);
+  assert(project !== undefined && project.id === session.projectId, 'PROJECT_NOT_FOUND', `Project ${task.projectId} not found`);
+  assert(project.githubRepo !== null, 'PROJECT_NO_GITHUB', `Project "${project.name}" is not on GitHub`);
+  return { github: deps.github, task, prNumber: task.prNumber, cwd: project.repoPath, repo: project.githubRepo };
+}
 
 function clip(text: string): string {
   return text.length <= MAX_TOOL_OUTPUT_CHARS ? text : `${text.slice(0, MAX_TOOL_OUTPUT_CHARS)}\n…[truncated]`;
@@ -242,11 +276,106 @@ const TOOLS: ToolDef[] = [
       return `Staged memory proposal ${item.id} for human review; memory.md was not modified.`;
     },
   },
+  {
+    name: 'ci_logs',
+    needsPr: true,
+    description:
+      "Read the logs of the failed jobs of the failing GitHub Actions checks on this task's PR. The whole log is vaulted; you get its last lines and a handle for context_query.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        check: { type: 'string', description: 'Only the check with exactly this name' },
+        tailLines: { type: 'number', description: 'Last lines kept of each failing run (default 200, at most 1000)' },
+      },
+    },
+    run: async (args, session, deps) => {
+      const input = CiLogsArgs.parse(args);
+      const { github, prNumber, cwd, repo } = prOf(session, deps);
+      const res = await github.getFailingCiLogs(cwd, prNumber, { ...input, repo });
+      if (!res.ok) throw new Error(`Could not read the CI logs of PR #${prNumber}: ${res.error}`);
+      if (res.runIds.length === 0) {
+        return res.checkNames.length === 0
+          ? `No failing checks on PR #${prNumber}.`
+          : `Failing checks on PR #${prNumber} (${res.checkNames.join(', ')}) are not GitHub Actions runs; their logs are not on GitHub.`;
+      }
+      // Raw CI logs never go into the agent's context whole: all of it is vaulted, a short tail is shown.
+      const vaulted = deps.context.vault.captureIfLarge({
+        projectId: session.projectId,
+        sourceTool: 'ci_logs',
+        label: `Failing CI logs of PR #${prNumber}`,
+        rawContent: res.logs,
+        inlineLimit: 0,
+      });
+      const lines = res.logs.split('\n');
+      let tail = lines.slice(-CI_TAIL_LINES).join('\n');
+      if (tail.length > CI_TAIL_CHARS) tail = tail.slice(-CI_TAIL_CHARS);
+      return clip(
+        [
+          `Failing checks on PR #${prNumber}: ${res.checkNames.join(', ')} (runs ${res.runIds.join(', ')}).`,
+          vaulted.handle
+            ? `Full log vaulted as ${vaulted.handle} (${lines.length} lines): context_query(handle="${vaulted.handle}", query="error") to search it.`
+            : '',
+          `Last ${Math.min(lines.length, CI_TAIL_LINES)} lines:`,
+          tail,
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      );
+    },
+  },
+  {
+    name: 'ci_rerun',
+    needsPr: true,
+    description: "Rerun the failed jobs of the failing GitHub Actions checks on this task's PR (at most 5 runs).",
+    inputSchema: { type: 'object', properties: { check: { type: 'string', description: 'Only the check with exactly this name' } } },
+    run: async (args, session, deps) => {
+      const input = CiRerunArgs.parse(args);
+      const { github, task, prNumber, cwd, repo } = prOf(session, deps);
+      const res = await github.rerunFailedCi(cwd, prNumber, { ...input, repo });
+      if (!res.ok) throw new Error(`Could not rerun CI on PR #${prNumber}: ${res.error}`);
+      // Only if the task is still there with that PR at that head: a run may have pushed another, or opened another PR.
+      const now = deps.store.getTask(task.id);
+      if (now && now.prNumber === prNumber && now.headSha === task.headSha && now.ciStatus !== 'pending') {
+        deps.store.updateTask(task.id, { ciStatus: 'pending' });
+        deps.onTaskUpdated?.(session.projectId, task.id);
+      }
+      return `Rerunning the failed jobs of run(s) ${res.rerunIds.join(', ')} on PR #${prNumber}; CI is pending.`;
+    },
+  },
+  {
+    name: 'pull_request_respond',
+    needsPr: true,
+    description: "Reply to a review thread on this task's PR (only one of its threads), e.g. to say how a review comment was addressed.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        threadId: { type: 'string', description: 'The review thread id (PRRT_…)' },
+        body: { type: 'string', description: `The reply, Markdown, at most ${MAX_REPLY_CHARS} characters` },
+      },
+      required: ['threadId', 'body'],
+    },
+    run: async (args, session, deps) => {
+      const input = RespondArgs.parse(args);
+      const { github, prNumber, cwd, repo } = prOf(session, deps);
+      // Only a thread of this task's PR in this project's repo: the id alone could name any thread gh can reach.
+      const owner = await github.reviewThreadBelongsToPr(cwd, input.threadId, prNumber, repo);
+      if (!owner.ok) throw new Error(`Could not read review thread ${input.threadId}: ${owner.error}`);
+      assert(owner.belongs, 'PR_THREAD_NOT_FOUND', `PR #${prNumber} has no review thread ${input.threadId}`);
+      const res = await github.replyToReviewThread(cwd, input.threadId, input.body);
+      if (!res.ok) throw new Error(`Could not reply on PR #${prNumber}: ${res.error}`);
+      return `Replied on PR #${prNumber}: ${res.url}`;
+    },
+  },
 ];
 
-/** The tools this session is offered. */
-function toolsOf(session: McpSessionRequest): ToolDef[] {
-  return session.tools === undefined ? TOOLS : TOOLS.filter((t) => session.tools!.includes(t.name));
+/** The tools this session is offered: PR tools only to a task's session whose task has a PR, when there is GitHub. */
+function toolsOf(session: McpSessionRequest, deps: McpDeps): ToolDef[] {
+  const hasPr = (): boolean => {
+    if (deps.github === undefined || session.taskId === undefined) return false;
+    const task = deps.store.getTask(session.taskId);
+    return task !== undefined && task.prNumber !== null && Boolean(deps.store.getProject(session.projectId)?.githubRepo);
+  };
+  return TOOLS.filter((t) => (session.tools === undefined || session.tools.includes(t.name)) && (!t.needsPr || hasPr()));
 }
 
 type JsonRpcId = string | number | null;
@@ -260,20 +389,20 @@ const RpcRequestSchema = z.object({
 const rpcResult = (id: JsonRpcId, result: unknown) => ({ jsonrpc: '2.0', id, result });
 const rpcError = (id: JsonRpcId, code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
 
-function callTool(params: Record<string, unknown> | undefined, session: McpSessionRequest, deps: McpDeps) {
+async function callTool(params: Record<string, unknown> | undefined, session: McpSessionRequest, deps: McpDeps) {
   const name = typeof params?.name === 'string' ? params.name : '';
-  const tool = toolsOf(session).find((t) => t.name === name);
+  const tool = toolsOf(session, deps).find((t) => t.name === name);
   if (!tool) return null;
   const args = (params?.arguments ?? {}) as Record<string, unknown>;
   try {
-    return { content: [{ type: 'text', text: tool.run(args, session, deps) }], isError: false };
+    return { content: [{ type: 'text', text: await tool.run(args, session, deps) }], isError: false };
   } catch (err) {
     const message = err instanceof z.ZodError ? `Invalid arguments: ${z.prettifyError(err)}` : (err as Error).message;
-    return { content: [{ type: 'text', text: message }], isError: true };
+    return { content: [{ type: 'text', text: clip(message) }], isError: true };
   }
 }
 
-function dispatch(rpc: z.infer<typeof RpcRequestSchema>, session: McpSessionRequest, deps: McpDeps) {
+async function dispatch(rpc: z.infer<typeof RpcRequestSchema>, session: McpSessionRequest, deps: McpDeps) {
   const id: JsonRpcId = rpc.id ?? null;
   switch (rpc.method) {
     case 'initialize': {
@@ -288,9 +417,9 @@ function dispatch(rpc: z.infer<typeof RpcRequestSchema>, session: McpSessionRequ
     case 'ping':
       return rpcResult(id, {});
     case 'tools/list':
-      return rpcResult(id, { tools: toolsOf(session).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
+      return rpcResult(id, { tools: toolsOf(session, deps).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) });
     case 'tools/call': {
-      const result = callTool(rpc.params, session, deps);
+      const result = await callTool(rpc.params, session, deps);
       return result ? rpcResult(id, result) : rpcError(id, -32602, `Unknown tool "${String(rpc.params?.name)}"`);
     }
     default:
@@ -339,7 +468,7 @@ export function mountMcp(app: Hono, deps: McpDeps): void {
 
     // Notifications (no id) get 202 and no body per the MCP streamable-HTTP transport.
     if (rpc.data.id === undefined) return c.body(null, 202);
-    return c.json(dispatch(rpc.data, session, deps));
+    return c.json(await dispatch(rpc.data, session, deps));
   });
 
   // Streamable HTTP lets servers decline the optional SSE stream with 405.
