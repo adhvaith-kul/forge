@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ContextEngine } from '#context';
+import { prunableItems } from '#shared';
 import { openDatabase, Store } from '#store';
 
 test('ContextVault isolates large tool outputs behind queryable FTS5 handles', () => {
@@ -131,4 +132,45 @@ test('ContextEngine refuses surgical pruning on Tier 2 ACP CLIs and uses Compile
   assert.equal(rotated.snapshot.handoffCount, 1);
   assert.equal(store.getSession(ses.id)?.externalSessionId, null);
   assert.ok(rotated.snapshot.items.some((i) => i.label === pinned.label && i.pinned));
+});
+
+test('Prune Stale is enabled exactly when an epoch prune would fold something, and for the same items', () => {
+  const store = new Store(openDatabase(':memory:'));
+  const engine = new ContextEngine(store);
+  const project = store.createProject({ name: 'Test', repoPath: '/tmp/test-repo' });
+  const ses = engine.ensureSession({
+    projectId: project.id,
+    agentRole: 'build:orchestrator',
+    scopeType: 'project',
+    scopeId: project.id,
+    provider: 'pi-anthropic',
+    model: 'claude-sonnet-4-6',
+    tier: 'owned',
+  });
+  const big = 'x'.repeat(1000);
+  const tool = (label: string, extra: { filePath?: string; pinned?: boolean; content?: string } = {}) =>
+    engine.recordItem({ sessionId: ses.id, category: 'tools', label, content: extra.content ?? big, ...extra });
+
+  // Nothing stale yet: the system prompt and the conversation are never folded.
+  engine.recordItem({ sessionId: ses.id, category: 'system', label: 'Policy', content: big });
+  engine.recordItem({ sessionId: ses.id, category: 'conversation', label: 'Reply', content: big });
+  assert.deepEqual(prunableItems(engine.snapshot(ses.id).items), []);
+  assert.equal(engine.runEpochPrune(ses.id).prunedItemIds.length, 0);
+
+  const kept = tool('pinned old', { pinned: true });
+  const small = tool('small old', { content: 'tiny' });
+  tool('t1');
+  tool('t2');
+  tool('t3');
+  tool('t4');
+  tool('re-read', { filePath: 'a.ts' });
+  tool('re-read again', { filePath: 'a.ts' });
+
+  const predicted = prunableItems(engine.snapshot(ses.id).items).map((p) => p.item.id);
+  const pruned = engine.runEpochPrune(ses.id).prunedItemIds;
+  assert.ok(predicted.length > 0);
+  assert.deepEqual(pruned, predicted);
+  assert.ok(!pruned.includes(kept.id) && !pruned.includes(small.id), 'a pinned or tiny output is left alone');
+  // Folded once: nothing is left to do.
+  assert.deepEqual(prunableItems(engine.snapshot(ses.id).items), []);
 });

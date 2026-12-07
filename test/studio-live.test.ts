@@ -30,8 +30,9 @@ class HeldRuntime implements RuntimeRegistry {
   detectProviders() {
     return this.real.detectProviders();
   }
+  tier: 'owned' | 'managed_cli' = 'owned';
   tierOf() {
-    return 'owned' as const;
+    return this.tier;
   }
   familyOf(provider: ProviderKind) {
     return this.real.familyOf(provider);
@@ -214,6 +215,42 @@ test('stopping a chat reply gives the call a signal, stores no reply, ends the t
     assert.equal(runtime.calls[1]!.req.signal!.aborted, false);
     runtime.calls[1]!.go();
     await tick();
+    runtime.calls[2]!.go();
+    assert.equal((await again).failed, null);
+  } finally {
+    cleanup();
+  }
+});
+
+test('a stopped chat reply drops what the runtime still streams and forgets the CLI session it was resumed from', async () => {
+  const { store, studio, runtime, project, initiative, log, cleanup } = setup();
+  try {
+    runtime.tier = 'managed_cli';
+    const first = studio.sendMessage({ initiativeId: initiative.id, text: 'one', targets: ['pm'] });
+    await tick();
+    runtime.calls[0]!.go();
+    await first;
+    const [session] = store.listSessions(project.id);
+    store.updateSession(session!.id, { externalSessionId: 'cli-1' });
+    log.length = 0;
+
+    const sent = studio.sendMessage({ initiativeId: initiative.id, text: 'two', targets: ['pm'] });
+    await tick();
+    const call = runtime.calls[1]!;
+    assert.equal(call.req.externalSessionId, 'cli-1', 'resumed while nothing is stopped');
+    studio.cancelInitiativeTurn(initiative.id);
+    // Late events of a runtime that is slow to stop: none is passed on.
+    call.req.onTextDelta?.('late words');
+    call.req.onToolEvent?.({ phase: 'start', name: 'late_tool' });
+    call.go();
+    assert.match((await sent).failed!.error, /TURN_CANCELLED/);
+    assert.deepEqual(log.filter((l) => l.startsWith('delta') || l.startsWith('tool')), []);
+    assert.equal(store.getSession(session!.id)!.externalSessionId, null, 'the interrupted CLI session is not resumed');
+
+    // The retry starts afresh rather than resuming it.
+    const again = studio.sendMessage({ initiativeId: initiative.id, text: 'two', targets: ['pm'] });
+    await tick();
+    assert.equal(runtime.calls[2]!.req.externalSessionId, undefined);
     runtime.calls[2]!.go();
     assert.equal((await again).failed, null);
   } finally {

@@ -18,6 +18,7 @@ import { liveStore, sideLiveStore } from '../live.ts';
 import { callSeqs } from './callSeqs.ts';
 import { reloadsProject } from './liveTurns.ts';
 import { LoadGuard, LoadOrder } from './loadGuard.ts';
+import { onProjectDeleted } from './projectDeleted.ts';
 import { sideThreadTurn } from './sideLive.ts';
 import { unsentThreads } from './unsentThreads.ts';
 
@@ -98,6 +99,18 @@ export function useProjectData(onError: (message: string) => void) {
     setGithub(provRes.github);
     setActiveProjectId((cur) => cur ?? projRes.projects[0]?.id ?? null);
   }, [globalOrder]);
+
+  // A project deleted here leaves the list at once, and no list loaded before that brings it back.
+  useEffect(
+    () =>
+      onProjectDeleted((deletedId) => {
+        globalOrder.supersede();
+        setProjects((cur) => cur.filter((p) => p.id !== deletedId));
+        setActiveProjectId((cur) => (cur === deletedId ? null : cur));
+        setLoaded((cur) => (cur?.projectId === deletedId ? null : cur));
+      }),
+    [globalOrder],
+  );
 
   /** Loads a project's data; a failure is passed to `failed` while that project visit is still current. */
   const load = useCallback(

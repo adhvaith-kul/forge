@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Check, CircleAlert, GitBranch } from 'lucide-react';
 import type { Project, ProjectObservabilitySummary, ProviderStatus } from '#shared';
 import { api } from '../../api.ts';
+import { notifyProjectDeleted } from '../../shell/projectDeleted.ts';
 import { FamilyIcon, familyOfProvider } from '../BrandIcons.tsx';
 import { BaseBranchSettings } from '../BaseBranchSettings.tsx';
 import { PreviewSettings } from '../PreviewSettings.tsx';
@@ -190,6 +191,7 @@ function DeleteProjectSection({ project, onRefresh }: { project: Project; onRefr
     const deleted = await run(() => api.deleteProject(project.id));
     if (!deleted) return;
     setConfirming(false);
+    notifyProjectDeleted(project.id);
     onRefresh();
   }
 
