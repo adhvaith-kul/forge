@@ -16,7 +16,9 @@ import {
   type StudioMessage,
   type Turn,
 } from '#shared';
+import { ContextEngine } from '#context';
 import { Store, openDatabase } from '#store';
+import { StudioService } from '#studio';
 import WebSocket from 'ws';
 import { createApp } from '../apps/server/src/app.ts';
 import { EMPTY_COMPOSER, composerDrafts, getComposerDraft, setComposerDraft } from '../apps/web/src/shell/composerDrafts.ts';
@@ -217,6 +219,77 @@ test('one turn at a time: sending and deleting wait for it (409), and change not
     held.go();
     assert.equal((await sent).json.failed, null);
     assert.equal((await http('DELETE', `/api/side-chats/${chat.id}`)).status, 200);
+  } finally {
+    await cleanup();
+  }
+});
+
+test('a stopped side chat reply drops the deltas and tool events that still arrive, and forgets any CLI session of its role', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'al-side-late-'));
+  const store = new Store(openDatabase(':memory:'));
+  const runtime = new HeldRuntime();
+  runtime.tier = 'managed_cli';
+  const seen: string[] = [];
+  const studio = new StudioService({
+    store,
+    runtime,
+    context: new ContextEngine(store),
+    hooks: {
+      onSideDelta: () => seen.push('delta'),
+      onSideTool: (_p, _t, phase, name) => seen.push(`tool ${phase} ${name}`),
+    },
+  });
+  try {
+    const project = store.createProject({ name: 'Late', repoPath: repo, settings: {} });
+    const initiative = studio.createInitiative({ projectId: project.id, title: 'A', intent: 'x' });
+    const chat = studio.createSideChat(initiative.id);
+    const sent = studio.sendSideMessage({ sideChatId: chat.id, text: 'one', clientId: 'client-0001' });
+    const held = await runtime.call(0);
+    const session = store.listSessions(project.id).find((s) => s.scopeType === 'side_chat')!;
+    store.updateSession(session.id, { externalSessionId: 'cli-1' });
+    studio.cancelSideChatTurn(chat.id);
+    held.req.onTextDelta?.('late words');
+    held.req.onToolEvent?.({ phase: 'start', name: 'late_tool' });
+    held.go();
+    assert.match((await sent).failed!.error, /TURN_CANCELLED/);
+    assert.deepEqual(seen, [], 'nothing of a stopped call is passed on');
+    assert.equal(store.getSession(session.id)!.externalSessionId, null);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('stopping a side chat reply stores no reply, ends the turn and frees the chat; other chats are not stopped', async () => {
+  const { store, studio, runtime, project, http, create, send, cleanup } = setup();
+  try {
+    const chat = await create();
+    const other = await create();
+    assert.deepEqual((await http('POST', `/api/side-chats/${chat.id}/cancel`)).json, { cancelled: false });
+    assert.equal((await http('POST', '/api/side-chats/nope/cancel')).status, 404);
+
+    const sent = send(chat.id, { text: 'one', clientId: 'client-0001' });
+    const otherSent = send(other.id, { text: 'two' });
+    const held = await runtime.call(0);
+    const heldOther = await runtime.call(1);
+    assert.equal(studio.listSideTurns(project.id).length, 2);
+    assert.deepEqual((await http('POST', `/api/side-chats/${chat.id}/cancel`)).json, { cancelled: true });
+    assert.equal(held.req.signal!.aborted, true);
+    assert.equal(heldOther.req.signal!.aborted, false);
+    held.go();
+    const result = (await sent).json;
+    assert.match(result.failed!.error, /TURN_CANCELLED/);
+    assert.equal(result.reply, null);
+    assert.deepEqual(store.sideChats.messages(chat.id).map((m) => m.authorKind), ['human'], 'the question stays, to be asked again');
+    heldOther.go();
+    assert.equal((await otherSent).json.failed, null);
+    assert.deepEqual(studio.listSideTurns(project.id), []);
+
+    // The chat is free, and the same question is answered afresh.
+    const again = send(chat.id, { text: 'one', clientId: 'client-0001' });
+    const next = await runtime.call(2);
+    assert.equal(next.req.signal!.aborted, false);
+    next.go();
+    assert.equal((await again).json.failed, null);
   } finally {
     await cleanup();
   }

@@ -13,6 +13,12 @@ export class LoadOrder {
     this.applied = seq;
     return true;
   }
+
+  /** What was loaded so far is outdated by a change made here: every load begun before this is dropped. */
+  supersede(): void {
+    this.issued += 1;
+    this.applied = this.issued;
+  }
 }
 
 /** One load of a project's data. */

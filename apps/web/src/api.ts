@@ -266,6 +266,9 @@ export const api = {
   updateProject: (id: string, patch: ProjectPatch) =>
     request<{ project: Project }>(`/api/projects/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
 
+  /** Deletes the project from Assembly Line only: its repository's files are left as they are. */
+  deleteProject: (id: string) => request<{ ok: true }>(`/api/projects/${id}`, { method: 'DELETE' }),
+
   listInitiatives: (projectId: string) =>
     request<{ initiatives: Initiative[]; turns: Turn[]; sideChats: SideChat[]; sideTurns: SideTurn[] }>(`/api/projects/${projectId}/initiatives`),
   createInitiative: (projectId: string, input: { title: string; intent: string }) =>
@@ -277,6 +280,10 @@ export const api = {
     request<{ initiative: Initiative; messages: StudioMessage[] }>(`/api/initiatives/${id}`),
   sendStudioMessage: (id: string, message: StudioMessageInput) =>
     request<StudioMessageResult>(`/api/initiatives/${id}/messages`, { method: 'POST', body: JSON.stringify(message) }),
+  /** Stops the agents answering or drafting for an initiative; `cancelled` is false when nothing was running. */
+  cancelInitiativeTurn: (id: string) => request<{ cancelled: boolean }>(`/api/initiatives/${id}/cancel`, { method: 'POST' }),
+  /** Stops the role answering in a side chat. */
+  cancelSideChatTurn: (id: string) => request<{ cancelled: boolean }>(`/api/side-chats/${id}/cancel`, { method: 'POST' }),
   createSideChat: (initiativeId: string) =>
     request<{ sideChat: SideChat }>(`/api/initiatives/${initiativeId}/side-chats`, { method: 'POST' }),
   renameSideChat: (id: string, title: string) =>

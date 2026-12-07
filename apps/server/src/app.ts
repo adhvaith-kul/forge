@@ -492,6 +492,10 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   });
 
   app.delete('/api/projects/:id', async (c) => {
+    // Studio turns write replies and plans into the project: stop them (or let them end) first.
+    if (studio.hasActiveWork(c.req.param('id'))) {
+      return c.json({ error: 'An agent is still working in this project; stop it or wait for it to finish before deleting', code: 'STUDIO_BUSY' }, 409);
+    }
     const tasks = store.listTasks(c.req.param('id'));
     tasks.forEach(assertNotBusy);
     const taskIds = tasks.map((t) => t.id);
@@ -540,6 +544,12 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
     if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
     const { planRevision, ...patch } = InitiativePatchInputSchema.parse(await c.req.json());
     return c.json({ initiative: studio.updateInitiativePlan(c.req.param('id'), patch, planRevision) });
+  });
+
+  // Stops what the initiative's agents are answering or drafting; nothing of it is stored.
+  app.post('/api/initiatives/:id/cancel', (c) => {
+    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
+    return c.json(studio.cancelInitiativeTurn(c.req.param('id')));
   });
 
   // Pipeline: each route is exactly one model call (Architecture: two only with secondOpinion: true).
