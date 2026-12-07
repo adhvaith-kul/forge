@@ -1,23 +1,29 @@
 import { assert, type ProviderKind, type ProviderStatus } from '#shared';
 import { AcpRuntime } from './acp-runtime.ts';
-import { detectAllProviders, familyOfProvider, tierOfProvider } from './drivers.ts';
+import { acpDrivers, detectAllProviders, familyOfProvider, tierOfProvider } from './drivers.ts';
 import { FakeRuntime, type FakeResponder } from './fake-runtime.ts';
 import { PiAiRuntime, resolvePiModel } from './pi-runtime.ts';
 import type { AgentRuntime, ModelInput, RuntimeRegistry, RuntimeTurnRequest, RuntimeTurnResult } from './types.ts';
 
 export class DefaultRuntimeRegistry implements RuntimeRegistry {
   private readonly runtimes: AgentRuntime[];
+  private readonly toolsDir: string | null;
 
-  constructor(opts: { runtimes?: AgentRuntime[]; fakeResponder?: FakeResponder } = {}) {
+  /**
+   * `toolsDir`: where this server's pinned adapters are installed (`<dataDir>/tools`); null or omitted, none are used
+   * (the pinned npx fallback still is). Each registry keeps its own, so two apps in one process never share it.
+   */
+  constructor(opts: { runtimes?: AgentRuntime[]; fakeResponder?: FakeResponder; toolsDir?: string | null } = {}) {
+    this.toolsDir = opts.toolsDir ?? null;
     this.runtimes = opts.runtimes ?? [
       new PiAiRuntime(),
-      new AcpRuntime(),
+      new AcpRuntime(acpDrivers(this.toolsDir)),
       new FakeRuntime(opts.fakeResponder),
     ];
   }
 
   detectProviders(apiKeys?: Partial<Record<string, string>>): Promise<ProviderStatus[]> {
-    return detectAllProviders(apiKeys);
+    return detectAllProviders(apiKeys, { toolsDir: this.toolsDir });
   }
 
   tierOf(provider: ProviderKind) {

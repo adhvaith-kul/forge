@@ -3,12 +3,14 @@ import {
   aborted,
   cliEnv,
   httpsTokens,
+  killOnAbort,
   runCommand,
   spawnInteractive,
   stripAnsi,
   vendorSignInUrl,
   type AuthFlowContext,
   type CommandRunner,
+  type InteractiveProcess,
   type InteractiveSpawner,
   type ProviderAuthDriver,
 } from './flow.ts';
@@ -62,9 +64,19 @@ export class CodexAuthDriver implements ProviderAuthDriver {
   async signIn(ctx: AuthFlowContext, opts: { method?: string }): Promise<string> {
     const bin = await this.resolveBin();
     if (!bin) throw new AuthFlowError('Codex is not installed. Install it, then sign in.');
+    // A cancel that came while the CLI was looked up never starts it.
+    if (ctx.signal.aborted) throw ctx.signal.reason;
     const device = opts.method === 'deviceCode';
     const proc = this.spawnCli(bin, device ? ['login', '--device-auth'] : ['login'], { env: cliEnv() });
-    ctx.signal.addEventListener('abort', () => proc.kill(), { once: true });
+    try {
+      killOnAbort(proc, ctx.signal);
+      return await this.drive(ctx, bin, proc, device);
+    } finally {
+      proc.kill(); // a no-op once it has exited
+    }
+  }
+
+  private async drive(ctx: AuthFlowContext, bin: string, proc: InteractiveProcess, device: boolean): Promise<string> {
 
     let url: string | null = null;
     let userCode: string | null = null;
@@ -87,8 +99,8 @@ export class CodexAuthDriver implements ProviderAuthDriver {
       throw new AuthFlowError('ChatGPT refused device code sign-in. Turn it on in ChatGPT security settings, or use the browser sign-in.');
     }
     if (!shown && code !== 0) throw new AuthFlowError('Codex stopped before it showed a sign-in link.');
-    ctx.verifying();
     if (code !== 0) throw new AuthFlowError('Codex could not finish ChatGPT sign-in. Start sign-in again.');
+    ctx.verifying();
     const status = await codexLoginStatus(bin, this.run);
     if (status.status !== 'authenticated') throw new AuthFlowError('Codex did not report a signed-in account. Start sign-in again.');
     return status.label ? `Signed in to Codex with ${status.label}.` : 'Signed in to Codex.';

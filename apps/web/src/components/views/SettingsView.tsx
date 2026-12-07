@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, CircleAlert, GitBranch, RefreshCw } from 'lucide-react';
 import type { Project, ProjectObservabilitySummary, ProviderStatus } from '#shared';
-import { api } from '../../api.ts';
+import { api, type LiveStatus } from '../../api.ts';
 import { notifyProjectDeleted } from '../../shell/projectDeleted.ts';
 import { BaseBranchSettings } from '../BaseBranchSettings.tsx';
 import { ApiProviderList, ProviderCards } from '../providers/ProviderCards.tsx';
@@ -25,12 +25,15 @@ export function SettingsView({
   providers,
   github,
   observability,
+  live,
   onRefresh,
 }: {
   project: Project | null;
   providers: ProviderStatus[];
   github: { available: boolean; reason?: string };
   observability: ProjectObservabilitySummary | null;
+  /** The live event stream's state: provider cards check their sign-in and install again when it reopens. */
+  live: LiveStatus;
   onRefresh: () => void;
 }) {
   const [keys, setKeys] = useState<Record<string, string>>({});
@@ -119,7 +122,7 @@ export function SettingsView({
               </div>
             }
           >
-            <ProviderCards providers={subscriptions} onRefresh={onRefresh} />
+            <ProviderCards providers={subscriptions} live={live} onRefresh={onRefresh} />
             <p className="mt-2 text-[11px] leading-relaxed text-[var(--ink-3)]">
               Sign-in runs each vendor’s own CLI. Assembly Line never reads or stores their credentials.
             </p>

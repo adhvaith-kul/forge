@@ -7,9 +7,11 @@ import {
   captureBrowser,
   cliEnv,
   httpsTokens,
+  killOnAbort,
   spawnInteractive,
   vendorSignInUrl,
   type AuthFlowContext,
+  type InteractiveProcess,
   type InteractiveSpawner,
   type ProviderAuthDriver,
 } from './flow.ts';
@@ -25,7 +27,8 @@ export function antigravityLoginResponse(text: string): string {
   if (/^[\w./~-]{1,2048}$/.test(value)) return value;
   if (value.length <= MAX_RESPONSE && value.startsWith('https://')) {
     const url = vendorSignInUrl('antigravity-acp', value);
-    if (url && new URL(url).searchParams.getAll('code').length === 1) return url;
+    const params = url ? new URL(url).searchParams : null;
+    if (url && params!.getAll('code').length === 1 && params!.get('code')?.trim()) return url;
   }
   throw new AuthFlowError('Paste the code from the Antigravity page, or that page’s full URL.');
 }
@@ -50,46 +53,55 @@ export class AntigravityAuthDriver implements ProviderAuthDriver {
   async signIn(ctx: AuthFlowContext): Promise<string> {
     const bin = await this.resolveBin();
     if (!bin) throw new AuthFlowError('Antigravity (agy) is not installed. Install it, then sign in.');
+    // A cancel that came while the CLI was looked up never starts it.
+    if (ctx.signal.aborted) throw ctx.signal.reason;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'al-agy-login-'));
     try {
       const env = cliEnv();
       const browser = captureBrowser('antigravity-acp', dir, env);
       const proc = this.spawnCli(bin, ['acp', '--login'], { env, cwd: dir });
-      ctx.signal.addEventListener('abort', () => proc.kill(), { once: true });
-
-      let url: string | null = null;
-      const show = (found: string) => {
-        if (url) return;
-        url = found;
-        ctx.waiting(
-          { kind: 'browser', url: found, acceptsCode: true },
-          (text) => proc.write(`${antigravityLoginResponse(text)}\n`),
-          'Open the Google sign-in link, then paste the code from the Antigravity page here.',
-        );
-      };
-      proc.onLine((line) => {
-        for (const token of httpsTokens(line)) {
-          const found = vendorSignInUrl('antigravity-acp', token);
-          if (found && new URL(found).hostname === 'accounts.google.com') return show(found);
-        }
-      });
-      const poll = setInterval(() => {
-        const found = browser.read();
-        if (found) show(found);
-      }, this.pollMs);
-      poll.unref?.();
-      let code: number | null;
       try {
-        code = await Promise.race([proc.exited, aborted(ctx.signal)]);
+        killOnAbort(proc, ctx.signal);
+        return await this.drive(ctx, proc, browser);
       } finally {
-        clearInterval(poll);
+        proc.kill(); // a no-op once it has exited
       }
-      if (!url && code !== 0) throw new AuthFlowError('Antigravity stopped before it showed a Google sign-in link.');
-      ctx.verifying();
-      if (code !== 0) throw new AuthFlowError('Antigravity could not finish Google sign-in. Start sign-in again.');
-      return 'Signed in to Antigravity.';
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  private async drive(ctx: AuthFlowContext, proc: InteractiveProcess, browser: { read(): string | null }): Promise<string> {
+    let url: string | null = null;
+    const show = (found: string) => {
+      if (url) return;
+      url = found;
+      ctx.waiting(
+        { kind: 'browser', url: found, acceptsCode: true },
+        (text) => proc.write(`${antigravityLoginResponse(text)}\n`),
+        'Open the Google sign-in link, then paste the code from the Antigravity page here.',
+      );
+    };
+    proc.onLine((line) => {
+      for (const token of httpsTokens(line)) {
+        const found = vendorSignInUrl('antigravity-acp', token);
+        if (found && new URL(found).hostname === 'accounts.google.com') return show(found);
+      }
+    });
+    const poll = setInterval(() => {
+      const found = browser.read();
+      if (found) show(found);
+    }, this.pollMs);
+    poll.unref?.();
+    let code: number | null;
+    try {
+      code = await Promise.race([proc.exited, aborted(ctx.signal)]);
+    } finally {
+      clearInterval(poll);
+    }
+    if (!url && code !== 0) throw new AuthFlowError('Antigravity stopped before it showed a Google sign-in link.');
+    if (code !== 0) throw new AuthFlowError('Antigravity could not finish Google sign-in. Start sign-in again.');
+    ctx.verifying();
+    return 'Signed in to Antigravity.';
   }
 }

@@ -1,57 +1,72 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ProviderAuthState, ProviderInstallState, ProviderKind, ProviderStatus } from '#shared';
-import { api } from '../../api.ts';
+import { api, type LiveStatus } from '../../api.ts';
 import { useServerEvents } from '../../live.ts';
 import { ProviderCard } from './ProviderCard.tsx';
-import { READINESS_BADGE, readinessOf } from './providerReadiness.ts';
+import { READINESS_BADGE, newerState, readinessOf } from './providerReadiness.ts';
 import { Badge } from '../ui/index.ts';
+
+type ByProvider<T> = Partial<Record<ProviderKind, T>>;
 
 /**
  * The subscription providers as cards. Sign-in and install progress arrives as `provider.auth` / `provider.install`
- * events; `provider.updated` (a sign-in or install ended) checks every provider again.
+ * events (in the server's order, so each is applied as is); what a request answers is applied at once too, unless an
+ * event already brought something newer. Each provider's sign-in and install are read again when the view opens and
+ * whenever the event stream reopens (events sent while it was down were missed). The provider list itself is checked
+ * again app-wide on `provider.updated`.
  */
-export function ProviderCards({ providers, onRefresh }: { providers: ProviderStatus[]; onRefresh: () => void }) {
-  const [auth, setAuth] = useState<Partial<Record<ProviderKind, ProviderAuthState>>>({});
-  const [install, setInstall] = useState<Partial<Record<ProviderKind, ProviderInstallState>>>({});
-  const refreshTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+export function ProviderCards({ providers, live, onRefresh }: { providers: ProviderStatus[]; live: LiveStatus; onRefresh: () => void }) {
+  const [auth, setAuth] = useState<ByProvider<ProviderAuthState>>({});
+  const [install, setInstall] = useState<ByProvider<ProviderInstallState>>({});
   const ids = providers.map((p) => p.id).join(',');
 
-  // A flow or install that was running before this view opened (or the page reloaded) is shown again.
+  const applyAuth = useCallback((state: ProviderAuthState) => setAuth((prev) => mergeNewer(prev, state)), []);
+  const applyInstall = useCallback((state: ProviderInstallState) => setInstall((prev) => mergeNewer(prev, state)), []);
+
+  // A flow or install that was running before this view opened, the page reloaded or the stream reconnected is shown.
+  const streamLive = live === 'live';
   useEffect(() => {
-    let live = true;
+    if (!streamLive) return;
+    let current = true;
     for (const id of ids.split(',').filter(Boolean) as ProviderKind[]) {
       api
         .providerSetup(id)
         .then((snap) => {
-          if (!live) return;
-          setAuth((prev) => (prev[id] ? prev : { ...prev, [id]: snap.auth }));
-          setInstall((prev) => (prev[id] ? prev : { ...prev, [id]: snap.install }));
+          if (!current) return;
+          applyAuth(snap.auth);
+          applyInstall(snap.install);
         })
         .catch(() => {});
     }
     return () => {
-      live = false;
+      current = false;
     };
-  }, [ids]);
-
-  useEffect(() => () => clearTimeout(refreshTimer.current), []);
+  }, [ids, streamLive, applyAuth, applyInstall]);
 
   useServerEvents((event) => {
     if (event.type === 'provider.auth') setAuth((prev) => ({ ...prev, [event.provider]: event.state }));
     else if (event.type === 'provider.install') setInstall((prev) => ({ ...prev, [event.provider]: event.state }));
-    else if (event.type === 'provider.updated') {
-      clearTimeout(refreshTimer.current);
-      refreshTimer.current = setTimeout(onRefresh, 300);
-    }
   });
 
   return (
     <ul className="divide-y divide-[var(--line)] overflow-hidden rounded-lg border border-[var(--line)]">
       {providers.map((p) => (
-        <ProviderCard key={p.id} provider={p} auth={auth[p.id] ?? null} install={install[p.id] ?? null} onRefresh={onRefresh} />
+        <ProviderCard
+          key={p.id}
+          provider={p}
+          auth={auth[p.id] ?? null}
+          install={install[p.id] ?? null}
+          onAuth={applyAuth}
+          onInstall={applyInstall}
+          onRefresh={onRefresh}
+        />
       ))}
     </ul>
   );
+}
+
+function mergeNewer<T extends { provider: ProviderKind; updatedAt: string }>(prev: ByProvider<T>, next: T): ByProvider<T> {
+  return newerState(prev[next.provider], next) ? { ...prev, [next.provider]: next } : prev;
 }
 
 /** API-key providers: one row each with whether a key is set. */

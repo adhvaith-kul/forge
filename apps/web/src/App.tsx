@@ -420,7 +420,7 @@ export function App() {
           {/* Main content: each space owns its own scrolling panes */}
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             {space === 'settings' ? (
-              <SettingsView project={project} providers={providers} github={github} observability={observability} onRefresh={refreshAll} />
+              <SettingsView project={project} providers={providers} github={github} observability={observability} live={live} onRefresh={refreshAll} />
             ) : project && !scoped ? (
               <>
                 <ViewHeader breadcrumb={[project.name]} />

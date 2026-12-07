@@ -18,6 +18,8 @@ export {
   VENDOR_SIGN_IN_HOSTS,
   cliEnv,
   httpsTokens,
+  killOnAbort,
+  lineSplitter,
   oneTimeCode,
   runCommand,
   stripAnsi,
@@ -29,7 +31,7 @@ export {
   type InteractiveSpawner,
   type ProviderAuthDriver,
 } from './flow.ts';
-export { INSTALL_TIMEOUT_MS, ProviderInstalls, VENDOR_CLI_INSTALL, vendorInstallCommand, vendorInstallDirs, type ShellRunner } from './install.ts';
+export { INSTALL_KILL_GRACE_MS, INSTALL_TIMEOUT_MS, InstallTimeoutError, ProviderInstalls, runShell, VENDOR_CLI_INSTALL, vendorInstallCommand, vendorInstallDirs, type ShellRunner } from './install.ts';
 
 /** The sign-in drivers for the official CLIs, each finding its CLI the same way status detection does. */
 export function defaultAuthDrivers(): ProviderAuthDriver[] {
@@ -56,8 +58,21 @@ export function createProviderSetup(opts: {
   shell?: ShellRunner;
   npm?: NpmRunner;
 }): ProviderSetup {
-  const auth = new ProviderAuthFlows({ drivers: opts.drivers ?? defaultAuthDrivers(), onState: opts.onAuth, onChanged: opts.onChanged });
-  const installs = new ProviderInstalls({ toolsDir: opts.toolsDir, onState: opts.onInstall, onChanged: opts.onChanged, shell: opts.shell, npm: opts.npm });
+  // A provider's sign-in (or sign-out) and its install never run at once: an install may replace the CLI being signed in.
+  const auth: ProviderAuthFlows = new ProviderAuthFlows({
+    drivers: opts.drivers ?? defaultAuthDrivers(),
+    onState: opts.onAuth,
+    onChanged: opts.onChanged,
+    blockedBy: (provider) => (installs.isRunning(provider) ? 'An install is running for this provider. Wait for it to finish.' : null),
+  });
+  const installs: ProviderInstalls = new ProviderInstalls({
+    toolsDir: opts.toolsDir,
+    onState: opts.onInstall,
+    onChanged: opts.onChanged,
+    shell: opts.shell,
+    npm: opts.npm,
+    blockedBy: (provider) => (auth.isBusy(provider) ? 'A sign-in or sign-out is running for this provider. Finish or cancel it first.' : null),
+  });
   return {
     auth,
     installs,

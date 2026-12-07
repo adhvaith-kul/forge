@@ -35,22 +35,11 @@ export interface AcpDriverSpec {
   family: ModelFamily;
   defaultModel: string;
   models: string[];
-  resolveCommand: () => Promise<ResolvedCommand | null>;
-}
-
-// ---------------------------------------------------------------------------
-// Managed tools folder (set once by the server: `<data-dir>/tools`)
-// ---------------------------------------------------------------------------
-
-let managedToolsDir: string | null = null;
-
-/** Where pinned adapters are installed (`<toolsDir>/<agentId>/<version>/`). Null: none are (e.g. in tests). */
-export function setManagedToolsDir(dir: string | null): void {
-  managedToolsDir = dir;
-}
-
-export function getManagedToolsDir(): string | null {
-  return managedToolsDir;
+  /**
+   * The command that starts the agent. `toolsDir` is where pinned adapters are installed
+   * (`<toolsDir>/<agentId>/<version>/`); without one (null or omitted) no managed install is used.
+   */
+  resolveCommand: (toolsDir?: string | null) => Promise<ResolvedCommand | null>;
 }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +94,7 @@ export interface ResolveDeps {
 }
 
 function resolveDeps(over: Partial<ResolveDeps> = {}): ResolveDeps {
-  return { which, toolsDir: managedToolsDir, nodePath: process.execPath, platform: process.platform, ...over };
+  return { which, toolsDir: null, nodePath: process.execPath, platform: process.platform, ...over };
 }
 
 /**
@@ -202,7 +191,7 @@ export const ACP_DRIVERS: AcpDriverSpec[] = [
     family: 'claude',
     defaultModel: 'claude-sonnet-5-5',
     models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
-    resolveCommand: () => resolveDriverCommand('claude-acp'),
+    resolveCommand: (toolsDir) => resolveDriverCommand('claude-acp', { toolsDir: toolsDir ?? null }),
   },
   {
     id: 'codex-acp',
@@ -210,7 +199,7 @@ export const ACP_DRIVERS: AcpDriverSpec[] = [
     family: 'openai',
     defaultModel: 'gpt-6.2-sol',
     models: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-luna'],
-    resolveCommand: () => resolveDriverCommand('codex-acp'),
+    resolveCommand: (toolsDir) => resolveDriverCommand('codex-acp', { toolsDir: toolsDir ?? null }),
   },
   {
     id: 'antigravity-acp',
@@ -218,7 +207,7 @@ export const ACP_DRIVERS: AcpDriverSpec[] = [
     family: 'gemini',
     defaultModel: 'gemini-3-pro',
     models: ['gemini-3-pro', 'gemini-2.5-pro', 'gemini-2.5-flash'],
-    resolveCommand: () => resolveDriverCommand('antigravity-acp'),
+    resolveCommand: (toolsDir) => resolveDriverCommand('antigravity-acp', { toolsDir: toolsDir ?? null }),
   },
   {
     id: 'opencode-acp',
@@ -226,9 +215,14 @@ export const ACP_DRIVERS: AcpDriverSpec[] = [
     family: 'open',
     defaultModel: 'default',
     models: ['default'],
-    resolveCommand: () => resolveDriverCommand('opencode-acp'),
+    resolveCommand: (toolsDir) => resolveDriverCommand('opencode-acp', { toolsDir: toolsDir ?? null }),
   },
 ];
+
+/** {@link ACP_DRIVERS} with `toolsDir` bound, so a runtime built from them uses that server's managed adapters. */
+export function acpDrivers(toolsDir: string | null): AcpDriverSpec[] {
+  return ACP_DRIVERS.map((d) => ({ ...d, resolveCommand: (dir?: string | null) => d.resolveCommand(dir ?? toolsDir) }));
+}
 
 export const PI_AI_PROVIDERS: Array<{
   id: Extract<ProviderKind, 'pi-anthropic' | 'pi-openai' | 'pi-google' | 'pi-openrouter'>;

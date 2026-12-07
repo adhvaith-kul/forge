@@ -18,11 +18,17 @@ export function ProviderCard({
   provider,
   auth,
   install,
+  onAuth,
+  onInstall,
   onRefresh,
 }: {
   provider: ProviderStatus;
   auth: ProviderAuthState | null;
   install: ProviderInstallState | null;
+  /** A sign-in state a request answered with; shown at once (the matching event may come later, or not at all). */
+  onAuth: (state: ProviderAuthState) => void;
+  /** The same for an install state. */
+  onInstall: (state: ProviderInstallState) => void;
   onRefresh: () => void;
 }) {
   const { busy, error, setError, run } = useGuarded();
@@ -34,18 +40,30 @@ export function ProviderCard({
   const authActive = isAuthActive(auth);
   const installRunning = isInstallRunning(install);
 
-  const startSignIn = (method?: 'browser' | 'deviceCode') => void run(() => api.startProviderAuth(provider.id, method));
-  const cancelSignIn = () => void run(() => api.cancelProviderAuth(provider.id, auth?.flowId ?? undefined));
+  const startSignIn = (method?: 'browser' | 'deviceCode') => void run(async () => onAuth((await api.startProviderAuth(provider.id, method)).auth));
+  const cancelSignIn = () => void run(async () => onAuth((await api.cancelProviderAuth(provider.id, auth?.flowId ?? undefined)).auth));
+  const signOut = () => void run(async () => onAuth((await api.logoutProvider(provider.id)).auth));
+  const stopInstall = () => void run(async () => onInstall((await api.cancelProviderInstall(provider.id)).install));
 
   function askInstall(target: ProviderInstallTarget) {
     const command = target === 'cli' ? provider.setup?.installCommand : provider.setup?.adapterInstallCommand;
-    if (command) setConfirm({ target, command });
+    if (command) {
+      setError(null);
+      setConfirm({ target, command });
+    }
   }
 
   async function runInstall() {
     if (!confirm) return;
-    const ok = await run(() => api.installProvider(provider.id, confirm.target));
+    // A refusal stays in the dialog (shown there), so the user sees why nothing started.
+    const ok = await run(async () => onInstall((await api.installProvider(provider.id, confirm.target)).install));
     if (ok) setConfirm(null);
+  }
+
+  function closeConfirm() {
+    if (busy) return;
+    setConfirm(null);
+    setError(null);
   }
 
   const primary = (() => {
@@ -76,7 +94,7 @@ export function ProviderCard({
         );
       case 'cancelInstall':
         return (
-          <Button size="sm" disabled={busy} onClick={() => void run(() => api.cancelProviderInstall(provider.id))}>
+          <Button size="sm" disabled={busy} onClick={stopInstall}>
             Stop install
           </Button>
         );
@@ -116,7 +134,7 @@ export function ProviderCard({
           </Button>
         )}
         {readiness === 'ready' && provider.setup?.canLogout && !authActive && provider.auth?.status === 'authenticated' && (
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(() => api.logoutProvider(provider.id))}>
+          <Button variant="ghost" size="sm" disabled={busy} onClick={signOut}>
             <LogOut />
             Sign out
           </Button>
@@ -137,13 +155,14 @@ export function ProviderCard({
           )}
       </div>
 
-      {auth && auth.phase !== 'idle' && <SignInPanel provider={provider} auth={auth} />}
+      {/* Keyed by flow: a new sign-in starts with an empty code box and no earlier error. */}
+      {auth && auth.phase !== 'idle' && <SignInPanel key={auth.flowId ?? 'none'} provider={provider} auth={auth} />}
       {install && install.phase !== 'idle' && <InstallPanel install={install} />}
-      <ErrorNotice className="mt-2 ml-7" message={error} onDismiss={() => setError(null)} />
+      {confirm === null && <ErrorNotice className="mt-2 ml-7" message={error} onDismiss={() => setError(null)} />}
 
       <Modal
         open={confirm !== null}
-        onClose={() => !busy && setConfirm(null)}
+        onClose={closeConfirm}
         title={confirm?.target === 'adapter' ? 'Install the pinned adapter?' : `Install ${provider.label.split(' (')[0]}?`}
         description="This exact command runs on this machine. Nothing else is installed."
         wide
@@ -156,8 +175,9 @@ export function ProviderCard({
             ? 'npm installs this exact version into Assembly Line’s tools folder.'
             : 'This is the vendor’s official install script. It downloads the CLI from the vendor’s own site.'}
         </p>
+        {confirm !== null && <ErrorNotice className="mt-3" message={error} onDismiss={() => setError(null)} />}
         <ModalFooter>
-          <Button disabled={busy} onClick={() => setConfirm(null)}>
+          <Button disabled={busy} onClick={closeConfirm}>
             Cancel
           </Button>
           <Button variant="primary" disabled={busy} onClick={() => void runInstall()}>
@@ -244,13 +264,15 @@ function SignInPanel({ provider, auth }: { provider: ProviderStatus; auth: Provi
   );
 }
 
-/** A vendor sign-in link (the server only sends `https:` links on the vendor's own hosts). */
+/** A vendor sign-in link. The server only sends `https:` links on the vendor's own hosts; anything else is not shown. */
 function VendorLink({ url, compact = false }: { url: string; compact?: boolean }) {
-  let host = url;
+  let host: string;
   try {
-    host = new URL(url).host;
+    const parsed = new URL(url);
+    if (!url.startsWith('https://') || parsed.protocol !== 'https:') return null;
+    host = parsed.host;
   } catch {
-    // shown as is
+    return null;
   }
   if (compact) {
     return (

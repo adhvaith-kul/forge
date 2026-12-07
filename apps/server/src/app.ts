@@ -11,7 +11,7 @@ import { BlueprintWriter } from '#blueprint';
 import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, type MergeLimits, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
 import { GitHubClient, inspectRepo, type RepoInspection } from '#git';
-import { DefaultRuntimeRegistry, createProviderSetup, setManagedToolsDir, type ProviderSetup, type RuntimeRegistry } from '#runtime';
+import { DefaultRuntimeRegistry, createProviderSetup, type ProviderSetup, type RuntimeRegistry } from '#runtime';
 import {
   BlueprintKindSchema,
   InitiativePatchInputSchema,
@@ -227,7 +227,9 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   // A server that started read-only and has now taken the folder's lock sweeps at once, then on the schedule above.
   store.attachments.onOwner(sweepAttachments);
   const context = new ContextEngine(store);
-  const runtime = opts.runtime ?? new DefaultRuntimeRegistry();
+  // Pinned adapters installed from Settings live under `<dataDir>/tools` (resolved: a relative data dir works too).
+  const toolsDir = opts.dataDir ? path.resolve(opts.dataDir, 'tools') : null;
+  const runtime = opts.runtime ?? new DefaultRuntimeRegistry({ toolsDir });
   const github = opts.github ?? new GitHubClient();
 
   const sockets = new Set<WebSocket>();
@@ -243,9 +245,7 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   const getApiKeys = (): Partial<Record<string, string>> =>
     store.getSetting<Partial<Record<string, string>>>('api_keys', {});
 
-  // Provider sign-in and confirmed installs. Pinned adapters live under `<dataDir>/tools`.
-  const toolsDir = opts.dataDir ? path.join(opts.dataDir, 'tools') : null;
-  setManagedToolsDir(toolsDir);
+  // Provider sign-in and confirmed installs, into the same tools folder the runtime reads.
   const providerCallbacks = {
     toolsDir,
     onAuth: (state: ProviderAuthState) => broadcast({ type: 'provider.auth', projectId: '', provider: state.provider, state }),

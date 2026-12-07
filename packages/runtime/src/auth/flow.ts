@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { InvariantError, type ProviderAuthInteraction, type ProviderAuthPhase, type ProviderAuthState, type ProviderKind } from '#shared';
 
 // ---------------------------------------------------------------------------
@@ -17,7 +18,10 @@ export const VENDOR_SIGN_IN_HOSTS: Readonly<Partial<Record<ProviderKind, readonl
 
 const MAX_URL_LENGTH = 16_384;
 
-/** `text` when it is an `https:` link on one of `provider`'s sign-in hosts (or a subdomain), with no user info; else null. */
+/**
+ * The normalized link (`URL.href`) when `text` is an `https:` link on one of `provider`'s sign-in hosts (or a
+ * subdomain), with no user info or port; else null.
+ */
 export function vendorSignInUrl(provider: ProviderKind, text: string): string | null {
   const hosts = VENDOR_SIGN_IN_HOSTS[provider];
   const value = text.trim();
@@ -30,12 +34,15 @@ export function vendorSignInUrl(provider: ProviderKind, text: string): string | 
   }
   if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '') return null;
   const host = url.hostname.toLowerCase();
-  return hosts.some((h) => host === h || host.endsWith(`.${h}`)) ? value : null;
+  return hosts.some((h) => host === h || host.endsWith(`.${h}`)) ? url.href : null;
 }
 
-/** Every `https://…` token in `text` (ANSI removed), in order. Callers validate each with {@link vendorSignInUrl}. */
+/**
+ * Every `https://…` token in `text` (ANSI removed), in order, without the punctuation a sentence puts after a link
+ * (`).`, `,`, `;` …). Callers validate each with {@link vendorSignInUrl}.
+ */
 export function httpsTokens(text: string): string[] {
-  return stripAnsi(text).match(/https:\/\/[^\s"'<>`]+/g) ?? [];
+  return (stripAnsi(text).match(/https:\/\/[^\s"'<>`]+/g) ?? []).map((t) => t.replace(/[).,;:!?\]}]+$/, '')).filter((t) => t.length > 'https://'.length);
 }
 
 // ---------------------------------------------------------------------------
@@ -115,11 +122,13 @@ export const runCommand: CommandRunner = (bin, args, opts = {}) =>
       finish({ code: null, spawnError: false });
     }, opts.timeoutMs ?? 8_000);
     timer.unref?.();
-    child.stdout?.on('data', (chunk) => {
-      if (stdout.length < MAX_CAPTURE) stdout += String(chunk);
+    child.stdout?.setEncoding('utf8');
+    child.stderr?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      if (stdout.length < MAX_CAPTURE) stdout = (stdout + chunk).slice(0, MAX_CAPTURE);
     });
-    child.stderr?.on('data', (chunk) => {
-      if (stderr.length < MAX_CAPTURE) stderr += String(chunk);
+    child.stderr?.on('data', (chunk: string) => {
+      if (stderr.length < MAX_CAPTURE) stderr = (stderr + chunk).slice(0, MAX_CAPTURE);
     });
     child.once('error', () => finish({ code: null, spawnError: true }));
     child.once('close', (code) => finish({ code, spawnError: false }));
@@ -152,6 +161,33 @@ export function killTree(child: ChildProcess, graceMs = 3_000): void {
 // Long-running interactive CLI (sign-in)
 // ---------------------------------------------------------------------------
 
+/**
+ * Splits a byte stream into lines. UTF-8 is decoded across chunk boundaries and control sequences are removed from
+ * each completed line (never from a partial one), so a link, code or escape split between chunks arrives whole. A lone
+ * `\r` (a redrawn line) also ends a line. What is left at `end()` is the last line. An overlong partial line is
+ * dropped rather than kept growing.
+ */
+export function lineSplitter(onLine: (line: string) => void): { push(chunk: Buffer | string): void; end(): void } {
+  const decoder = new StringDecoder('utf8');
+  let pending = '';
+  const emit = (raw: string) => {
+    for (const line of stripAnsi(raw).split('\n')) onLine(line);
+  };
+  return {
+    push(chunk) {
+      const parts = (pending + (typeof chunk === 'string' ? chunk : decoder.write(chunk))).split(/\r?\n/);
+      pending = parts.pop() ?? '';
+      if (pending.length > MAX_URL_LENGTH) pending = '';
+      for (const part of parts) emit(part);
+    },
+    end() {
+      const rest = pending + decoder.end();
+      pending = '';
+      if (rest !== '') emit(rest);
+    },
+  };
+}
+
 /** A started vendor CLI the flow talks to. Output arrives line by line with control sequences removed. */
 export interface InteractiveProcess {
   onLine(listener: (line: string) => void): void;
@@ -176,17 +212,15 @@ export const spawnInteractive: InteractiveSpawner = (bin, args, opts) => {
     child.once('error', () => resolve(null));
     child.once('close', (code) => resolve(code));
   });
-  const splitter = () => {
-    let pending = '';
-    return (chunk: Buffer | string) => {
-      const lines = stripAnsi(pending + String(chunk)).split('\n');
-      pending = lines.pop() ?? '';
-      if (pending.length > MAX_URL_LENGTH) pending = '';
-      for (const line of lines) for (const l of listeners) l(line);
-    };
+  const emit = (line: string) => {
+    for (const l of listeners) l(line);
   };
-  child.stdout?.on('data', splitter());
-  child.stderr?.on('data', splitter());
+  for (const stream of [child.stdout, child.stderr]) {
+    if (!stream) continue;
+    const split = lineSplitter(emit);
+    stream.on('data', (chunk: Buffer) => split.push(chunk));
+    stream.once('end', () => split.end());
+  }
   child.stdin?.on('error', () => {}); // the CLI may exit before it reads
   return {
     onLine: (listener) => listeners.push(listener),
@@ -254,6 +288,9 @@ export class ProviderAuthFlows {
   private readonly drivers: ReadonlyMap<ProviderKind, ProviderAuthDriver>;
   private readonly states = new Map<ProviderKind, ProviderAuthState>();
   private readonly flows = new Map<ProviderKind, Flow>();
+  /** Providers whose sign-out is running: no sign-in (or second sign-out) starts meanwhile. */
+  private readonly loggingOut = new Set<ProviderKind>();
+  private readonly blockedBy: (provider: ProviderKind) => string | null;
   private readonly onState: (state: ProviderAuthState) => void;
   private readonly onChanged: (provider: ProviderKind) => void;
   private readonly timeoutMs: number;
@@ -263,8 +300,11 @@ export class ProviderAuthFlows {
     onState?: (state: ProviderAuthState) => void;
     onChanged?: (provider: ProviderKind) => void;
     timeoutMs?: number;
+    /** Why a sign-in or sign-out cannot start now for another reason (e.g. an install is running), or null. */
+    blockedBy?: (provider: ProviderKind) => string | null;
   }) {
     this.drivers = new Map(opts.drivers.map((d) => [d.provider, d]));
+    this.blockedBy = opts.blockedBy ?? (() => null);
     this.onState = opts.onState ?? (() => {});
     this.onChanged = opts.onChanged ?? (() => {});
     this.timeoutMs = opts.timeoutMs ?? AUTH_FLOW_TIMEOUT_MS;
@@ -280,6 +320,18 @@ export class ProviderAuthFlows {
 
   get(provider: ProviderKind): ProviderAuthState {
     return this.states.get(provider) ?? idle(provider);
+  }
+
+  /** A sign-in or sign-out is running for `provider`. */
+  isBusy(provider: ProviderKind): boolean {
+    return this.flows.has(provider) || this.loggingOut.has(provider) || ACTIVE.has(this.get(provider).phase);
+  }
+
+  /** Refuses with PROVIDER_AUTH_BUSY while a sign-in, sign-out or (via `blockedBy`) an install is running. */
+  private assertFree(provider: ProviderKind, busyMessage: string): void {
+    if (this.isBusy(provider)) throw new InvariantError('PROVIDER_AUTH_BUSY', busyMessage);
+    const blocked = this.blockedBy(provider);
+    if (blocked) throw new InvariantError('PROVIDER_AUTH_BUSY', blocked);
   }
 
   private driver(provider: ProviderKind): ProviderAuthDriver {
@@ -298,9 +350,10 @@ export class ProviderAuthFlows {
   /** Starts a sign-in. Refused while one is running for the provider. */
   start(provider: ProviderKind, opts: { method?: string } = {}): ProviderAuthState {
     const driver = this.driver(provider);
-    if (ACTIVE.has(this.get(provider).phase)) {
-      throw new InvariantError('PROVIDER_AUTH_BUSY', 'A sign-in is already running for this provider. Cancel it first.');
-    }
+    this.assertFree(
+      provider,
+      this.loggingOut.has(provider) ? 'Sign-out is still running for this provider. Try again in a moment.' : 'A sign-in is already running for this provider. Cancel it first.',
+    );
     const flow: Flow = { id: crypto.randomUUID(), abort: new AbortController(), onRespond: undefined, responded: false };
     this.flows.set(provider, flow);
     const current = () => this.flows.get(provider) === flow && !flow.abort.signal.aborted;
@@ -389,13 +442,16 @@ export class ProviderAuthFlows {
   async logout(provider: ProviderKind): Promise<ProviderAuthState> {
     const driver = this.driver(provider);
     if (!driver.logout) throw new InvariantError('PROVIDER_LOGOUT_UNSUPPORTED', 'This CLI has no sign-out command.');
-    if (ACTIVE.has(this.get(provider).phase)) throw new InvariantError('PROVIDER_AUTH_BUSY', 'Cancel the running sign-in first.');
+    this.assertFree(provider, this.loggingOut.has(provider) ? 'Sign-out is already running for this provider.' : 'Cancel the running sign-in first.');
+    // Held until the CLI's sign-out ends, so a sign-in started meanwhile is refused instead of being signed out.
+    this.loggingOut.add(provider);
     try {
       const message = await driver.logout();
       return this.set(provider, { flowId: null, phase: 'idle', interaction: null, message });
     } catch (err) {
       throw new InvariantError('PROVIDER_LOGOUT_FAILED', err instanceof AuthFlowError ? err.message : 'Sign-out failed.');
     } finally {
+      this.loggingOut.delete(provider);
       this.onChanged(provider);
     }
   }
@@ -421,6 +477,15 @@ export function aborted(signal: AbortSignal): Promise<never> {
     if (signal.aborted) reject(signal.reason);
     else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
   });
+}
+
+/**
+ * Kills `proc` when `signal` aborts (at once when it already has). Drivers also kill it in a `finally`, so no sign-in
+ * CLI outlives its flow whatever way the flow ends.
+ */
+export function killOnAbort(proc: InteractiveProcess, signal: AbortSignal): void {
+  if (signal.aborted) proc.kill();
+  else signal.addEventListener('abort', () => proc.kill(), { once: true });
 }
 
 /** A one-time code a user pasted: one token, bounded. Anything else is refused (and never echoed back). */
