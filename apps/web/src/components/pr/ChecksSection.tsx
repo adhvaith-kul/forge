@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
-import { ChevronRight, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight, RefreshCw, RotateCcw } from 'lucide-react';
+import { api } from '../../api.ts';
 import type { ReviewVerdict, Task, VerificationResult } from '#shared';
 import { CI_STATE, REVIEW_STATE, REVIEW_WORD, verificationState, type CheckState } from '../../pr/checks.ts';
 import { actionKey, refreshTaskCi, requests, useFold, useLoad, useRequest, vaultKey, vaultOutput } from '../../pr/data.ts';
@@ -97,29 +98,131 @@ export function ChecksSection({
   );
 }
 
-/** GitHub's checks on the PR, as last read, and a way to read them again. */
+/** GitHub's checks on the PR, as last read, and a way to read them again; when they failed, their logs and a rerun. */
 function CiRow({ task, prNumber }: { task: Task; prNumber: number }) {
   const key = actionKey('ci', task.id);
   const { pending, error } = useRequest(key);
   const ci = CI_STATE[task.ciStatus];
   const meta = CHECK_STATE[ci.state];
+  const failed = task.ciStatus === 'failed';
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [rerun, setRerun] = useState<{ pending: boolean; error: string | null }>({ pending: false, error: null });
+  // A task page can close while a rerun is answered: what comes back then is not set on it.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!failed) setLogsOpen(false);
+  }, [failed]);
+
+  const rerunFailed = async () => {
+    setRerun({ pending: true, error: null });
+    try {
+      await api.rerunTaskCi(task.id);
+      if (mounted.current) setRerun({ pending: false, error: null });
+    } catch (err) {
+      if (mounted.current) setRerun({ pending: false, error: (err as Error).message || 'Could not rerun CI' });
+    }
+  };
+
   return (
-    <li data-check="ci" className="flex min-h-9 w-full items-center gap-2.5 px-4 py-1.5 text-xs">
-      <meta.Icon aria-label={meta.label} className="size-3.5 shrink-0" style={{ color: meta.color }} />
-      <span className="shrink-0 font-medium text-[var(--ink)]">GitHub CI</span>
-      <span className={cn('min-w-0 truncate', ci.state === 'fail' ? 'text-[var(--danger)]' : 'text-[var(--ink-3)]')}>
-        {ci.word} on PR #{prNumber}
-      </span>
-      {error !== null && (
-        <button type="button" title="Dismiss" onClick={() => requests.dismiss(key)} className={cn('min-w-0 truncate text-[var(--danger)]', focusRing)}>
-          {error}
-        </button>
+    <li data-check="ci">
+      <div className="flex min-h-9 w-full items-center gap-2.5 px-4 py-1.5 text-xs">
+        <meta.Icon aria-label={meta.label} className="size-3.5 shrink-0" style={{ color: meta.color }} />
+        <span className="shrink-0 font-medium text-[var(--ink)]">GitHub CI</span>
+        <span className={cn('min-w-0 truncate', ci.state === 'fail' ? 'text-[var(--danger)]' : 'text-[var(--ink-3)]')}>
+          {ci.word} on PR #{prNumber}
+        </span>
+        {error !== null && (
+          <button type="button" title="Dismiss" onClick={() => requests.dismiss(key)} className={cn('min-w-0 truncate text-[var(--danger)]', focusRing)}>
+            {error}
+          </button>
+        )}
+        {rerun.error !== null && (
+          <button type="button" title="Dismiss" onClick={() => setRerun({ pending: false, error: null })} className={cn('min-w-0 truncate text-[var(--danger)]', focusRing)}>
+            {rerun.error}
+          </button>
+        )}
+        <span className="-my-1 ml-auto flex shrink-0 items-center gap-1">
+          {failed && (
+            <>
+              <Button variant="ghost" size="sm" className="h-6" aria-expanded={logsOpen} onClick={() => setLogsOpen(!logsOpen)}>
+                <ChevronRight className={cn('transition-transform duration-150', logsOpen && 'rotate-90')} />
+                {logsOpen ? 'Hide failing logs' : 'View failing logs'}
+              </Button>
+              <Button variant="ghost" size="sm" className="h-6" disabled={rerun.pending} onClick={() => void rerunFailed()}>
+                <RotateCcw className={cn(rerun.pending && 'animate-spin')} />
+                {rerun.pending ? 'Rerunning…' : 'Rerun failed CI'}
+              </Button>
+            </>
+          )}
+          <Button variant="ghost" size="sm" className="h-6" disabled={pending} onClick={() => void refreshTaskCi(task.id)}>
+            <RefreshCw className={cn(pending && 'animate-spin')} />
+            {pending ? 'Refreshing…' : 'Refresh'}
+          </Button>
+        </span>
+      </div>
+      {failed && logsOpen && (
+        <div className="border-t border-[var(--line)] bg-[var(--surface)] px-4 py-3 pl-[42px] text-xs">
+          <FailingLogs taskId={task.id} />
+        </div>
       )}
-      <Button variant="ghost" size="sm" className="-my-1 ml-auto h-6" disabled={pending} onClick={() => void refreshTaskCi(task.id)}>
-        <RefreshCw className={cn(pending && 'animate-spin')} />
-        {pending ? 'Refreshing…' : 'Refresh'}
-      </Button>
     </li>
+  );
+}
+
+type LogsState =
+  | { status: 'loading' }
+  | { status: 'error'; error: string }
+  | { status: 'loaded'; logs: string; runIds: string[]; checkNames: string[] };
+
+/** The last lines of the failed jobs of the PR's failing GitHub Actions checks, read when opened. */
+function FailingLogs({ taskId }: { taskId: string }) {
+  const [state, setState] = useState<LogsState>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setState({ status: 'loading' });
+    api.getTaskCiLogs(taskId).then(
+      (res) => current && setState({ status: 'loaded', logs: res.logs, runIds: res.runIds, checkNames: res.checkNames }),
+      (err: unknown) => current && setState({ status: 'error', error: (err as Error).message || 'Could not read the CI logs' }),
+    );
+    return () => {
+      current = false;
+    };
+  }, [taskId, attempt]);
+
+  if (state.status === 'loading') return <span className="text-[var(--ink-3)]">Loading failing logs…</span>;
+  if (state.status === 'error') {
+    return (
+      <span className="flex items-center gap-2 text-[var(--danger)]">
+        {state.error}
+        <Button size="sm" onClick={() => setAttempt(attempt + 1)}>
+          Retry
+        </Button>
+      </span>
+    );
+  }
+  if (state.runIds.length === 0) {
+    return (
+      <span className="text-[var(--ink-3)]">
+        {state.checkNames.length === 0
+          ? 'No check is failing on GitHub now.'
+          : `${state.checkNames.join(', ')} ${state.checkNames.length === 1 ? 'is' : 'are'} not GitHub Actions, so GitHub has no logs for ${state.checkNames.length === 1 ? 'it' : 'them'}.`}
+      </span>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <p className="text-[var(--ink-3)]">
+        Failing: {state.checkNames.join(', ')} · {plural(state.runIds.length, 'run')}
+      </p>
+      <pre className="max-h-80 overflow-auto font-mono text-[11.5px] leading-[18px] whitespace-pre text-[var(--ink-2)]">{state.logs}</pre>
+    </div>
   );
 }
 
