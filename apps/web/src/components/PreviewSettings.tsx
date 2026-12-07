@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
-import { PREVIEW_PORT_TOKEN, PreviewSettingsSchema, type Project } from '#shared';
+import { PREVIEW_PORT_TOKEN, PreviewSettingsSchema, SETUP_COMMAND_MAX, type Project } from '#shared';
 import { ApiError, api } from '../api.ts';
 import { requests, textDrafts, useRequest, useTextDraft } from '../pr/data.ts';
 import { Button, Field, Input, SettingsSection } from './ui/index.ts';
@@ -165,7 +165,7 @@ function WorktreeSetupSettings({ project, onRefresh }: { project: Project; onRef
     ) : tooLong ? (
       <FieldError>{`At most ${SETUP_COMMAND_MAX} characters.`}</FieldError>
     ) : (
-      'Runs once in each new task worktree, before its worker starts, without a shell (no &&, | or $). If it fails, the task stops with a blocker in the Inbox. Leave empty for none.'
+      'Runs once in each new task worktree, before its worker starts, without a shell (no &&, | or $). If it fails, the task stops with a blocker in the Inbox, and retrying runs it again. Leave empty for none.'
     );
   return (
     <SettingsSection title="Worktree setup" description="Prepares a task’s new worktree, e.g. installs its dependencies.">
@@ -198,9 +198,6 @@ function WorktreeSetupSettings({ project, onRefresh }: { project: Project; onRef
     </SettingsSection>
   );
 }
-
-/** As `ProjectSettingsSchema.setupCommand`. */
-const SETUP_COMMAND_MAX = 500;
 
 function FieldError({ children }: { children: ReactNode }) {
   return (
