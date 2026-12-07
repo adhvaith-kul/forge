@@ -91,7 +91,7 @@ test('the CI status of a PR: any failed check fails it, an unfinished one keeps 
   try {
     const gh = (stdout: unknown, code = 0) => {
       fs.writeFileSync(path.join(dir, 'answer'), typeof stdout === 'string' ? stdout : JSON.stringify(stdout));
-      fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\ncat "${dir}/answer"\nexit ${code}\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\necho "$@" > "${dir}/args"\ncat "${dir}/answer"\nexit ${code}\n`, { mode: 0o755 });
     };
     const client = new GitHubClient();
     const ci = async (statusCheckRollup: unknown, state = 'OPEN') => {
@@ -108,9 +108,20 @@ test('the CI status of a PR: any failed check fails it, an unfinished one keeps 
     for (const failed of [run('COMPLETED', 'FAILURE'), run('COMPLETED', 'TIMED_OUT'), run('COMPLETED', 'CANCELLED'), context('ERROR'), context('FAILURE')]) {
       assert.equal(await ci([run('IN_PROGRESS', ''), failed]), 'failed', JSON.stringify(failed));
     }
+    // STALE, and a conclusion or state not known here, is not a pass: pending, as gh counts it.
+    assert.equal(await ci([run('COMPLETED', 'SUCCESS'), run('COMPLETED', 'STALE')]), 'pending');
+    assert.equal(await ci([run('COMPLETED', 'SOMETHING_NEW')]), 'pending');
+    assert.equal(await ci([context('SOMETHING_NEW')]), 'pending');
+    assert.equal(await ci([run('COMPLETED', 'NEUTRAL')]), 'passed');
     gh({ state: 'MERGED', mergeable: 'UNKNOWN', statusCheckRollup: [] });
-    assert.deepEqual(await client.getPullRequestStatus(dir, 7), { state: 'MERGED', ciStatus: 'none', mergeable: 'UNKNOWN' });
-    const unknown = { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN' };
+    assert.deepEqual(await client.getPullRequestStatus(dir, 7), { state: 'MERGED', ciStatus: 'none', mergeable: 'UNKNOWN', headSha: null });
+    // The checks are on the PR's head, which it says.
+    gh({ state: 'OPEN', mergeable: 'MERGEABLE', headRefOid: 'A'.repeat(40), statusCheckRollup: [run('COMPLETED', 'SUCCESS')] });
+    assert.deepEqual(await client.getPullRequestStatus(dir, 7), { state: 'OPEN', ciStatus: 'passed', mergeable: 'MERGEABLE', headSha: 'a'.repeat(40) });
+    assert.match(fs.readFileSync(path.join(dir, 'args'), 'utf8'), /--json state,mergeable,headRefOid,statusCheckRollup/);
+    gh({ state: 'OPEN', mergeable: 'MERGEABLE', headRefOid: 'not-a-sha', statusCheckRollup: [] });
+    assert.equal((await client.getPullRequestStatus(dir, 7)).headSha, null);
+    const unknown = { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN', headSha: null };
     for (const answer of ['', 'null', '{"state":"OTHER"}', '{"statusCheckRollup":[]}']) {
       gh(answer);
       assert.deepEqual(await client.getPullRequestStatus(dir, 7), unknown, answer);

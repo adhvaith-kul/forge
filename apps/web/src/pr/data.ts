@@ -263,9 +263,12 @@ export function taskAction(subject: string, action: TaskAction, call: () => Prom
   });
 }
 
-/** Stops the task's running build; the task, blocked, arrives as `task.updated`. */
-export function cancelTask(taskId: string): Promise<boolean> {
-  return requests.run(actionKey('cancel', taskId), () => api.cancelTask(taskId));
+/**
+ * Stops the task's running build; the task, blocked, arrives as `task.updated`. `run` is the run that was shown:
+ * when another one has started since, it is not stopped.
+ */
+export function cancelTask(taskId: string, run: number | null): Promise<boolean> {
+  return requests.run(actionKey('cancel', taskId), () => api.cancelTask(taskId, run === null ? {} : { run }));
 }
 
 /** Reads the CI status of the task's PR from GitHub again; the task arrives as `task.updated`. */

@@ -39,6 +39,7 @@ import {
   requireBaseBranch,
   resolveTaskWorktreePath,
   revParse,
+  type PullRequestStatus,
 } from '#git';
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
@@ -117,6 +118,8 @@ interface ActiveRun {
   controller: AbortController;
   /** Where the run is now. */
   phase: { current: string };
+  /** The run's log: a cancel writes the worker's buffered text before its own event. */
+  log: RunLog;
 }
 
 /**
@@ -198,6 +201,9 @@ export class BuildOrchestrator {
   readonly merger: TaskMerger;
   /** In-process locks (TigerStyle: one build, one resolution per entity at a time). */
   private readonly activeRuns = new Map<string, ActiveRun>();
+  /** The latest CI read of each task's PR: an answer to an earlier one, arriving later, is not recorded. */
+  private readonly ciReads = new Map<string, number>();
+  private ciReadSeq = 0;
   private readonly resolvingInbox = new Set<string>();
 
   constructor(deps: {
@@ -335,15 +341,23 @@ export class BuildOrchestrator {
    * Stops the task's running build. Synchronous: the task is `blocked` ("Cancelled by user") when this returns, with
    * that in its log, and feedback no worker confirmed is owed again. The run's model turn is aborted; the run itself
    * ends at its next checkpoint, which releases its lock (until then a new run is refused: one worktree, one writer).
-   * Stopping a run that is already stopping changes nothing.
+   * Stopping a run that is already stopping changes nothing. With `run`, only that run is stopped: a Stop pressed on
+   * a run that has ended since does not stop the next one (`TASK_RUN_CHANGED`).
    */
-  cancelTask(taskId: string): Task {
+  cancelTask(taskId: string, opts: { run?: number } = {}): Task {
     const task = this.store.getTask(taskId);
     assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
     const active = this.activeRuns.get(taskId);
     assert(active, 'TASK_NOT_RUNNING', `Task "${task.title}" is ${task.status}; only a running build can be stopped`);
+    assert(
+      opts.run === undefined || opts.run === active.run,
+      'TASK_RUN_CHANGED',
+      `Run ${opts.run} of "${task.title}" has ended; run ${active.run} is running now and was not stopped`,
+    );
     if (active.controller.signal.aborted) return task;
     active.controller.abort(new RunCancelled());
+    // What the worker said before the cancel comes before it in the log, and nothing it says after is kept.
+    active.log.endAgent();
     this.returnFeedback(taskId, `${CANCELLED} before the worker showed any activity; the feedback was not delivered`);
     const { updated, event } = this.store.transaction(() => ({
       updated: this.store.updateTask(taskId, { status: 'blocked', blockedReason: CANCELLED })!,
@@ -354,20 +368,43 @@ export class BuildOrchestrator {
     return updated;
   }
 
-  /** Reads the CI status of the task's PR from GitHub and records it on the task. */
+  /**
+   * Reads the CI status of the task's PR from GitHub and records it on the task, only as the CI of the commit that
+   * was reviewed: a PR whose head is another commit is refused (`PR_HEAD_MISMATCH`), and so is nothing recorded. An
+   * answer that a later read has overtaken, or that is about a PR or a head the task no longer has, is not recorded.
+   */
   async refreshPrStatus(taskId: string): Promise<Task> {
     const task = this.store.getTask(taskId);
     assert(task, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
-    const { prNumber } = task;
+    const { prNumber, headSha } = task;
     assert(prNumber !== null, 'TASK_NO_PR', `Task "${task.title}" has no pull request`);
     const project = this.store.getProject(task.projectId);
     assert(project, 'PROJECT_NOT_FOUND', `Project ${task.projectId} not found`);
-    const status = await this.github.getPullRequestStatus(project.repoPath, prNumber);
-    assert(status.state !== 'UNKNOWN', 'PR_VIEW_FAILED', `Cannot read PR #${prNumber} from GitHub; check that gh is installed and signed in`);
+    const read = ++this.ciReadSeq;
+    this.ciReads.set(taskId, read);
+    let overtaken = false;
+    let status: PullRequestStatus;
+    try {
+      status = await this.github.getPullRequestStatus(project.repoPath, prNumber);
+    } finally {
+      // A later read started meanwhile (it may have ended already): what it finds is what is recorded.
+      overtaken = this.ciReads.get(taskId) !== read;
+      if (!overtaken) this.ciReads.delete(taskId);
+    }
     const now = this.store.getTask(taskId);
     assert(now, 'TASK_NOT_FOUND', `Task ${taskId} not found`);
-    // A run may have opened another PR meanwhile: this answer is not about it.
-    if (now.prNumber !== prNumber || now.ciStatus === status.ciStatus) return now;
+    if (overtaken) return now;
+    assert(status.state !== 'UNKNOWN', 'PR_VIEW_FAILED', `Cannot read PR #${prNumber} from GitHub; check that gh is installed and signed in`);
+    // A run may have opened another PR, or pushed another commit, meanwhile: this answer is not about it.
+    if (now.prNumber !== prNumber || now.headSha !== headSha) return now;
+    if (headSha !== null && status.headSha !== null && status.headSha.toLowerCase() !== headSha.toLowerCase()) {
+      assert(
+        false,
+        'PR_HEAD_MISMATCH',
+        `PR #${prNumber} is at ${status.headSha.slice(0, 7)} on GitHub, not at the reviewed commit ${headSha.slice(0, 7)}: its CI is not this commit's, and was not recorded. Run the task again so the new commits are verified and reviewed.`,
+      );
+    }
+    if (now.ciStatus === status.ciStatus) return now;
     const updated = this.store.updateTask(taskId, { ciStatus: status.ciStatus })!;
     this.hooks.onTaskUpdated?.(project.id, taskId);
     return updated;
@@ -520,9 +557,9 @@ export class BuildOrchestrator {
       }
       return { run, events, started: this.store.updateTask(task.id, { status: 'building', blockedReason: null })! };
     });
-    const active: ActiveRun = { run, request, commentsTaken: false, controller: new AbortController(), phase: { current: 'starting' } };
-    this.activeRuns.set(task.id, active);
     const log = new RunLog({ store: this.store, taskId: task.id, run, emit: (event) => this.emitEvent(event) });
+    const active: ActiveRun = { run, request, commentsTaken: false, controller: new AbortController(), phase: { current: 'starting' }, log };
+    this.activeRuns.set(task.id, active);
     const done = this.executeRun(started, project, active, log, () => {
       for (const event of events) if (event) this.emitEvent(event);
       this.hooks.onTaskUpdated?.(project.id, task.id);
@@ -647,6 +684,9 @@ export class BuildOrchestrator {
     const comments = owed?.reason === 'changes' ? this.store.comments.toSend(task.id, againFrom) : [];
     const feedback = owed ? this.buildFeedback(initial, owed.reason, owed.inboxId ? (this.store.getInboxItem(owed.inboxId) ?? null) : null, owed.note, comments) : '';
     if (owed && againFrom !== null) log(`Sending the feedback of run ${againFrom} again: its worker did not finish.`);
+    // Exactly the answers this worker is told; one given after this, it never sees (the sign-off gate below).
+    const answeredInBrief = this.taskDecisions(project.id, task.id, 'resolved');
+    const briefAnswers = new Set(answeredInBrief.map((d) => d.id));
 
     const brief = [
       `# Task: ${task.title} (${task.track} track)`,
@@ -661,7 +701,7 @@ export class BuildOrchestrator {
         ? `## Approved Blueprint\n${approvedDocs.map((d) => `### [${d.kind}] ${d.title} (approved v${d.approvedVersion})\n${d.content.slice(0, 2000)}`).join('\n\n')}`
         : '',
       feedback ? `## Feedback From The Previous Attempt (address every point)\n${feedback}` : '',
-      this.decisionsBrief(project.id, task.id),
+      this.decisionsBrief(answeredInBrief, this.taskDecisions(project.id, task.id, 'open')),
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -837,6 +877,19 @@ export class BuildOrchestrator {
       this.hooks.onTaskUpdated?.(project.id, task.id);
       return task;
     }
+    // Gate: answered while the worker ran (also a question asked and answered in this run). Its work did not follow
+    // the answer, so it is not signed off; the next run's brief has it.
+    const answeredLate = this.taskDecisions(project.id, task.id, 'resolved').filter((d) => !briefAnswers.has(d.id));
+    if (answeredLate.length > 0) {
+      for (const d of answeredLate) log(`Inbox decision ${d.id} was answered while the worker ran; it did not see the answer: ${d.title}`, 'warn');
+      const titles = answeredLate.map((d) => `"${d.title}"`).join(', ');
+      const reason = `Answered after the worker started: ${titles}. The worker did not see ${answeredLate.length === 1 ? 'the answer' : 'the answers'}; run the task again to build with ${answeredLate.length === 1 ? 'it' : 'them'}.`;
+      task = this.store.updateTask(task.id, { status: 'blocked', blockedReason: reason.slice(0, 2_000) })!;
+      runLog.write({ kind: 'failed', level: 'warn', text: task.blockedReason!, data: { phase: 'decision' } });
+      this.raiseBlocker(project.id, task, runLog, { title: `Decision answered during the run of "${task.title}"`, body: task.blockedReason! });
+      this.hooks.onTaskUpdated?.(project.id, task.id);
+      return task;
+    }
 
     // Gate: a worker that changed nothing has nothing to verify, review or open a PR for.
     if (pair !== null && changedFiles.length === 0) {
@@ -865,6 +918,7 @@ export class BuildOrchestrator {
           cwd: workCwd,
           commands: project.settings.checkCommands,
           context: this.context,
+          signal,
         })
       : [];
     checkpoint();
@@ -877,6 +931,7 @@ export class BuildOrchestrator {
           url: project.settings.verifyUrl,
           context: this.context,
           browserCheck: project.settings.playwrightEnabled ? this.browserCheck : undefined,
+          signal,
         })),
       );
       checkpoint();
@@ -978,6 +1033,11 @@ export class BuildOrchestrator {
         log(`GitHub CLI not authenticated; PR not opened (${ghAuth.reason ?? 'unknown'}). Merging will fail until it is.`, 'warn');
       } else {
         const pushed = await pushBranch(worktreePath, branch, headSha);
+        if (pushed.ok && signal.aborted) {
+          // Stopped while pushing: a PR it has is at the new commit now (its CI is not known); none is opened.
+          if (prNumber) this.store.updateTask(task.id, { ciStatus: 'pending' });
+          checkpoint();
+        }
         if (!pushed.ok) {
           log(`git push failed: ${pushed.error}`, 'warn');
         } else if (prNumber) {
@@ -1104,9 +1164,7 @@ export class BuildOrchestrator {
   }
 
   /** What the founder answered, and what is still open, for the worker's brief. Empty when there is neither. */
-  private decisionsBrief(projectId: string, taskId: string): string {
-    const answered = this.taskDecisions(projectId, taskId, 'resolved');
-    const open = this.taskDecisions(projectId, taskId, 'open');
+  private decisionsBrief(answered: InboxItem[], open: InboxItem[]): string {
     const sections: string[] = [];
     if (answered.length > 0) {
       const lines = answered.map((d) => {

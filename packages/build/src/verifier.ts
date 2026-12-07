@@ -53,13 +53,32 @@ export async function runVerificationSuite(input: {
   cwd: string;
   commands: string[];
   context: ContextEngine;
+  /** Aborting it kills the command that runs and runs no other; what it returns then is not a verdict. */
+  signal?: AbortSignal;
 }): Promise<VerificationResult[]> {
   const results: VerificationResult[] = [];
   for (const cmd of input.commands) {
-    const argv = splitCommandSafe(cmd);
+    if (input.signal?.aborted) break;
+    let argv: string[];
+    try {
+      argv = splitCommandSafe(cmd);
+    } catch (err) {
+      // A command that cannot be run safely fails its check, like one that fails: it is reported, not a crash.
+      results.push({
+        command: cmd,
+        kind: 'shell',
+        passed: false,
+        exitCode: 1,
+        summary: `Not run: ${(err as Error).message}`,
+        durationMs: 0,
+        ranAt: new Date().toISOString(),
+      });
+      continue;
+    }
     const [bin, ...args] = argv;
     // Project check commands are untrusted: never hand them GH_TOKEN / GITHUB_TOKEN / SSH_AUTH_SOCK.
-    const res = await execBin(bin!, args, { cwd: input.cwd, timeoutMs: 180_000, allowGitCredentials: false });
+    const res = await execBin(bin!, args, { cwd: input.cwd, timeoutMs: 180_000, allowGitCredentials: false, signal: input.signal });
+    if (input.signal?.aborted) break;
     const combined = `${res.stdout}${res.stderr ? `\n${res.stderr}` : ''}`.trim();
     const captured = input.context.vault.captureIfLarge({
       projectId: input.projectId,
@@ -161,12 +180,27 @@ async function readCapped(res: Response, maxBytes: number): Promise<string> {
   return Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8');
 }
 
-async function probeOnce(url: URL, timeoutMs: number): Promise<{ status: number; log: string }> {
+async function probeOnce(url: URL, timeoutMs: number, abort?: AbortSignal): Promise<{ status: number; log: string }> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   // redirect: 'manual' so a loopback server can never bounce us to an external host.
-  const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+  const res = await fetch(url, { redirect: 'manual', signal: abort ? AbortSignal.any([timeout, abort]) : timeout });
   const headers = [...res.headers].map(([k, v]) => `${k}: ${v}`).join('\n');
   const body = await readCapped(res, HTTP_MAX_BODY_BYTES);
   return { status: res.status, log: `HTTP ${res.status} ${res.statusText}\n${headers}\n\n${body}` };
+}
+
+/** Waits `ms`, or less when `signal` aborts. */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
 }
 
 export interface VerifyHttpInput {
@@ -180,6 +214,8 @@ export interface VerifyHttpInput {
   attempts?: number;
   retryDelayMs?: number;
   timeoutMs?: number;
+  /** Aborting it ends the probe and its retries, and skips the browser check; what it returns then is not a verdict. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -219,9 +255,10 @@ export async function verifyHttpEndpoint(input: VerifyHttpInput): Promise<Verifi
   const attempts = Math.min(Math.max(input.attempts ?? 3, 1), HTTP_MAX_ATTEMPTS);
   let last: { status: number; log: string } | { error: string } = { error: 'no attempt made' };
   for (let i = 0; i < attempts; i++) {
-    if (i > 0) await new Promise((r) => setTimeout(r, input.retryDelayMs ?? 500));
+    if (i > 0) await delay(input.retryDelayMs ?? 500, input.signal);
+    if (input.signal?.aborted) break;
     try {
-      last = await probeOnce(url, input.timeoutMs ?? HTTP_DEFAULT_TIMEOUT_MS);
+      last = await probeOnce(url, input.timeoutMs ?? HTTP_DEFAULT_TIMEOUT_MS, input.signal);
       if (last.status >= 200 && last.status < 300) break;
     } catch (err) {
       last = { error: (err as Error).message };
@@ -245,7 +282,7 @@ export async function verifyHttpEndpoint(input: VerifyHttpInput): Promise<Verifi
       ranAt: new Date().toISOString(),
     },
   ];
-  if (!httpOk || !input.browserCheck) return results;
+  if (!httpOk || !input.browserCheck || input.signal?.aborted) return results;
 
   const browserStart = Date.now();
   let browser: BrowserCheckResult;

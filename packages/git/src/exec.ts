@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 
 export interface ExecResult {
   code: number;
@@ -33,43 +33,98 @@ export function scrubbedEnv(extra?: Record<string, string>, opts: { allowGitCred
   return { ...env, ...extra };
 }
 
-/** Run an executable directly with NO shell interpolation (TigerStyle safety). */
+/**
+ * Run an executable directly with NO shell interpolation (TigerStyle safety). Never rejects: a command that cannot be
+ * started, times out, outputs more than `maxBuffer` or is aborted ends with a non-zero `code`.
+ */
 export function execBin(
   bin: string,
   args: string[],
   opts: {
     cwd?: string;
+    /** Default 60s; 0 is none. */
     timeoutMs?: number;
     env?: Record<string, string>;
     maxBuffer?: number;
     /** Pass SSH_AUTH_SOCK / GH_TOKEN / GITHUB_TOKEN through. Default false: only trusted git/gh calls opt in. */
     allowGitCredentials?: boolean;
+    /**
+     * Aborting it ends the command and what it started (SIGTERM, then SIGKILL): it runs in a process group of its own,
+     * so a grandchild (`npm test` → node) does not keep running, nor hold the output open and so its caller.
+     */
+    signal?: AbortSignal;
   } = {},
 ): Promise<ExecResult> {
   const start = Date.now();
+  const { signal } = opts;
+  if (signal?.aborted) return Promise.resolve({ code: 1, stdout: '', stderr: 'Aborted before it started', durationMs: 0 });
+  const maxBuffer = opts.maxBuffer ?? 10 * 1024 * 1024;
+  const group = signal !== undefined && process.platform !== 'win32';
   return new Promise((resolve) => {
-    execFile(
-      bin,
-      args,
-      {
+    let child: ChildProcess;
+    try {
+      child = spawn(bin, args, {
         cwd: opts.cwd,
-        timeout: opts.timeoutMs ?? 60_000,
-        maxBuffer: opts.maxBuffer ?? 10 * 1024 * 1024,
         env: scrubbedEnv(opts.env, { allowGitCredentials: opts.allowGitCredentials === true }),
-      },
-      (err, stdout, stderr) => {
-        const code = err && typeof (err as { code?: unknown }).code === 'number'
-          ? (err as { code: number }).code
-          : err
-            ? 1
-            : 0;
-        resolve({
-          code,
-          stdout: String(stdout ?? ''),
-          stderr: String(stderr ?? ''),
-          durationMs: Date.now() - start,
-        });
-      },
-    );
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: group,
+      });
+    } catch {
+      resolve({ code: 1, stdout: '', stderr: '', durationMs: Date.now() - start });
+      return;
+    }
+    const out: Buffer[] = [];
+    const errOut: Buffer[] = [];
+    let size = 0;
+    /** Ended by its timeout, its output limit or the signal: never a success, whatever it exits with. */
+    let stopped = false;
+    let settled = false;
+    let killTimer: NodeJS.Timeout | null = null;
+    const kill = (sig: NodeJS.Signals) => {
+      try {
+        if (group && child.pid !== undefined) process.kill(-child.pid, sig);
+        else child.kill(sig);
+      } catch {
+        // it has ended already
+      }
+    };
+    const stop = () => {
+      stopped = true;
+      kill('SIGTERM');
+      // One that ignores SIGTERM is killed outright: an ended command must not hold its caller.
+      killTimer ??= setTimeout(() => kill('SIGKILL'), 2_000);
+      killTimer.unref();
+    };
+    const collect = (into: Buffer[]) => (chunk: Buffer) => {
+      if (stopped) return;
+      const kept = chunk.subarray(0, maxBuffer - size);
+      into.push(kept);
+      size += kept.length;
+      if (kept.length < chunk.length) stop();
+    };
+    child.stdout!.on('data', collect(out));
+    child.stderr!.on('data', collect(errOut));
+    // 0: no time limit, as `execFile` has it.
+    const timeoutMs = opts.timeoutMs ?? 60_000;
+    const timer = timeoutMs > 0 ? setTimeout(stop, timeoutMs) : null;
+    signal?.addEventListener('abort', stop, { once: true });
+    const finish = (code: number) => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      if (killTimer !== null) clearTimeout(killTimer);
+      signal?.removeEventListener('abort', stop);
+      resolve({
+        code,
+        stdout: Buffer.concat(out).toString('utf8'),
+        stderr: Buffer.concat(errOut).toString('utf8'),
+        durationMs: Date.now() - start,
+      });
+    };
+    // Not started (ENOENT, EACCES…): `close` may not follow.
+    child.on('error', () => {
+      if (child.pid === undefined) finish(1);
+    });
+    child.on('close', (code) => finish(code === null || (stopped && code === 0) ? 1 : code));
   });
 }
