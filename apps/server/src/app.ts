@@ -542,6 +542,12 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
     return c.json({ initiative: studio.updateInitiativePlan(c.req.param('id'), patch, planRevision) });
   });
 
+  // Stops what the initiative's agents are answering or drafting; nothing of it is stored.
+  app.post('/api/initiatives/:id/cancel', (c) => {
+    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
+    return c.json(studio.cancelInitiativeTurn(c.req.param('id')));
+  });
+
   // Pipeline: each route is exactly one model call (Architecture: two only with secondOpinion: true).
   app.post('/api/initiatives/:id/scope', async (c) => {
     if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);

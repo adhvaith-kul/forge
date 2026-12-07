@@ -267,3 +267,16 @@ test('Store transactions: nested failure rolls back on its own, outer failure ro
   );
   assert.deepEqual(titles(), ['kept']);
 });
+
+test('HTTP API: cancelling an initiative or side chat with nothing running says so; unknown ones are 404', async (t) => {
+  const instance = createApp({ dbPath: ':memory:', demo: true });
+  t.after(() => instance.dispose());
+  const { app, store } = instance;
+  const initiative = store.listInitiatives(store.listProjects()[0]!.id)[0]!;
+  const post = (url: string) => app.request(url, { method: 'POST', headers: { host: 'localhost' } });
+  const idle = await post(`/api/initiatives/${initiative.id}/cancel`);
+  assert.equal(idle.status, 200);
+  assert.deepEqual(await idle.json(), { cancelled: false });
+  assert.equal((await post('/api/initiatives/nope/cancel')).status, 404);
+  assert.equal((await post('/api/side-chats/nope/cancel')).status, 404);
+});

@@ -222,6 +222,42 @@ test('one turn at a time: sending and deleting wait for it (409), and change not
   }
 });
 
+test('stopping a side chat reply stores no reply, ends the turn and frees the chat; other chats are not stopped', async () => {
+  const { store, studio, runtime, project, http, create, send, cleanup } = setup();
+  try {
+    const chat = await create();
+    const other = await create();
+    assert.deepEqual((await http('POST', `/api/side-chats/${chat.id}/cancel`)).json, { cancelled: false });
+    assert.equal((await http('POST', '/api/side-chats/nope/cancel')).status, 404);
+
+    const sent = send(chat.id, { text: 'one', clientId: 'client-0001' });
+    const otherSent = send(other.id, { text: 'two' });
+    const held = await runtime.call(0);
+    const heldOther = await runtime.call(1);
+    assert.equal(studio.listSideTurns(project.id).length, 2);
+    assert.deepEqual((await http('POST', `/api/side-chats/${chat.id}/cancel`)).json, { cancelled: true });
+    assert.equal(held.req.signal!.aborted, true);
+    assert.equal(heldOther.req.signal!.aborted, false);
+    held.go();
+    const result = (await sent).json;
+    assert.match(result.failed!.error, /TURN_CANCELLED/);
+    assert.equal(result.reply, null);
+    assert.deepEqual(store.sideChats.messages(chat.id).map((m) => m.authorKind), ['human'], 'the question stays, to be asked again');
+    heldOther.go();
+    assert.equal((await otherSent).json.failed, null);
+    assert.deepEqual(studio.listSideTurns(project.id), []);
+
+    // The chat is free, and the same question is answered afresh.
+    const again = send(chat.id, { text: 'one', clientId: 'client-0001' });
+    const next = await runtime.call(2);
+    assert.equal(next.req.signal!.aborted, false);
+    next.go();
+    assert.equal((await again).json.failed, null);
+  } finally {
+    await cleanup();
+  }
+});
+
 test('a failed reply keeps the question once; asking again gives the missing reply, and then the same one', async () => {
   const { store, runtime, create, send, cleanup } = setup();
   try {

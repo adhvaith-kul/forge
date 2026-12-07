@@ -4,6 +4,7 @@ import {
   CouplingStatusSchema,
   DeepenAnalysisSchema,
   InboxOptionSchema,
+  InvariantError,
   OpenQuestionSchema,
   PIPELINE_LIMITS,
   ScopeBriefSchema,
@@ -309,6 +310,11 @@ export class StudioService {
   private readonly answering = new Set<string>();
   private readonly turns: TurnsInFlight<Turn>;
   private readonly sideChats: SideChats;
+  /** What can stop the model calls in flight, by thread: an initiative's, or a side chat's. */
+  private readonly initiativeAborts = new Map<string, Set<AbortController>>();
+  private readonly sideChatAborts = new Map<string, Set<AbortController>>();
+  /** The signal of each turn at work, by turn id: the one its model call is given. */
+  private readonly turnSignals = new Map<string, AbortSignal>();
 
   constructor(deps: {
     store: Store;
@@ -332,7 +338,12 @@ export class StudioService {
     this.sideChats = new SideChats({
       store: this.store,
       hooks: this.hooks,
-      answer: (initiative, chat, question, turn, call) => this.answerSideChat(initiative, chat, question, turn, call),
+      answer: (initiative, chat, question, turn, call) => {
+        const stop = new AbortController();
+        return this.stoppable(this.sideChatAborts, chat.id, stop, () =>
+          this.signalled(turn, stop, () => this.answerSideChat(initiative, chat, question, turn, call)),
+        );
+      },
       prepare: (initiative, chat, role, text, attachments) => {
         const load = attachmentLoader(this.store);
         return this.prepareTurn(initiative, role, sideSession(chat.id, role), text, attachments.map(load));
@@ -370,7 +381,70 @@ export class StudioService {
 
   /** Runs one model call for an initiative as a turn (see `TurnsInFlight.run`). */
   private inTurn<T>(initiative: Initiative, authorId: string, kind: Turn['kind'], run: (turn: Turn) => Promise<T>): Promise<T> {
-    return this.turns.run(initiative.projectId, initiative.id, { initiativeId: initiative.id, authorId, kind }, run);
+    const stop = new AbortController();
+    return this.stoppable(this.initiativeAborts, initiative.id, stop, () =>
+      this.turns.run(initiative.projectId, initiative.id, { initiativeId: initiative.id, authorId, kind }, (turn) => this.signalled(turn, stop, run)),
+    );
+  }
+
+  /** Lets `stop` end the model calls of `work` until it is over. */
+  private async stoppable<T>(aborts: Map<string, Set<AbortController>>, threadId: string, stop: AbortController, work: () => Promise<T>): Promise<T> {
+    const stops = aborts.get(threadId) ?? new Set<AbortController>();
+    stops.add(stop);
+    aborts.set(threadId, stops);
+    try {
+      return await work();
+    } finally {
+      stops.delete(stop);
+      if (stops.size === 0 && aborts.get(threadId) === stops) aborts.delete(threadId);
+    }
+  }
+
+  /** Runs a turn's work with `stop` as the signal of its model calls. */
+  private async signalled<T>(turn: Turn, stop: AbortController, work: (turn: Turn) => Promise<T>): Promise<T> {
+    this.turnSignals.set(turn.turnId, stop.signal);
+    try {
+      return await work(turn);
+    } finally {
+      this.turnSignals.delete(turn.turnId);
+    }
+  }
+
+  private stopAll(aborts: Map<string, Set<AbortController>>, threadId: string): { cancelled: boolean } {
+    const running = [...(aborts.get(threadId) ?? [])].filter((stop) => !stop.signal.aborted);
+    for (const stop of running) stop.abort();
+    return { cancelled: running.length > 0 };
+  }
+
+  /**
+   * Stops what the initiative's agents are answering or drafting: nothing of a stopped call is stored, and the turn
+   * ends as any failed one. `cancelled` is false when nothing was running.
+   */
+  cancelInitiativeTurn(initiativeId: string): { cancelled: boolean } {
+    return this.stopAll(this.initiativeAborts, initiativeId);
+  }
+
+  /** Stops what the side chat's role is answering (see `cancelInitiativeTurn`). */
+  cancelSideChatTurn(sideChatId: string): { cancelled: boolean } {
+    return this.stopAll(this.sideChatAborts, sideChatId);
+  }
+
+  /**
+   * One model call of a turn. Stopped, the turn fails with `TURN_CANCELLED` whatever the runtime made of it: a text
+   * it had written so far is never kept.
+   */
+  private async callModel(turn: Turn, request: RuntimeTurnRequest): Promise<RuntimeTurnResult> {
+    const signal = this.turnSignals.get(turn.turnId);
+    const cancelled = () => new InvariantError('TURN_CANCELLED', 'Stopped before the reply was finished');
+    if (signal?.aborted) throw cancelled();
+    let result: RuntimeTurnResult;
+    try {
+      result = await this.runtime.runTurn({ ...request, signal });
+    } catch (err) {
+      throw signal?.aborted ? cancelled() : err;
+    }
+    if (signal?.aborted) throw cancelled();
+    return result;
   }
 
   /** Reports a turn's tool calls by name. */
@@ -457,6 +531,11 @@ export class StudioService {
     this.turns.take(project.id, initiative.id, taken);
     const replies: StudioMessage[] = [];
     let userMessage = earlier;
+    // One stop for the whole message: it ends the reply at work and the ones still to come.
+    const stop = new AbortController();
+    const stops = this.initiativeAborts.get(initiative.id) ?? new Set<AbortController>();
+    stops.add(stop);
+    this.initiativeAborts.set(initiative.id, stops);
     try {
       // Each recipient's model, as checked here, is the one its reply uses.
       const calls = new Map<StudioRole, RoleCall>();
@@ -474,9 +553,14 @@ export class StudioService {
           continue;
         }
         try {
+          assert(!stop.signal.aborted, 'TURN_CANCELLED', 'Stopped before the reply was started');
           const start = { initiativeId: initiative.id, authorId, kind: 'chat' as const };
           const call = calls.get(role)!;
-          replies.push(await this.turns.answer(initiative.id, start, (turn) => this.runSpecialistTurn(project.id, initiative, role, turn, question, call)));
+          replies.push(
+            await this.turns.answer(initiative.id, start, (turn) =>
+              this.signalled(turn, stop, () => this.runSpecialistTurn(project.id, initiative, role, turn, question, call)),
+            ),
+          );
         } catch (err) {
           return { userMessage: question, replies, failed: { authorId, error: err instanceof Error ? err.message : String(err) } };
         }
@@ -486,6 +570,8 @@ export class StudioService {
       }
       return { userMessage: question, replies, failed: null };
     } finally {
+      stops.delete(stop);
+      if (stops.size === 0 && this.initiativeAborts.get(initiative.id) === stops) this.initiativeAborts.delete(initiative.id);
       if (userMessage) this.answering.delete(userMessage.id);
       this.turns.release(initiative.id, taken);
     }
@@ -619,6 +705,8 @@ export class StudioService {
     project: Project;
     initiative: Initiative;
     role: StudioRole;
+    /** The turn the call belongs to: what stops it. */
+    turn: Turn;
     session: SessionScope;
     /** The model, as `prepareTurn` resolved it. */
     call: RoleCall;
@@ -677,7 +765,7 @@ export class StudioService {
     const mcp = tier === 'managed_cli' ? input.openMcp?.() : undefined;
     let result: RuntimeTurnResult;
     try {
-      result = await this.runtime.runTurn({
+      result = await this.callModel(input.turn, {
         provider,
         model,
         systemPrompt,
@@ -749,6 +837,7 @@ export class StudioService {
       project,
       initiative,
       role,
+      turn,
       session: threadSession(initiative.id, role),
       call,
       prompt: { threads: [carried.messages.slice(-MAX_HISTORY_MESSAGES)], question, omitted: beyond(carried.messages, MAX_HISTORY_MESSAGES) },
@@ -844,6 +933,7 @@ export class StudioService {
       project,
       initiative,
       role,
+      turn,
       session: sideSession(chat.id, role),
       call,
       prompt: {
@@ -933,7 +1023,7 @@ export class StudioService {
       session = this.store.getSession(session.id)!;
     }
 
-    const result = await this.runtime.runTurn({
+    const result = await this.callModel(input.turn, {
       provider: input.provider,
       model: input.model,
       systemPrompt: input.systemPrompt,
@@ -1673,7 +1763,7 @@ export class StudioService {
       .filter(Boolean)
       .join('\n\n');
 
-    const result = await this.runtime.runTurn({
+    const result = await this.callModel(turn, {
       provider: challenger.provider,
       model: challenger.model,
       systemPrompt: AXIOMATIC_CHALLENGE_PROMPT,

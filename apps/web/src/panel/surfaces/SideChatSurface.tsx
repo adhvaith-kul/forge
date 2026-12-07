@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Square } from 'lucide-react';
 import type { SideChat } from '#shared';
 import { api } from '../../api.ts';
 import { PROVIDER_FAMILY } from '../../components/BrandIcons.tsx';
@@ -6,7 +7,8 @@ import { announceNew } from '../../components/chat/announce.ts';
 import { AttachmentDropZone } from '../../components/chat/AttachmentDropZone.tsx';
 import { ChatThread, ThreadFailure } from '../../components/chat/ChatThread.tsx';
 import { MessageBox } from '../../components/chat/MessageBox.tsx';
-import { ErrorNotice } from '../../components/views/common.tsx';
+import { ErrorNotice, useGuarded } from '../../components/views/common.tsx';
+import { Button } from '../../components/ui/index.ts';
 import { sideLiveStore, useLive } from '../../live.ts';
 import { outgoing } from '../../shell/outgoing.ts';
 import { applySideChat } from '../../shell/sideChatRecords.ts';
@@ -25,6 +27,7 @@ export default function SideChatSurface({ chat, ctx }: { chat: SideChat; ctx: Pa
   const [loadError, setLoadError] = useState<string | null>(null);
   const [focusSeq, setFocusSeq] = useState(0);
   const busy = request !== null || turns.length > 0;
+  const stopping = useGuarded();
   /** Who answers: as asked while the first question is on its way, then as the chat says. */
   const role = request?.message?.targets[0] ?? chat.role;
   /** The first question decided who answers. */
@@ -109,6 +112,15 @@ export default function SideChatSurface({ chat, ctx }: { chat: SideChat; ctx: Pa
             onRetry={(message) => send(id, message, true)}
             onDismiss={() => sideRequests.dismiss(id)}
           />
+          <ErrorNotice className="mb-2" message={stopping.error} onDismiss={() => stopping.setError(null)} />
+          {turns.length > 0 && (
+            <div className="mb-2 flex justify-end">
+              <Button size="sm" disabled={stopping.busy} onClick={() => void stopping.run(() => api.cancelSideChatTurn(id))}>
+                <Square className="fill-current" aria-hidden />
+                {stopping.busy ? 'Stopping…' : 'Stop'}
+              </Button>
+            </div>
+          )}
           <MessageBox
             key={id}
             threadId={id}
