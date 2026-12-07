@@ -163,6 +163,11 @@ export const ProjectSettingsSchema = z.object({
   })).default({}),
   /** How to run the app from a task's worktree; null = app preview is off. */
   preview: PreviewSettingsSchema.nullable().default(null),
+  /**
+   * Run once in each new task worktree before its worker starts (e.g. `npm ci`). Plain executable + arguments, no
+   * shell; '' = none.
+   */
+  setupCommand: z.string().max(500).default(''),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
@@ -392,6 +397,38 @@ export const TaskStatusSchema = z.enum([
 ]);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
+/** Where a reviewer should look hard at one stop of the walkthrough, and why. */
+export const DiffmapAttentionSchema = z.object({
+  kind: z.enum(['tradeoff', 'contract', 'product', 'risk', 'accessibility']),
+  note: z.string(),
+});
+export type DiffmapAttention = z.infer<typeof DiffmapAttentionSchema>;
+
+/** Lines `start..end` of one side of a changed file's diff (`new`: after the change, `old`: before it). */
+export const DiffmapExcerptSchema = z.object({
+  path: z.string(),
+  side: z.enum(['new', 'old']),
+  start: z.number().int().positive(),
+  end: z.number().int().positive(),
+  caption: z.string().optional(),
+});
+export type DiffmapExcerpt = z.infer<typeof DiffmapExcerptSchema>;
+
+/** Bounds of a stored walkthrough; what a model returns beyond them is cut by `normalizeDiffmap`. */
+export const DIFFMAP_LIMITS = {
+  maxNodes: 24,
+  maxExcerptsPerNode: 6,
+  maxExcerptLines: 40,
+  maxQuestionsPerNode: 5,
+  maxQuestionChars: 400,
+  maxNoteChars: 800,
+  maxCaptionChars: 300,
+} as const;
+
+/**
+ * One stop of the reading tour. `attention`, `excerpts` and `questions` came later: a walkthrough stored without
+ * them reads as having none.
+ */
 export const DiffmapNodeSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -403,6 +440,9 @@ export const DiffmapNodeSchema = z.object({
     endLine: z.number().int().positive().optional(),
     reason: z.string(),
   })),
+  attention: DiffmapAttentionSchema.nullable().optional(),
+  excerpts: z.array(DiffmapExcerptSchema).optional(),
+  questions: z.array(z.string()).optional(),
 });
 
 export const DiffmapSchema = z.object({
@@ -410,8 +450,11 @@ export const DiffmapSchema = z.object({
   goals: z.array(z.string()),
   nonGoals: z.array(z.string()),
   mermaidDiagram: z.string(),
+  /** In reading order: the core intent and risky or contract changes first, mechanical ones last. */
   nodes: z.array(DiffmapNodeSchema),
   generatedAt: z.string(),
+  /** The commit the walkthrough was written for; it is stale once the task's head moves on. Null/absent: unknown. */
+  headSha: z.string().nullable().optional(),
 });
 export type Diffmap = z.infer<typeof DiffmapSchema>;
 

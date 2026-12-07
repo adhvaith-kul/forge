@@ -33,6 +33,7 @@ import {
   commitWorktreeChanges,
   createTaskWorktree,
   detectFileOverlaps,
+  execBin,
   getMergeBase,
   inspectRepo,
   pushBranch,
@@ -44,11 +45,12 @@ import {
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
 import { readPair } from './commit-diffs.ts';
+import { dropMalformedTourFields, normalizeDiffmap } from './diffmap-normalize.ts';
 import { TaskMerger, type MergeLimits, type MergeOptions, type MergePoint } from './merger.ts';
 import type { PreviewManager } from './preview.ts';
 import { DIFFMAP_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT, reviewerSystemPrompt } from './prompts.ts';
 import { RunLog } from './run-log.ts';
-import { runVerificationSuite, verifyHttpEndpoint, type BrowserCheck } from './verifier.ts';
+import { runVerificationSuite, splitCommandSafe, verifyHttpEndpoint, type BrowserCheck } from './verifier.ts';
 import { createWorkspaceTools } from './workspace-tools.ts';
 
 function extractJsonObject(raw: string): unknown {
@@ -72,6 +74,8 @@ const NOT_STARTED = 'The worker did not start; the feedback was not delivered';
 const DEFAULT_MEMORY_DOC = '# Project Memory & Conventions\n';
 const CANCELLED = 'Cancelled by user';
 const NO_CHANGES = 'Worker completed without making any file changes';
+/** How long a project's worktree setup command (e.g. `npm ci`) may run. */
+const WORKTREE_SETUP_TIMEOUT_MS = 180_000;
 
 /** What a turn's usage adds to its obs record: where its figures came from, and the agent's own context figures. */
 function usageMeta(usage: RuntimeTurnResult['usage']): Record<string, unknown> {
@@ -672,6 +676,25 @@ export class BuildOrchestrator {
         worktreePath = wt.worktreePath;
         baseSha = wt.baseSha;
         startSha = wt.headSha;
+        // A new worktree is the task's only once its setup command succeeded: until then the task records none, so
+        // the next run creates (continues) it again and runs the setup again; a worker never starts in a half-set-up one.
+        const setupFailure = await this.runWorktreeSetup(project, task, wt.worktreePath, runLog, signal);
+        checkpoint();
+        if (setupFailure !== null) {
+          this.supersedeOpenTaskItems(project.id, task.id, 'Superseded by a new build run');
+          task = this.store.updateTask(task.id, { status: 'blocked', branch: null, worktreePath: null, blockedReason: setupFailure.slice(0, 2_000) })!;
+          runLog.write({ kind: 'failed', level: 'error', text: task.blockedReason!, data: { phase: phase.current } });
+          this.raiseBlocker(project.id, task, runLog, {
+            title: `Worktree setup failed for "${task.title}"`,
+            body: [
+              setupFailure,
+              '',
+              `The worker was not started. The worktree is left at \`${wt.worktreePath}\` for inspection; retrying runs the setup command in it again.`,
+            ].join('\n'),
+          });
+          this.hooks.onTaskUpdated?.(project.id, task.id);
+          return task;
+        }
       }
     }
 
@@ -1029,7 +1052,7 @@ export class BuildOrchestrator {
 
     const reviewCwd = worktreePath ?? project.repoPath;
     log('Generating Visual Diffmap walkthrough...');
-    const diffmap = await this.generateDiffmap(project.id, task, changedFiles, unifiedDiff, workerRes.text, reviewCwd, signal);
+    const diffmap = await this.generateDiffmap(project.id, task, changedFiles, unifiedDiff, workerRes.text, reviewCwd, signal, diff, headSha);
     checkpoint();
     runLog.write({ kind: 'diffmap', text: diffmap.summary, data: { nodes: diffmap.nodes.length } });
 
@@ -1332,6 +1355,51 @@ export class BuildOrchestrator {
     return { worktreePath: real, baseSha, headSha: head };
   }
 
+  /**
+   * The project's worktree setup command (e.g. `npm ci`), run in a new task worktree: without a shell or git
+   * credentials, bounded in time, its output vaulted when large and its outcome in the run log. Null when it passed or
+   * there is none; otherwise why it failed. An aborted run ends it; what it returns then is not a verdict.
+   */
+  private async runWorktreeSetup(project: Project, task: Task, cwd: string, runLog: RunLog, signal: AbortSignal): Promise<string | null> {
+    const command = project.settings.setupCommand.trim();
+    if (command === '') return null;
+    let argv: string[];
+    try {
+      argv = splitCommandSafe(command);
+    } catch (err) {
+      const reason = `Worktree setup failed: ${(err as Error).message}`;
+      runLog.write({
+        kind: 'verification',
+        level: 'error',
+        text: `${command}: Not run: ${(err as Error).message}`,
+        data: { command, checkKind: 'shell', passed: false, skipped: false, exitCode: 1, vaultHandle: null, durationMs: 0 },
+      });
+      return reason;
+    }
+    runLog.log(`Running worktree setup: ${command}`);
+    const [bin, ...args] = argv;
+    const res = await execBin(bin!, args, { cwd, timeoutMs: WORKTREE_SETUP_TIMEOUT_MS, allowGitCredentials: false, signal });
+    if (signal.aborted) return null;
+    const combined = `${res.stdout}${res.stderr ? `\n${res.stderr}` : ''}`.trim();
+    const captured = this.context.vault.captureIfLarge({
+      projectId: project.id,
+      sessionId: null,
+      sourceTool: 'worktree_setup',
+      label: `${command} (${task.title})`,
+      rawContent: combined || '(no output)',
+      inlineLimit: 1200,
+    });
+    const passed = res.code === 0;
+    const summary = passed ? `Passed (${res.durationMs}ms)` : `Failed (exit ${res.code}): ${captured.inlineText.slice(0, 300)}`;
+    runLog.write({
+      kind: 'verification',
+      level: passed ? 'info' : 'error',
+      text: `Worktree setup \`${command}\`: ${summary}`,
+      data: { command, checkKind: 'shell', passed, skipped: false, exitCode: res.code, vaultHandle: captured.handle ?? null, durationMs: res.durationMs },
+    });
+    return passed ? null : `Worktree setup failed: \`${command}\` ${summary}`;
+  }
+
   /** Close stale sign-offs/blockers for a task whose state just moved on (new run or merge). */
   private supersedeOpenTaskItems(projectId: string, taskId: string, note: string, exceptInboxId?: string): void {
     const stale = this.store
@@ -1351,6 +1419,8 @@ export class BuildOrchestrator {
     workerSummary: string,
     cwd: string,
     signal: AbortSignal,
+    diff: CommitDiff,
+    headSha: string | null,
   ): Promise<Diffmap> {
     const cfg = this.resolveRole(projectId, 'orchestrator');
     const diffSnippet = unifiedDiff.slice(0, 12_000) || '(diff empty or demo run)';
@@ -1378,10 +1448,11 @@ export class BuildOrchestrator {
     });
 
     const parsed = DiffmapSchema.parse({
-      ...(extractJsonObject(res.text) as Record<string, unknown>),
+      ...(dropMalformedTourFields(extractJsonObject(res.text)) as Record<string, unknown>),
       generatedAt: new Date().toISOString(),
     });
-    return parsed;
+    // Excerpts are checked against the diff the walkthrough is of: a line range the diff does not show is dropped.
+    return normalizeDiffmap(parsed, diff, headSha);
   }
 
   private async runCrossModelReview(
