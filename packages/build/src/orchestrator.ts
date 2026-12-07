@@ -628,11 +628,10 @@ export class BuildOrchestrator {
       session = this.store.getSession(session.id)!;
       this.hooks.onContextUpdated?.(project.id, session.id);
     }
-    // Resume a Tier 2 CLI session when one exists; otherwise feed the epoch's compiled working context.
+    // Resume a Tier 2 CLI session when one exists; also build the epoch's compiled working context so an ACP
+    // resume fallback (`session/new`) still receives prior context without duplicating it on a successful resume.
     const resumeExternal = workerTier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
-    const priorContext = resumeExternal
-      ? null
-      : this.context.buildEpochContext(session.id, { excludeCategories: ['system', 'task'] });
+    const priorContext = this.context.buildEpochContext(session.id, { excludeCategories: ['system', 'task'] });
 
     // 1. Prepare isolated git worktree when repoPath is a real git repository (reused on retry/rework)
     const repoInfo = await inspectRepo(project.repoPath);
@@ -768,6 +767,7 @@ export class BuildOrchestrator {
         model: workerCfg.model,
         systemPrompt: WORKER_SYSTEM_PROMPT,
         messages: [{ role: 'user', content: prompt }],
+        resumeMessages: resumeExternal ? [{ role: 'user', content: brief }] : undefined,
         cwd: workCwd,
         // Workers edit their isolated worktree; every other role is read-only.
         permissionPolicy: 'workspace_write',
@@ -793,6 +793,10 @@ export class BuildOrchestrator {
       checkpoint();
       onActivity(); // a completed turn has read its feedback
     } catch (err) {
+      if (signal.aborted && session.externalSessionId !== null) {
+        // An aborted CLI turn may have half-persisted state; force a fresh session on the next run.
+        this.store.updateSession(session.id, { externalSessionId: null });
+      }
       if (awaitingActivity) {
         awaitingActivity = false;
         active.commentsTaken = false;

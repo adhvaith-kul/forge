@@ -747,8 +747,9 @@ export class StudioService {
     const session = this.ensureRoleSession(project, input.session, call);
     // Tier 2: resume the CLI's own session if we have one (cleared by every handoff rotation).
     const resumeExternal = input.resumePrompt && tier === 'managed_cli' && session.externalSessionId ? session.externalSessionId : undefined;
-    // Otherwise feed the epoch's compiled handoff brief + working/pruned items (conversation comes from history).
-    const { systemPrompt, memoryDoc } = this.roleSystemPrompt(initiative, role, resumeExternal ? '' : this.carriedOver(session.id));
+    // Always assemble carried-over working context into systemPrompt: ACP skips systemPrompt when session/resume succeeds,
+    // and uses it when falling back to session/new (e.g. if the CLI rejected a stale externalSessionId).
+    const { systemPrompt, memoryDoc } = this.roleSystemPrompt(initiative, role, this.carriedOver(session.id));
     const budget = promptBudget(call.window, systemPrompt);
     const { modelInput } = call;
     // Each attachment of the question is read at most once, for the fresh and the resumed prompt alike.
