@@ -1,8 +1,9 @@
 import { Cpu } from 'lucide-react';
-import type { InboxItem, Project, Task } from '#shared';
+import type { InboxItem, Project, ProviderStatus, Task } from '#shared';
 import { PanelLayout, PanelToggle, SidePanel } from '../panel/SidePanel.tsx';
 import type { PanelHost } from '../../panel/types.ts';
 import { PrPage } from '../pr/PrPage.tsx';
+import { BUILD_ROLES, ProviderStatusBanner } from '../providers/ProviderStatusBanner.tsx';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
 import { EmptyState } from '../ui/index.ts';
 
@@ -15,6 +16,8 @@ export function BuildView({
   panel,
   onRunTask,
   onRefresh,
+  providers,
+  onOpenSettings,
 }: {
   project: Project;
   tasks: Task[];
@@ -26,6 +29,8 @@ export function BuildView({
   panel: PanelHost | null;
   onRunTask: (taskId: string) => void;
   onRefresh: () => void;
+  providers: ProviderStatus[];
+  onOpenSettings: () => void;
 }) {
   const task = tasks.find((t) => t.id === selectedId) ?? null;
   return (
@@ -34,6 +39,7 @@ export function BuildView({
       panel={task && panel && <SidePanel key={panel.handle.subject.key} host={panel} project={project} onRefresh={onRefresh} />}
     >
       <ViewHeader breadcrumb={[project.name, task?.title ?? 'Build']} />
+      <ProviderStatusBanner project={project} providers={providers} roleIds={BUILD_ROLES} onOpenSettings={onOpenSettings} />
       <section aria-label="Task detail" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {task && panel ? (
           <PrPage

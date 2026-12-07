@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Check, CircleAlert, GitBranch, RefreshCw } from 'lucide-react';
 import type { Project, ProjectObservabilitySummary, ProviderStatus } from '#shared';
 import { api, type LiveStatus } from '../../api.ts';
+import { notificationPermission, playChime, requestNotificationPermission, showTestNotification, unlockAudio, type NotificationPermissionState } from '../../shell/notifications.ts';
+import { notificationMode, type NotificationMode } from '../../shell/prefs.ts';
 import { notifyProjectDeleted } from '../../shell/projectDeleted.ts';
 import { BaseBranchSettings } from '../BaseBranchSettings.tsx';
 import { ApiProviderList, ProviderCards } from '../providers/ProviderCards.tsx';
@@ -10,7 +12,7 @@ import { PreviewSettings } from '../PreviewSettings.tsx';
 import { RoleSettings } from '../RoleSettings.tsx';
 import { Modal, ModalFooter } from '../Modal.tsx';
 import { ViewHeader } from '../shell/ViewHeader.tsx';
-import { Badge, Button, Input, SettingsSection, cn } from '../ui/index.ts';
+import { Badge, Button, Input, Select, SettingsSection, cn } from '../ui/index.ts';
 import { ErrorNotice, useGuarded } from './common.tsx';
 
 const API_KEY_FIELDS: Array<{ id: string; label: string }> = [
@@ -106,6 +108,8 @@ export function SettingsView({
           {project && <BaseBranchSettings key={`base:${project.id}`} project={project} onRefresh={onRefresh} />}
           {project && <PreviewSettings key={`preview:${project.id}`} project={project} onRefresh={onRefresh} />}
 
+          <NotificationSettings />
+
           <SettingsSection
             title="Subscriptions"
             description={`Preferred: the vendors’ official CLIs, signed in with your own plan. ${readyCount} of ${subscriptions.length} ready.`}
@@ -170,6 +174,92 @@ export function SettingsView({
         </div>
       </div>
     </div>
+  );
+}
+
+const NOTIFICATION_OPTIONS: Array<{ value: NotificationMode; label: string }> = [
+  { value: 'off', label: 'Off' },
+  { value: 'notify', label: 'Notifications' },
+  { value: 'sound', label: 'Sound' },
+  { value: 'both', label: 'Notifications + Sound' },
+];
+
+/**
+ * How a new Decision, Sign-off or Blocker reaches the owner outside the page. The browser's permission is asked for
+ * only when the owner clicks "Enable browser notifications".
+ */
+function NotificationSettings() {
+  const mode = useSyncExternalStore(notificationMode.subscribe, notificationMode.get);
+  const [permission, setPermission] = useState<NotificationPermissionState>(notificationPermission);
+  const [tested, setTested] = useState<string | null>(null);
+  const wantsNotice = mode === 'notify' || mode === 'both';
+  const wantsSound = mode === 'sound' || mode === 'both';
+
+  function pick(next: NotificationMode) {
+    notificationMode.set(next);
+    setTested(null);
+    // A click is what lets the browser play a chime later while the tab is in the background.
+    if (next === 'sound' || next === 'both') void unlockAudio();
+  }
+
+  async function enable() {
+    setPermission(await requestNotificationPermission());
+  }
+
+  async function test() {
+    const outcome = wantsNotice ? showTestNotification() : null;
+    if (wantsSound) {
+      await unlockAudio();
+      playChime();
+    }
+    setTested(
+      outcome === 'shown'
+        ? 'Test notification sent.'
+        : outcome === 'blocked'
+          ? 'The browser blocked it. Enable browser notifications first.'
+          : outcome === 'unsupported'
+            ? 'This browser does not support notifications.'
+            : wantsSound
+              ? 'Played the chime.'
+              : 'Nothing to test while notifications are off.',
+    );
+  }
+
+  return (
+    <SettingsSection
+      title="Notifications"
+      description="Tell me when a Decision, Sign-off or Blocker opens in the Inbox. Only those three ever notify, and only while this page is in the background."
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <Select
+          aria-label="Notification mode"
+          className="w-[220px]"
+          value={mode}
+          onValueChange={pick}
+          options={NOTIFICATION_OPTIONS}
+        />
+        {permission === 'granted' ? (
+          <Badge tone="approved">Browser notifications enabled</Badge>
+        ) : permission === 'default' ? (
+          <Button onClick={() => void enable()}>Enable browser notifications</Button>
+        ) : permission === 'denied' ? (
+          <Badge tone="draft">Blocked in your browser’s site settings</Badge>
+        ) : (
+          <Badge tone="draft">Not supported in this browser</Badge>
+        )}
+        <Button variant="ghost" onClick={() => void test()} disabled={mode === 'off'}>
+          Test notification
+        </Button>
+      </div>
+      {wantsNotice && permission === 'default' && (
+        <p className="mt-2 text-[11px] text-[var(--ink-3)]">Notifications stay silent until you enable them for this site.</p>
+      )}
+      {tested && (
+        <p role="status" className="mt-2 text-[11px] text-[var(--ink-3)]">
+          {tested}
+        </p>
+      )}
+    </SettingsSection>
   );
 }
 

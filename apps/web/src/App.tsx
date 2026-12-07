@@ -4,6 +4,8 @@ import { api } from './api.ts';
 import { NewDocModal, NewMockupModal } from './components/BlueprintForms.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { NewProjectModal } from './components/NewProjectModal.tsx';
+import { NotificationCoordinator } from './components/NotificationCoordinator.tsx';
+import { OnboardingGate } from './components/providers/OnboardingGate.tsx';
 import { Sidebar } from './components/shell/Sidebar.tsx';
 import { BlueprintList, BuildList, ContextList, InboxList, StudioList } from './components/shell/SpaceList.tsx';
 import { hidePanel, panelHasContent } from './components/panel/SidePanel.tsx';
@@ -410,6 +412,12 @@ export function App() {
   return (
     <TooltipProvider>
       <ShellChromeContext.Provider value={chrome}>
+        <NotificationCoordinator
+          projectId={scoped ? projectId : null}
+          items={inbox}
+          onOpenItem={(item) => select('inbox', item.id)}
+        />
+        <OnboardingGate projects={projects} providers={providers} live={live} onRefresh={refreshAll} onCreateProject={openNewProject} />
         <div className="flex h-full bg-[var(--canvas)] text-[var(--ink)]">
           {sidebarOpen && (
             <div ref={desktopSidebarRef} className="hidden h-full md:flex">
@@ -472,6 +480,8 @@ export function App() {
                 onNewInitiative={() => initiativeForm.show(project.id)}
                 onRefresh={refreshAll}
                 onGoToPlan={() => goSpace('plan')}
+                providers={providers}
+                onOpenSettings={() => goSpace('settings')}
               />
             ) : space === 'plan' ? (
               <PlanView
@@ -494,6 +504,8 @@ export function App() {
                 panel={panelHost}
                 onRunTask={(id) => void runTask(id)}
                 onRefresh={refreshAll}
+                providers={providers}
+                onOpenSettings={() => goSpace('settings')}
               />
             ) : space === 'context' ? (
               <ContextView project={project} sessions={sessions} selectedId={resolved('context')} onRefresh={refreshAll} />
