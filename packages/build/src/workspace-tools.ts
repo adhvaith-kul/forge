@@ -142,8 +142,11 @@ class BoundedText {
  * started cannot outlive the limit; when the command ends on its own, anything it left running in its group is killed
  * too. `timedOut` says whether the limit ended it.
  */
-export function runWorkerCommand(bin: string, args: string[], opts: { cwd: string; timeoutMs: number }): Promise<WorkerCommandResult> {
+export function runWorkerCommand(bin: string, args: string[], opts: { cwd: string; timeoutMs: number; signal?: AbortSignal }): Promise<WorkerCommandResult> {
   const start = Date.now();
+  if (opts.signal?.aborted) {
+    return Promise.resolve({ code: null, signal: 'SIGTERM', timedOut: false, spawnError: 'aborted', stdout: '', stderr: '', durationMs: 0 });
+  }
   const posix = process.platform !== 'win32';
   return new Promise((resolve) => {
     const stdout = new BoundedText(WORKSPACE_LIMITS.MAX_COMMAND_BUFFER_BYTES);
@@ -170,9 +173,17 @@ export function runWorkerCommand(bin: string, args: string[], opts: { cwd: strin
         // the group is already gone
       }
     };
+    const onAbort = () => {
+      if (exit) return;
+      spawnError ??= 'aborted';
+      killGroup('SIGTERM');
+      timers.push(setTimeout(() => killGroup('SIGKILL'), WORKSPACE_LIMITS.COMMAND_KILL_GRACE_MS));
+    };
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
     const finish = () => {
       if (settled) return;
       settled = true;
+      opts.signal?.removeEventListener('abort', onAbort);
       for (const t of timers) clearTimeout(t);
       resolve({ code: exit?.code ?? null, signal: exit?.signal ?? null, timedOut, spawnError, stdout: stdout.text(), stderr: stderr.text(), durationMs: Date.now() - start });
     };
@@ -235,9 +246,11 @@ export function parseWorkerCommand(command: unknown): string[] {
  * Tier 1 (owned / pi-ai) Build Worker file tools, jailed strictly inside `fs.realpathSync(workCwd)`.
  * The jail root is resolved lazily so a missing workspace surfaces as a tool error, not a crash.
  */
-export function createWorkspaceTools(workCwd: string, opts: { commandTimeoutMs?: number } = {}): RuntimeToolSpec[] {
+export function createWorkspaceTools(workCwd: string, opts: { commandTimeoutMs?: number; signal?: AbortSignal } = {}): RuntimeToolSpec[] {
   const root = () => fs.realpathSync(workCwd);
   const commandTimeoutMs = opts.commandTimeoutMs ?? WORKSPACE_LIMITS.COMMAND_TIMEOUT_MS;
+  const { signal } = opts;
+  const assertNotAborted = () => assert(!signal?.aborted, 'WORKSPACE_ABORTED', 'Turn aborted');
 
   return [
     {
@@ -298,6 +311,7 @@ export function createWorkspaceTools(workCwd: string, opts: { commandTimeoutMs?:
         required: ['path', 'content'],
       },
       execute: (args) => {
+        assertNotAborted();
         assert(typeof args.content === 'string', 'WORKSPACE_BAD_CONTENT', '`content` must be a string');
         const bytes = Buffer.byteLength(args.content, 'utf8');
         assert(bytes <= WORKSPACE_LIMITS.MAX_WRITE_BYTES, 'WORKSPACE_WRITE_TOO_LARGE', `content is ${bytes} bytes (max ${WORKSPACE_LIMITS.MAX_WRITE_BYTES})`);
@@ -325,6 +339,7 @@ export function createWorkspaceTools(workCwd: string, opts: { commandTimeoutMs?:
         required: ['path', 'oldText', 'newText'],
       },
       execute: (args) => {
+        assertNotAborted();
         assert(typeof args.oldText === 'string' && args.oldText.length > 0, 'WORKSPACE_BAD_EDIT', '`oldText` must be a non-empty string');
         assert(typeof args.newText === 'string', 'WORKSPACE_BAD_EDIT', '`newText` must be a string');
         const realRoot = root();
@@ -365,10 +380,11 @@ export function createWorkspaceTools(workCwd: string, opts: { commandTimeoutMs?:
         'are refused. This is not an OS sandbox: a program it runs can still read and write what the user can.',
       parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
       execute: async (args) => {
+        assertNotAborted();
         const [bin, ...rest] = parseWorkerCommand(args.command);
         const realRoot = root();
         // No GH_TOKEN / GITHUB_TOKEN / SSH_AUTH_SOCK; CI=1 keeps test runners out of watch mode.
-        const res = await runWorkerCommand(bin!, rest, { cwd: realRoot, timeoutMs: commandTimeoutMs });
+        const res = await runWorkerCommand(bin!, rest, { cwd: realRoot, timeoutMs: commandTimeoutMs, signal });
         const output = `${res.stdout}${res.stderr ? `${res.stdout ? '\n' : ''}${res.stderr}` : ''}`.trim();
         const status = res.timedOut
           ? `timed out after ${commandTimeoutMs / 1000}s; its processes were killed`

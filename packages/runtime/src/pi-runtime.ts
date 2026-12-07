@@ -118,6 +118,7 @@ export class PiAiRuntime implements AgentRuntime {
     let finished = false;
 
     for (let round = 0; round < maxRounds; round++) {
+      if (req.signal?.aborted) throw new Error('aborted');
       const ctx: Context = {
         systemPrompt: req.systemPrompt,
         messages,
@@ -165,6 +166,7 @@ export class PiAiRuntime implements AgentRuntime {
       }
 
       for (const call of calls) {
+        if (req.signal?.aborted) throw new Error('aborted');
         const handler = toolsByName.get(call.name);
         const args = (call.arguments ?? {}) as Record<string, unknown>;
         req.onToolEvent?.({ phase: 'start', name: call.name, args });
@@ -173,9 +175,11 @@ export class PiAiRuntime implements AgentRuntime {
         try {
           resultText = handler ? await handler.execute(args) : `Unknown tool: ${call.name}`;
         } catch (err) {
+          if (req.signal?.aborted) throw err;
           isError = true;
           resultText = `Tool error: ${(err as Error).message}`;
         }
+        if (req.signal?.aborted) throw new Error('aborted');
         req.onToolEvent?.({ phase: 'end', name: call.name, args, result: resultText });
         toolCalls.push({ name: call.name, args, result: resultText });
         messages.push({
@@ -199,7 +203,7 @@ export class PiAiRuntime implements AgentRuntime {
         ? { modelNote: `"${req.model}" is not in pi-ai's ${spec.piProvider} catalog; the turn ran on "${model.id}".` }
         : {}),
       tier: 'owned',
-      family: familyOfProvider(req.provider),
+      family: familyOfProvider(req.provider, model.id),
       usage,
       toolCalls,
       durationMs: Date.now() - start,

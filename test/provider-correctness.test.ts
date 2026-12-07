@@ -647,9 +647,43 @@ test('Demo mode: a simulated Build worker writes a deterministic note so the run
     // A turn without write_file (any non-worker role) writes nothing.
     const chat = await new FakeRuntime(undefined, false).runTurn({ provider: 'fake', model: '', systemPrompt: 's', messages: [{ role: 'user', content: 'hi' }] });
     assert.deepEqual(chat.toolCalls, []);
+
+    // An already-aborted demo turn never invokes write_file.
+    const aborted = new AbortController();
+    aborted.abort();
+    const calls: string[] = [];
+    await assert.rejects(
+      new FakeRuntime(undefined, false).runTurn({
+        provider: 'fake',
+        model: '',
+        systemPrompt: 'worker',
+        messages: [{ role: 'user', content: brief }],
+        signal: aborted.signal,
+        tools: [{ name: 'write_file', description: 'w', parameters: {}, execute: () => (calls.push('write_file'), 'ok') }],
+      }),
+      /aborted/,
+    );
+    assert.deepEqual(calls, []);
   } finally {
     if (prev === undefined) delete process.env.AL_DEMO;
     else process.env.AL_DEMO = prev;
     fs.rmSync(work, { recursive: true, force: true });
   }
+});
+
+test('OpenRouter familyOfProvider reflects underlying model family and ACP scrubs OSC + model ANSI escapes', async () => {
+  const { familyOfProvider } = await import('#runtime');
+  const { scrubAgentText, describeModelOutcome } = await import('#runtime/acp-runtime');
+  assert.equal(familyOfProvider('pi-openrouter', 'anthropic/claude-sonnet-4.6'), 'claude');
+  assert.equal(familyOfProvider('pi-openrouter', 'openai/gpt-5.5'), 'openai');
+  assert.equal(familyOfProvider('pi-openrouter', 'google/gemini-3.1-pro-preview'), 'gemini');
+  assert.equal(familyOfProvider('pi-openrouter', 'deepseek/deepseek-v3.2'), 'open');
+
+  assert.equal(scrubAgentText('\u001b]0;window title\u0007hello\u001b]8;;https://x\u001b\\ world'), 'hello world');
+  const note = describeModelOutcome(
+    'claude-opus-5-5',
+    { source: 'config', configId: 'model', current: '\u001b[31msonnet\u001b[0m', values: ['sonnet'] },
+    { want: 'claude-opus-5-5', outcome: 'refused', reason: 'nope' },
+  );
+  assert.ok(note && !note.includes('\u001b') && note.includes('"sonnet"'), note);
 });

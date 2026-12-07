@@ -113,11 +113,14 @@ export class FakeRuntime implements AgentRuntime {
       text = attached.length > 0 ? `${describeAttachments(attached)}\n\n${fakeChatReply()}` : fakeChatReply();
     }
 
+    if (req.signal?.aborted) throw new Error('aborted');
     const toolCalls = this.live ? await playLive(req, text) : [];
+    if (req.signal?.aborted) throw new Error('aborted');
     if (process.env.AL_DEMO === '1') {
       const note = await writeDemoWorkerNote(req, lastUser);
       if (note) toolCalls.push(note);
     }
+    if (req.signal?.aborted) throw new Error('aborted');
     if (!this.live) req.onTextDelta?.(text);
     const inputTokens = Math.max(50, Math.ceil(prompt.length / 4));
     const outputTokens = Math.max(20, Math.ceil(text.length / 4));
@@ -139,10 +142,12 @@ export class FakeRuntime implements AgentRuntime {
 async function playLive(req: RuntimeTurnRequest, text: string): Promise<RuntimeTurnResult['toolCalls']> {
   const toolCalls: RuntimeTurnResult['toolCalls'] = [];
   for (const { name, args } of LIVE_CALLS) {
+    if (req.signal?.aborted) throw new Error('aborted');
     const tool = req.tools?.find((t) => t.name === name);
     if (!tool) continue;
     req.onToolEvent?.({ phase: 'start', name, args });
     await pause(LIVE_TOOL_MS);
+    if (req.signal?.aborted) throw new Error('aborted');
     const result = await tool.execute(args);
     req.onToolEvent?.({ phase: 'end', name, args, result });
     toolCalls.push({ name, args, result });

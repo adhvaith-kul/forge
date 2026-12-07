@@ -532,10 +532,14 @@ test('a PR whose CI failed is not merged, unless with an explicit override; CI t
     };
 
     const a = await prTask('tsk_ci_a');
-    github.status = { state: 'OPEN', ciStatus: 'failed', mergeable: 'MERGEABLE', headSha: null };
+    github.status = { state: 'OPEN', ciStatus: 'failed', mergeable: 'MERGEABLE', headSha: a.head };
     await assert.rejects(build.mergeTask(a.id, { headSha: a.head }), /CI_FAILED/);
     assert.deepEqual([store.getTask(a.id)!.status, store.getTask(a.id)!.ciStatus, store.getTask(a.id)!.mergeIntent], ['pr_open', 'failed', null]);
     assert.deepEqual(github.mergeCalls, []);
+
+    // Missing GitHub headSha on a committed PR is also refused so another revision's CI cannot slip through.
+    github.status = { state: 'OPEN', ciStatus: 'passed', mergeable: 'MERGEABLE', headSha: null };
+    await assert.rejects(build.mergeTask(a.id, { headSha: a.head }), /PR_HEAD_MISMATCH/);
 
     const reads = github.statusReads;
     assert.equal((await build.mergeTask(a.id, { headSha: a.head, override: true })).status, 'merged');
@@ -543,7 +547,7 @@ test('a PR whose CI failed is not merged, unless with an explicit override; CI t
     assert.deepEqual(github.mergeCalls, [a.head]);
 
     const b = await prTask('tsk_ci_b');
-    github.status = { state: 'OPEN', ciStatus: 'passed', mergeable: 'MERGEABLE', headSha: null };
+    github.status = { state: 'OPEN', ciStatus: 'passed', mergeable: 'MERGEABLE', headSha: b.head };
     const merged = await build.mergeTask(b.id, { headSha: b.head });
     assert.deepEqual([merged.status, merged.ciStatus], ['merged', 'passed']);
 
@@ -594,10 +598,11 @@ test('refreshPrStatus records CI only as the reviewed commit’s, and only the l
     store.updateTask(task.id, { headSha: 'c'.repeat(40), ciStatus: 'pending' });
     answers.shift()!(answer('passed', reviewed));
     assert.equal((await during).ciStatus, 'pending');
-    // GitHub not saying which head: recorded, as before.
+    // GitHub omitting headRefOid on a committed PR is refused so another commit's CI cannot be attributed here.
     const unsaid = build.refreshPrStatus(task.id);
     answers.shift()!(answer('passed', null));
-    assert.equal((await unsaid).ciStatus, 'passed');
+    await assert.rejects(unsaid, /PR_HEAD_MISMATCH/);
+    assert.equal(store.getTask(task.id)!.ciStatus, 'pending');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

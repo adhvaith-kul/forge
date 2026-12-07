@@ -352,9 +352,11 @@ export class TaskMerger {
     const status = await this.deps.github.getPullRequestStatus(cwd, prNumber);
     if (status.state === 'UNKNOWN') return;
     assert(
-      status.headSha === null || status.headSha.toLowerCase() === headSha.toLowerCase(),
+      status.headSha !== null && status.headSha.toLowerCase() === headSha.toLowerCase(),
       'PR_HEAD_MISMATCH',
-      `PR #${prNumber} head is ${short(status.headSha ?? '')} but the verified & reviewed commit is ${short(headSha)}; nothing was merged. Run the task again so new commits are verified and reviewed.`,
+      status.headSha === null
+        ? `GitHub did not report the head commit for PR #${prNumber}; its CI cannot be verified against reviewed commit ${short(headSha)}.`
+        : `PR #${prNumber} head is ${short(status.headSha)} but the verified & reviewed commit is ${short(headSha)}; nothing was merged. Run the task again so new commits are verified and reviewed.`,
     );
     const now = this.requireTask(task.id);
     if (status.ciStatus !== now.ciStatus && now.headSha?.toLowerCase() === headSha.toLowerCase()) {

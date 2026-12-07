@@ -158,6 +158,7 @@ export function buildTurnReceipt(result: RuntimeTurnResult, sessionId: string, n
   for (const { name } of result.toolCalls) {
     if (counts.has(name) || counts.size < MAX_RECEIPT_TOOLS) counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  const combinedNote = [note, result.modelNote].filter((s): s is string => Boolean(s && s.trim())).join(' · ');
   return {
     provider: result.provider,
     model: result.model,
@@ -170,7 +171,7 @@ export function buildTurnReceipt(result: RuntimeTurnResult, sessionId: string, n
     durationMs: Math.max(0, Math.round(result.durationMs)),
     toolsUsed: [...counts.keys()],
     toolCounts: Object.fromEntries(counts),
-    ...(note ? { note } : {}),
+    ...(combinedNote ? { note: combinedNote } : {}),
   };
 }
 
@@ -482,13 +483,14 @@ export class StudioService {
   private pickCrossFamilyChallenger(
     projectId: string,
     leadProvider: ProviderKind,
+    leadModel?: string,
   ): { provider: ProviderKind; model: string } {
-    const leadFamily = this.runtime.familyOf(leadProvider);
+    const leadFamily = this.runtime.familyOf(leadProvider, leadModel);
     const project = this.store.getProject(projectId);
     const roles = project?.settings.roles ?? {};
     for (const key of ['architect', 'reviewer', 'pm', 'designer']) {
       const cfg = roles[key];
-      if (cfg && this.runtime.familyOf(cfg.provider) !== leadFamily) {
+      if (cfg && this.runtime.familyOf(cfg.provider, cfg.model) !== leadFamily) {
         return cfg;
       }
     }
@@ -1454,7 +1456,7 @@ export class StudioService {
     turn: Turn,
   ): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
     const lead = this.resolveRole(project.id, 'architect');
-    const auditor = this.pickCrossFamilyChallenger(project.id, lead.provider);
+    const auditor = this.pickCrossFamilyChallenger(project.id, lead.provider, lead.model);
 
     const userContent = [
       `# Initiative: ${initiative.title}`,
@@ -1481,7 +1483,7 @@ export class StudioService {
     });
 
     // Never let a same-family or simulated audit pass itself off as cross-family.
-    const leadFamily = this.runtime.familyOf(lead.provider);
+    const leadFamily = this.runtime.familyOf(lead.provider, lead.model);
     const crossFamily = result.family !== leadFamily && result.family !== 'fake';
     const warnings = crossFamily
       ? []
@@ -1775,7 +1777,7 @@ export class StudioService {
 
   private async runChallengeTurn(initiative: Initiative, project: Project, turn: Turn): Promise<{ initiative: Initiative; report: ChallengeReport }> {
     const lead = this.resolveRole(project.id, 'pm');
-    const challenger = this.pickCrossFamilyChallenger(project.id, lead.provider);
+    const challenger = this.pickCrossFamilyChallenger(project.id, lead.provider, lead.model);
 
     const docs = this.store.listBlueprintDocs(project.id).filter((d) => d.initiativeId === initiative.id);
     const contextText = [
@@ -1799,7 +1801,7 @@ export class StudioService {
     });
 
     // Never let a same-family or simulated challenge pass itself off as a cross-family gate.
-    const leadFamily = this.runtime.familyOf(lead.provider);
+    const leadFamily = this.runtime.familyOf(lead.provider, lead.model);
     const crossFamily = result.family !== leadFamily && result.family !== 'fake';
     const warnings = crossFamily
       ? []

@@ -103,7 +103,7 @@ export interface ModelInput {
 export interface RuntimeRegistry {
   detectProviders(apiKeys?: Partial<Record<string, string>>): Promise<ProviderStatus[]>;
   tierOf(provider: ProviderKind): RuntimeTier;
-  familyOf(provider: ProviderKind): ModelFamily;
+  familyOf(provider: ProviderKind, model?: string): ModelFamily;
   runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult>;
   /** The context window of the model a call with this provider and model uses; null where it is not known before the call. */
   contextWindowOf?(provider: ProviderKind, model: string): number | null;
