@@ -40,16 +40,94 @@ export type ProviderKind = z.infer<typeof ProviderKindSchema>;
 export const ModelFamilySchema = z.enum(['claude', 'openai', 'gemini', 'open', 'fake']);
 export type ModelFamily = z.infer<typeof ModelFamilySchema>;
 
+/**
+ * Where a provider stands, in the order a user fixes it: `install` (its CLI is missing), `signIn` (installed but the
+ * CLI, or the missing API key, says nobody is signed in), `attention` (installed but something else is wrong: the CLI
+ * did not answer, or its ACP adapter cannot be started), `ready`.
+ */
+export type ProviderReadiness = 'ready' | 'install' | 'signIn' | 'attention';
+
+/** What the vendor's own CLI (or the key store, for API providers) reports. `unknown` is never read as signed in or out. */
+export type ProviderAuthStatus = 'authenticated' | 'unauthenticated' | 'unknown';
+
 export interface ProviderStatus {
   id: ProviderKind;
   label: string;
   tier: RuntimeTier;
   family: ModelFamily;
+  /** True exactly when `readiness === 'ready'`. */
   available: boolean;
   reason?: string;
   binaryPath?: string;
   defaultModel: string;
   models: string[];
+  /** The vendor CLI was found (API providers: always true). */
+  installed: boolean;
+  /** What `<cli> --version` printed (first line), when it answered. */
+  version?: string | null;
+  /** Account state; `label` is what the CLI reports to show (e.g. an email or "ChatGPT"), never a credential. */
+  auth?: { status: ProviderAuthStatus; label?: string | null };
+  readiness: ProviderReadiness;
+  setup?: ProviderSetupInfo;
+}
+
+/** What Settings can do for a provider, with the exact commands it would run. */
+export interface ProviderSetupInfo {
+  /** The vendor's official install command can be run from Settings (after the user confirms it). */
+  canInstall: boolean;
+  /** The vendor CLI's own sign-in can be driven from Settings. */
+  canAuthenticate: boolean;
+  /** The vendor CLI's own sign-out can be run from Settings. */
+  canLogout?: boolean;
+  /** The vendor's official CLI install command for this machine. */
+  installCommand?: string;
+  /** The pinned ACP adapter, `<package>@<version>`, when the provider runs through one. */
+  adapterPackage?: string;
+  /** The pinned adapter is installed under the app's tools folder. */
+  adapterInstalled?: boolean;
+  /** How the adapter starts now: its binary on PATH, the managed pinned install, or pinned `npx`; null: it cannot. */
+  adapterSource?: 'path' | 'managed' | 'npx' | null;
+  /** The command that installs the pinned adapter, when it can be installed from Settings. */
+  adapterInstallCommand?: string;
+}
+
+/** One step of a sign-in flow, as the user sees it. */
+export type ProviderAuthPhase = 'idle' | 'starting' | 'waiting' | 'verifying' | 'succeeded' | 'failed' | 'cancelled';
+
+/**
+ * What the user does next in a sign-in flow: open a vendor link (and paste back the code its page shows, when
+ * `acceptsCode`), enter a device code at a vendor link, or run a command in a terminal (no in-app flow).
+ * Every URL here is `https:` on the vendor's own sign-in host.
+ */
+export type ProviderAuthInteraction =
+  | { kind: 'browser'; url: string; acceptsCode: boolean; codeUrl?: string | null }
+  | { kind: 'deviceCode'; url: string; userCode: string }
+  | { kind: 'command'; command: string };
+
+export interface ProviderAuthState {
+  provider: ProviderKind;
+  /** Names the current flow; `respond` and `cancel` must name it. Null before the first flow. */
+  flowId: string | null;
+  phase: ProviderAuthPhase;
+  interaction: ProviderAuthInteraction | null;
+  /** A short, user-facing line about the phase. Never holds a pasted code or any CLI credential. */
+  message: string | null;
+  updatedAt: string;
+}
+
+export type ProviderInstallTarget = 'cli' | 'adapter';
+export type ProviderInstallPhase = 'idle' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+export interface ProviderInstallState {
+  provider: ProviderKind;
+  target: ProviderInstallTarget | null;
+  phase: ProviderInstallPhase;
+  /** The exact command that is (or was) run. */
+  command: string | null;
+  message: string | null;
+  /** The last lines the command printed (bounded, control sequences removed). */
+  outputTail: string;
+  updatedAt: string;
 }
 
 export interface AgentRoleConfig {
@@ -757,4 +835,8 @@ export type ServerEvent =
   | { type: 'inbox.updated'; projectId: string }
   | { type: 'context.updated'; projectId: string; sessionId: string; snapshot: ContextSnapshot }
   | { type: 'task.event'; projectId: string; taskId: string; event: TaskEvent }
-  | { type: 'preview.updated'; projectId: string; taskId: string; preview: PreviewInfo };
+  | { type: 'preview.updated'; projectId: string; taskId: string; preview: PreviewInfo }
+  // Provider events belong to no project (`projectId: ''`, which names none): sign-in, install and status are machine-wide.
+  | { type: 'provider.auth'; projectId: ''; provider: ProviderKind; state: ProviderAuthState }
+  | { type: 'provider.install'; projectId: ''; provider: ProviderKind; state: ProviderInstallState }
+  | { type: 'provider.updated'; projectId: ''; provider: ProviderKind };
