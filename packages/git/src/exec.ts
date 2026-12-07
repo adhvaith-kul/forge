@@ -139,23 +139,19 @@ export function execBin(
         // After SIGKILL, poll briefly until the group is reaped, bounded so we never hang.
         if (group && pid !== undefined && groupAlive()) {
           groupPoll ??= setInterval(maybeFinishAfterStop, 25);
-          groupPoll.unref();
           groupDeadline ??= setTimeout(() => {
             child.stdout?.destroy();
             child.stderr?.destroy();
             resolveNow(1);
           }, 1_000);
-          groupDeadline.unref();
         } else {
           maybeFinishAfterStop();
         }
       }, 2_000);
-      killTimer.unref();
       if (group && pid !== undefined) {
         groupPoll = setInterval(() => {
           if (closed && !groupAlive()) resolveNow(1);
         }, 25);
-        groupPoll.unref();
       }
     };
     const collect = (into: Buffer[]) => (chunk: Buffer) => {

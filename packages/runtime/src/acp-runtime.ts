@@ -181,7 +181,7 @@ export function redactPromptEcho(text: string, systemPrompt?: string): string {
 }
 
 // eslint-disable-next-line no-control-regex
-const ANSI_ESCAPES = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-9;?]*[A-Za-z]|[@-Z\\-_])/g;
+const ANSI_ESCAPES = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|[@-Z\\-_])/g;
 
 /** An agent's text as the UI may see it: ANSI escapes stripped, prompt echoes redacted. */
 export function scrubAgentText(text: string, systemPrompt?: string): string {
@@ -557,8 +557,8 @@ export class AcpRuntime implements AgentRuntime {
     return {
       text: outcome.text,
       provider: req.provider,
-      // What the agent reported it ran; when the agent reports no model, never present the requested id as confirmed.
-      model: outcome.activeModel ? scrubAgentText(outcome.activeModel).trim() : 'unconfirmed',
+      // What the agent reported it ran; when the agent reports no model (or only escapes), never present an unconfirmed or empty id.
+      model: (outcome.activeModel ? scrubAgentText(outcome.activeModel).trim() : '') || 'unconfirmed',
       ...(outcome.modelNote ? { modelNote: outcome.modelNote } : {}),
       tier: 'managed_cli',
       family: familyOfProvider(req.provider),
