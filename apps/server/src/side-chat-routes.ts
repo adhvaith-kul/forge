@@ -36,6 +36,11 @@ export function mountSideChatRoutes(
     return c.json({ ok: true });
   });
 
+  app.post('/api/side-chats/:id/cancel', (c) => {
+    if (!store.sideChats.get(c.req.param('id'))) return c.json(notFound, 404);
+    return c.json(studio.cancelSideChatTurn(c.req.param('id')));
+  });
+
   app.get('/api/side-chats/:id/messages', (c) => {
     const sideChat = store.sideChats.get(c.req.param('id'));
     if (!sideChat) return c.json(notFound, 404);

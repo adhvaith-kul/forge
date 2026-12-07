@@ -3,6 +3,7 @@ import {
   Archive,
   BookOpen,
   GitBranch,
+  Info,
   MessageSquare,
   Pin,
   PinOff,
@@ -15,7 +16,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import type { ContextCategory, ContextSnapshot, HandoffPreview } from '#shared';
+import { prunableItems, type ContextCategory, type ContextSnapshot, type HandoffPreview } from '#shared';
 import { api } from '../api.ts';
 import { fillColor } from '../shell/contextFill.ts';
 import { FamilyIcon, PROVIDER_FAMILY } from './BrandIcons.tsx';
@@ -251,13 +252,22 @@ export function ContextGrid({
     });
 
   const pct = snapshot.fillRatio * 100;
+  const cli = snapshot.tier === 'managed_cli';
+  const prunable = snapshot.canSurgicalPrune && prunableItems(snapshot.items).length > 0;
+  const pruneNoteId = `prune-note-${snapshot.sessionId}`;
 
   return (
     <div className="@container relative flex h-full min-h-0 flex-col">
       {renderHeader(
         <>
           {snapshot.canSurgicalPrune && (
-            <Button size="sm" disabled={busy} onClick={() => void handleEpochPrune()}>
+            <Button
+              size="sm"
+              disabled={busy || !prunable}
+              aria-describedby={prunable ? undefined : pruneNoteId}
+              title={prunable ? 'Fold superseded file reads and stale tool outputs into vault pointers' : undefined}
+              onClick={() => void handleEpochPrune()}
+            >
               <Scissors />
               Prune Stale
             </Button>
@@ -304,6 +314,25 @@ export function ContextGrid({
             </div>
           </div>
         </section>
+
+        {snapshot.canSurgicalPrune && !prunable && (
+          <p id={pruneNoteId} className="border-b border-[var(--line)] px-6 py-2 text-[11px] text-[var(--ink-3)]">
+            Prune Stale is off: no superseded file reads or stale tool outputs to fold yet.
+          </p>
+        )}
+
+        {cli && (
+          <div className="border-b border-[var(--line)] px-6 py-3">
+            <Notice>
+              <Info className="mt-px" />
+              <span>
+                This is an estimate (about 3.8 characters per token) of the items Assembly Line has recorded for this session, such as its system
+                policy, briefs and replies. It does not measure the CLI&apos;s own context window. Surgical pruning is not available for CLI
+                sessions: Fresh Handoff starts a new epoch from a compiled brief.
+              </span>
+            </Notice>
+          </div>
+        )}
 
         {status && (
           <div className="border-b border-[var(--line)] px-6 py-3">

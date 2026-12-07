@@ -1,6 +1,7 @@
 import {
   assert,
   LIMITS,
+  prunableItems,
   type ContextCategory,
   type ContextCategoryStat,
   type ContextSnapshot,
@@ -292,26 +293,7 @@ export class ContextEngine {
     const prunedIds: string[] = [];
     let tokensSaved = 0;
 
-    // 1. Deduplicate superseded file reads
-    const latestFileItem = new Map<string, string>();
-    for (const item of items) {
-      if (item.filePath && !item.pruned) {
-        latestFileItem.set(item.filePath, item.id);
-      }
-    }
-
-    // 2. Identify stale tool items (keep last 4 unpruned tool items fresh)
-    const toolItems = items.filter((i) => i.category === 'tools' && !i.pruned);
-    const staleToolIds = new Set(toolItems.slice(0, Math.max(0, toolItems.length - 4)).map((i) => i.id));
-
-    for (const item of items) {
-      if (item.pruned || item.pinned) continue;
-      if (item.category === 'system' || item.category === 'blueprint') continue;
-
-      const isSupersededFile = Boolean(item.filePath && latestFileItem.get(item.filePath) !== item.id);
-      const isStaleTool = staleToolIds.has(item.id) && item.tokens > 120;
-      if (!isSupersededFile && !isStaleTool) continue;
-
+    for (const { item, reason } of prunableItems(items)) {
       const handle = item.vaultHandle ?? this.vault.captureIfLarge({
         projectId: session.projectId,
         sessionId,
@@ -321,7 +303,6 @@ export class ContextEngine {
         inlineLimit: 0,
       }).handle;
 
-      const reason = isSupersededFile ? 'superseded file read' : 'folded stale tool output';
       const replacement = `[Pruned (${reason}): ${item.label}${handle ? ` · context_query(handle="${handle}")` : ''}]`;
       const newTokens = estimateTokens(replacement);
       tokensSaved += Math.max(0, item.tokens - newTokens);
