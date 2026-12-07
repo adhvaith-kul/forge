@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import { assert } from '#shared';
 import { execBin, type ExecResult } from './exec.ts';
@@ -80,20 +81,21 @@ export const GITHUB_CI_LIMITS = {
   maxLogChars: 120_000,
   /** Failing runs read, or rerun, by one call. */
   maxRuns: 5,
-  maxThreads: 50,
+  /** Review threads read per page, and pages read at most (250 threads). */
+  threadsPerPage: 50,
+  maxThreadPages: 5,
   maxCommentsPerThread: 20,
   maxReplyChars: 8_000,
+  /** Characters kept of what gh printed when it failed. */
+  maxFailureChars: 2_000,
 } as const;
 
 /** A check's link to a GitHub Actions run, on github.com only: `…/actions/runs/<id>` (then `/job/<id>` or nothing). */
-const ACTIONS_RUN_LINK = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/actions\/runs\/(\d{1,20})(?:[/?#]|$)/;
+const ACTIONS_RUN_LINK = /^https:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/actions\/runs\/(\d{1,20})(?:[/?#]|$)/;
 /** A GraphQL node id, as GitHub gives them (`PRRT_kwDO…`). */
 const NODE_ID = /^[A-Za-z0-9_=-]{1,128}$/;
 /** `gh pr checks` ends with 1 when a check failed and 8 while one is pending; the JSON it printed is the answer then too. */
 const CHECKS_EXIT_CODES: ReadonlySet<number> = new Set([0, 1, 8]);
-// Terminal colour and cursor sequences `gh run view` keeps in a log.
-// eslint-disable-next-line no-control-regex
-const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 
 const PrChecksAnswerSchema = z.array(
   z.object({
@@ -103,7 +105,9 @@ const PrChecksAnswerSchema = z.array(
     link: z.string().nullish(),
   }),
 );
-const REVIEW_THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:${GITHUB_CI_LIMITS.maxThreads}){nodes{id isResolved isOutdated path line comments(first:${GITHUB_CI_LIMITS.maxCommentsPerThread}){nodes{id body createdAt url author{login}}}}}}}}`;
+const REVIEW_THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:${GITHUB_CI_LIMITS.threadsPerPage},after:$after){pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line comments(first:${GITHUB_CI_LIMITS.maxCommentsPerThread}){nodes{id body createdAt url author{login}}}}}}}}`;
+const THREAD_OWNER_QUERY =
+  'query($thread:ID!){node(id:$thread){... on PullRequestReviewThread{id pullRequest{number repository{nameWithOwner}}}}}';
 const REPLY_MUTATION =
   'mutation($thread:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$thread,body:$body}){comment{id url}}}';
 const ReviewThreadsAnswerSchema = z.object({
@@ -111,6 +115,7 @@ const ReviewThreadsAnswerSchema = z.object({
     repository: z.object({
       pullRequest: z.object({
         reviewThreads: z.object({
+          pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }),
           nodes: z.array(
             z.object({
               id: z.string().regex(NODE_ID),
@@ -137,6 +142,17 @@ const ReviewThreadsAnswerSchema = z.object({
     }),
   }),
 });
+const ThreadOwnerAnswerSchema = z.object({
+  data: z.object({
+    // Null when no node has the id; `{}` when the node is something else than a review thread.
+    node: z
+      .object({
+        id: z.string().optional(),
+        pullRequest: z.object({ number: z.number().int(), repository: z.object({ nameWithOwner: z.string() }) }).optional(),
+      })
+      .nullable(),
+  }),
+});
 const ReplyAnswerSchema = z.object({
   data: z.object({ addPullRequestReviewThreadReply: z.object({ comment: z.object({ id: z.string().min(1), url: z.string() }) }) }),
 });
@@ -161,9 +177,9 @@ export interface ReviewThread {
 
 type Failure = { ok: false; error: string };
 
-/** The last `lines` lines of `text`, without terminal sequences. */
+/** The last `lines` lines of `text`, without terminal sequences (colours, cursor moves, OSC links and titles). */
 function tailOf(text: string, lines: number): string {
-  const all = text.replace(ANSI, '').replace(/\r\n?/g, '\n').trimEnd().split('\n');
+  const all = stripVTControlCharacters(text).replace(/\r\n?/g, '\n').trimEnd().split('\n');
   return (all.length > lines ? [`…[${all.length - lines} earlier lines left out]`, ...all.slice(-lines)] : all).join('\n');
 }
 
@@ -177,7 +193,11 @@ function parseJson(text: string): unknown {
   }
 }
 
-const failureOf = (res: ExecResult): string => res.stderr.trim() || res.stdout.trim() || 'gh could not be run, or not to its end';
+/** What gh printed when it failed, without terminal sequences, at most `GITHUB_CI_LIMITS.maxFailureChars`. */
+function failureOf(res: ExecResult): string {
+  const text = stripVTControlCharacters(res.stderr.trim() || res.stdout.trim()) || 'gh could not be run, or not to its end';
+  return text.length <= GITHUB_CI_LIMITS.maxFailureChars ? text : `${text.slice(0, GITHUB_CI_LIMITS.maxFailureChars)}…[truncated]`;
+}
 
 /** What GitHub answered, as `gh api --include` prints it: status line, headers, an empty line, body. Null when it did not. */
 function answerIn(stdout: string): { status: number; body: string } | null {
@@ -258,7 +278,16 @@ export class GitHubClient {
    * The failing checks of a PR (only the one named `check` exactly, when given) and the GitHub Actions runs they are
    * on, read from `gh pr checks`. A run is only what a check links to on github.com, as a number.
    */
-  private async failingRuns(cwd: string, prNumber: number, check?: string): Promise<{ ok: true; runIds: string[]; checkNames: string[] } | Failure> {
+  /**
+   * The failing checks of a PR and the Actions runs behind them (at most `GITHUB_CI_LIMITS.maxRuns`). With `repo`
+   * (`owner/name`), a run of another repository (a third-party check linking its own Actions) is not one of them.
+   */
+  private async failingRuns(
+    cwd: string,
+    prNumber: number,
+    check?: string,
+    repo?: string | null,
+  ): Promise<{ ok: true; runIds: string[]; checkNames: string[] } | Failure> {
     assert(Number.isSafeInteger(prNumber) && prNumber > 0, 'PR_NUMBER', `Invalid PR number ${prNumber}`);
     const res = await gh(['pr', 'checks', String(prNumber), '--json', 'name,state,bucket,link'], { cwd, timeoutMs: 30_000 });
     const answer = CHECKS_EXIT_CODES.has(res.code) ? PrChecksAnswerSchema.safeParse(parseJson(res.stdout)) : null;
@@ -266,8 +295,11 @@ export class GitHubClient {
     const failing = answer.data.filter((c) => (c.bucket === 'fail' || c.bucket === 'cancel') && (check === undefined || c.name === check));
     const runIds: string[] = [];
     for (const c of failing) {
-      const run = ACTIONS_RUN_LINK.exec(c.link ?? '')?.[1];
-      if (run !== undefined && !runIds.includes(run) && runIds.length < GITHUB_CI_LIMITS.maxRuns) runIds.push(run);
+      const link = ACTIONS_RUN_LINK.exec(c.link ?? '');
+      if (!link) continue;
+      const [, owner, run] = link as unknown as [string, string, string];
+      if (repo && owner.toLowerCase() !== repo.toLowerCase()) continue;
+      if (!runIds.includes(run) && runIds.length < GITHUB_CI_LIMITS.maxRuns) runIds.push(run);
     }
     return { ok: true, runIds, checkNames: [...new Set(failing.map((c) => c.name))] };
   }
@@ -276,9 +308,14 @@ export class GitHubClient {
    * The logs of the failed jobs of a PR's failing GitHub Actions runs (`gh run view --log-failed`): the last
    * `tailLines` lines of each (default 200, at most 1000), all of them together at most `GITHUB_CI_LIMITS.maxLogChars`.
    */
-  async getFailingCiLogs(cwd: string, prNumber: number, opts: { check?: string; tailLines?: number } = {}): Promise<FailingCi | Failure> {
-    const lines = Math.min(Math.max(Math.trunc(opts.tailLines ?? GITHUB_CI_LIMITS.defaultTailLines), 1), GITHUB_CI_LIMITS.maxTailLines);
-    const failing = await this.failingRuns(cwd, prNumber, opts.check);
+  async getFailingCiLogs(
+    cwd: string,
+    prNumber: number,
+    opts: { check?: string; tailLines?: number; repo?: string | null } = {},
+  ): Promise<FailingCi | Failure> {
+    const asked = opts.tailLines !== undefined && Number.isFinite(opts.tailLines) ? opts.tailLines : GITHUB_CI_LIMITS.defaultTailLines;
+    const lines = Math.min(Math.max(Math.trunc(asked), 1), GITHUB_CI_LIMITS.maxTailLines);
+    const failing = await this.failingRuns(cwd, prNumber, opts.check, opts.repo);
     if (!failing.ok) return failing;
     const parts: string[] = [];
     for (const runId of failing.runIds) {
@@ -291,8 +328,12 @@ export class GitHubClient {
   }
 
   /** Reruns the failed jobs of a PR's failing GitHub Actions runs (at most `GITHUB_CI_LIMITS.maxRuns`). */
-  async rerunFailedCi(cwd: string, prNumber: number, opts: { check?: string } = {}): Promise<{ ok: true; rerunIds: string[] } | Failure> {
-    const failing = await this.failingRuns(cwd, prNumber, opts.check);
+  async rerunFailedCi(
+    cwd: string,
+    prNumber: number,
+    opts: { check?: string; repo?: string | null } = {},
+  ): Promise<{ ok: true; rerunIds: string[] } | Failure> {
+    const failing = await this.failingRuns(cwd, prNumber, opts.check, opts.repo);
     if (!failing.ok) return failing;
     if (failing.runIds.length === 0) return { ok: false, error: `No failing GitHub Actions run on PR #${prNumber} to rerun` };
     const rerunIds: string[] = [];
@@ -305,27 +346,62 @@ export class GitHubClient {
     return rerunIds.length > 0 ? { ok: true, rerunIds } : { ok: false, error: errors.join('; ') };
   }
 
-  /** The review threads of a PR on github.com: unresolved ones only, unless `includeResolved`. */
+  /**
+   * The review threads of a PR on github.com: unresolved ones only, unless `includeResolved`. Read a page of
+   * `GITHUB_CI_LIMITS.threadsPerPage` at a time, at most `maxThreadPages` pages.
+   */
   async listReviewThreads(cwd: string, prNumber: number, opts: { includeResolved?: boolean } = {}): Promise<{ ok: true; threads: ReviewThread[] } | Failure> {
     assert(Number.isSafeInteger(prNumber) && prNumber > 0, 'PR_NUMBER', `Invalid PR number ${prNumber}`);
-    const res = await gh([...API, 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-F', `number=${prNumber}`, '-f', `query=${REVIEW_THREADS_QUERY}`], {
-      cwd,
-      timeoutMs: 30_000,
-    });
-    if (res.code !== 0) return { ok: false, error: failureOf(res) };
-    const answer = ReviewThreadsAnswerSchema.safeParse(parseJson(res.stdout));
-    if (!answer.success) return { ok: false, error: 'GitHub answered something else than was asked' };
-    const threads = answer.data.data.repository.pullRequest.reviewThreads.nodes
-      .filter((t) => opts.includeResolved === true || !t.isResolved)
-      .map((t) => ({
-        id: t.id,
-        isResolved: t.isResolved,
-        isOutdated: t.isOutdated,
-        path: t.path,
-        line: t.line,
-        comments: t.comments.nodes.map((c) => ({ id: c.id, author: c.author?.login ?? null, body: c.body, createdAt: c.createdAt, url: c.url })),
-      }));
+    const threads: ReviewThread[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < GITHUB_CI_LIMITS.maxThreadPages; page++) {
+      const args = [...API, 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-F', `number=${prNumber}`];
+      // `-f`: the cursor is sent as the string it is.
+      if (after !== null) args.push('-f', `after=${after}`);
+      const res = await gh([...args, '-f', `query=${REVIEW_THREADS_QUERY}`], { cwd, timeoutMs: 30_000 });
+      if (res.code !== 0) return { ok: false, error: failureOf(res) };
+      const answer = ReviewThreadsAnswerSchema.safeParse(parseJson(res.stdout));
+      if (!answer.success) return { ok: false, error: 'GitHub answered something else than was asked' };
+      const { nodes, pageInfo } = answer.data.data.repository.pullRequest.reviewThreads;
+      for (const t of nodes) {
+        if (opts.includeResolved !== true && t.isResolved) continue;
+        threads.push({
+          id: t.id,
+          isResolved: t.isResolved,
+          isOutdated: t.isOutdated,
+          path: t.path,
+          line: t.line,
+          comments: t.comments.nodes.map((c) => ({ id: c.id, author: c.author?.login ?? null, body: c.body, createdAt: c.createdAt, url: c.url })),
+        });
+      }
+      if (!pageInfo.hasNextPage || pageInfo.endCursor === null) break;
+      after = pageInfo.endCursor;
+    }
     return { ok: true, threads };
+  }
+
+  /**
+   * The PR a review thread belongs to on github.com (its number and `owner/name`); null when no review thread has the
+   * id. One lookup, however many threads the PR has.
+   */
+  async reviewThreadOwner(cwd: string, threadId: string): Promise<{ ok: true; owner: { prNumber: number; repo: string } | null } | Failure> {
+    assert(NODE_ID.test(threadId), 'PR_THREAD_ID', 'Invalid review thread id');
+    const res = await gh([...API, 'graphql', '-f', `thread=${threadId}`, '-f', `query=${THREAD_OWNER_QUERY}`], { cwd, timeoutMs: 30_000 });
+    // GitHub answers an id that names nothing with an error and `node: null`: no thread, not a failure.
+    const answer = ThreadOwnerAnswerSchema.safeParse(parseJson(res.stdout));
+    if (answer.success && answer.data.data.node === null) return { ok: true, owner: null };
+    if (res.code !== 0) return { ok: false, error: failureOf(res) };
+    if (!answer.success) return { ok: false, error: 'GitHub answered something else than was asked' };
+    const node = answer.data.data.node;
+    if (!node?.pullRequest || node.id !== threadId) return { ok: true, owner: null };
+    return { ok: true, owner: { prNumber: node.pullRequest.number, repo: node.pullRequest.repository.nameWithOwner } };
+  }
+
+  /** True when `threadId` is a review thread of PR `prNumber` of `repo` (`owner/name`, any case). */
+  async reviewThreadBelongsToPr(cwd: string, threadId: string, prNumber: number, repo: string): Promise<{ ok: true; belongs: boolean } | Failure> {
+    const res = await this.reviewThreadOwner(cwd, threadId);
+    if (!res.ok) return res;
+    return { ok: true, belongs: res.owner !== null && res.owner.prNumber === prNumber && res.owner.repo.toLowerCase() === repo.toLowerCase() };
   }
 
   /** Replies to a review thread on github.com. */

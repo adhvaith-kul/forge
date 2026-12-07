@@ -748,8 +748,9 @@ export class BuildOrchestrator {
       this.createMcpSession && workerTier === 'managed_cli'
         ? this.createMcpSession({ projectId: project.id, taskId: task.id, actor: `agent:worker:${task.id}` })
         : undefined;
-    // Tier 2 workers with Playwright on get browser tools for the task's app, and only for its loopback origin.
-    const appUrl = this.previews?.get(project.id, task.id).url ?? project.settings.verifyUrl;
+    // Tier 2 workers with Playwright on get browser tools for the project's verify URL, and only its loopback origin.
+    // Not the task's preview: the run stopped it above, and it cannot be started again while the run owns the task.
+    const appUrl = project.settings.verifyUrl;
     const browser = workerTier === 'managed_cli' && project.settings.playwrightEnabled && appUrl ? resolveBrowserMcpServer({ url: appUrl }) : null;
     if (browser?.server) log(`Browser tools attached for ${browser.server.args.at(-1)}.`);
     else if (browser) log(browser.reason, 'warn');

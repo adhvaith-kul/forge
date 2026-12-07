@@ -168,7 +168,7 @@ function CiRow({ task, prNumber }: { task: Task; prNumber: number }) {
       </div>
       {failed && logsOpen && (
         <div className="border-t border-[var(--line)] bg-[var(--surface)] px-4 py-3 pl-[42px] text-xs">
-          <FailingLogs taskId={task.id} />
+          <FailingLogs taskId={task.id} headSha={task.headSha} />
         </div>
       )}
     </li>
@@ -181,7 +181,8 @@ type LogsState =
   | { status: 'loaded'; logs: string; runIds: string[]; checkNames: string[] };
 
 /** The last lines of the failed jobs of the PR's failing GitHub Actions checks, read when opened. */
-function FailingLogs({ taskId }: { taskId: string }) {
+/** The failing CI logs; read again when the PR's head changes (a reworked commit failing CI while this is open). */
+function FailingLogs({ taskId, headSha }: { taskId: string; headSha: string | null }) {
   const [state, setState] = useState<LogsState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -194,7 +195,7 @@ function FailingLogs({ taskId }: { taskId: string }) {
     return () => {
       current = false;
     };
-  }, [taskId, attempt]);
+  }, [taskId, headSha, attempt]);
 
   if (state.status === 'loading') return <span className="text-[var(--ink-3)]">Loading failing logs…</span>;
   if (state.status === 'error') {
