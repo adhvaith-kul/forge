@@ -75,7 +75,10 @@ export interface RuntimeTurnRequest {
 export interface RuntimeTurnResult {
   text: string;
   provider: ProviderKind;
+  /** The model that ran, as the runtime knows it (Tier 2: as the agent reports it, when it does). */
   model: string;
+  /** Set when the model that ran is not the one asked for, and why (e.g. the agent refused the selection). */
+  modelNote?: string;
   tier: RuntimeTier;
   family: ModelFamily;
   usage: TurnUsage;

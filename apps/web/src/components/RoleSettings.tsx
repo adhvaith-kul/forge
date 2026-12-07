@@ -3,7 +3,7 @@ import { Check, ShieldCheck, TriangleAlert } from 'lucide-react';
 import type { AgentRoleConfig, ModelFamily, Project, ProviderKind, ProviderStatus } from '#shared';
 import { api } from '../api.ts';
 import { FamilyIcon } from './BrandIcons.tsx';
-import { Badge, Button, Field, Input, Select, SettingsSection, Switch, Textarea } from './ui/index.ts';
+import { Badge, Button, Field, Input, Notice, Select, SettingsSection, Switch, Textarea } from './ui/index.ts';
 
 type RoleId = AgentRoleConfig['role'];
 
@@ -77,6 +77,12 @@ export function RoleSettings({
   }, [project.id, saved]);
 
   const byId = useMemo(() => new Map(providers.map((p) => [p.id, p])), [providers]);
+  /** A role with no provider, or the `fake` one, runs on the offline simulator: canned output, no real model. */
+  const onSimulator = (role: RoleId): boolean => {
+    const cfg = roles[role];
+    return !cfg || cfg.provider === 'fake' || byId.get(cfg.provider)?.family === 'fake';
+  };
+  const simulatorRoles = ROLES.filter((r) => onSimulator(r.id));
   const familyOf = (role: RoleId): ModelFamily | null => {
     const cfg = roles[role];
     return cfg ? (byId.get(cfg.provider)?.family ?? null) : null;
@@ -142,9 +148,19 @@ export function RoleSettings({
   return (
     <SettingsSection
       title="Roles & models"
-      description="Give each role its own provider and model. Roles left on “Default” run on the offline simulator."
+      description="Give each role its own provider and model. An unassigned role runs on the offline simulator, not a real model."
     >
      <div className="space-y-5">
+      {simulatorRoles.length > 0 && (
+        <Notice tone="draft" role="status">
+          <TriangleAlert className="mt-px" />
+          <span>
+            {simulatorRoles.length === ROLES.length ? 'Every role' : simulatorRoles.map((r) => r.label).join(', ')}{' '}
+            {simulatorRoles.length === 1 ? 'runs' : 'run'} on the <strong>offline simulator</strong>: canned output, no real
+            model. Assign a provider to get real work.
+          </span>
+        </Notice>
+      )}
       <div className="divide-y divide-[var(--line)] overflow-hidden rounded-lg border border-[var(--line)]">
         {ROLES.map((r) => {
           const cfg = roles[r.id];
@@ -162,6 +178,12 @@ export function RoleSettings({
                   {r.label}
                 </div>
                 <div className="text-[11px] leading-snug text-[var(--ink-3)]">{r.hint}</div>
+                {onSimulator(r.id) && (
+                  <Badge tone="draft" className="mt-1">
+                    <TriangleAlert />
+                    Simulator
+                  </Badge>
+                )}
               </div>
               <div className="space-y-2 min-w-0">
                 <div className="flex flex-wrap gap-2">
@@ -171,7 +193,7 @@ export function RoleSettings({
                     value={cfg?.provider ?? ''}
                     onValueChange={(v) => pickProvider(r.id, v)}
                     options={[
-                      { value: '', label: 'Default (offline simulator)' },
+                      { value: '', label: 'Unassigned: offline simulator (no real model)' },
                       ...providers.map((p) => ({
                         value: p.id as string,
                         label: p.label,
