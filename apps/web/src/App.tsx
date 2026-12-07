@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Plus, TriangleAlert, X } from 'lucide-react';
+import type { InboxItem } from '#shared';
 import { api } from './api.ts';
 import { NewDocModal, NewMockupModal } from './components/BlueprintForms.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { NewProjectModal } from './components/NewProjectModal.tsx';
 import { NotificationCoordinator } from './components/NotificationCoordinator.tsx';
-import { OnboardingGate } from './components/providers/OnboardingGate.tsx';
+import { OnboardingGate, dismissOnboarding, useOnboardingVisible } from './components/providers/OnboardingGate.tsx';
 import { Sidebar } from './components/shell/Sidebar.tsx';
 import { BlueprintList, BuildList, ContextList, InboxList, StudioList } from './components/shell/SpaceList.tsx';
 import { hidePanel, panelHasContent } from './components/panel/SidePanel.tsx';
@@ -88,6 +89,7 @@ export function App() {
     project,
     setActiveProjectId,
     providers,
+    globalLoaded,
     github,
     live,
     data,
@@ -99,6 +101,8 @@ export function App() {
   } = useProjectData(setToast);
   const { initiatives, tasks, inbox, docs, mockups, sessions, observability } = data;
   const projectId = project?.id ?? null;
+  /** The first-run page replaces the app: nothing behind it is mounted, focusable or reachable by a shortcut. */
+  const onboardingVisible = useOnboardingVisible({ globalLoaded, projects, providers });
   const turns = useLive((s) => s.turns);
   const { show: showProjectForm } = projectForm;
   const desktopSidebarRef = useRef<HTMLDivElement>(null);
@@ -238,6 +242,19 @@ export function App() {
     setPaletteOpen(true);
   }, []);
 
+  /** A clicked notification: lands on its Inbox item, in its own project (the owner may be looking at another). */
+  const openNotifiedItem = useCallback(
+    (item: InboxItem) => {
+      if (item.projectId !== screen.current.projectId) {
+        setActiveProjectId(item.projectId);
+        setSelection({ inbox: item.id });
+        setSpace('inbox');
+        setSheetOpen(false);
+      } else select('inbox', item.id);
+    },
+    [select, setActiveProjectId],
+  );
+
   const openNewProject = useCallback(() => {
     setSheetOpen(false);
     showProjectForm(projectId);
@@ -250,7 +267,7 @@ export function App() {
       const key = e.key.toLowerCase();
       // Ours even where they do nothing: the browser's own ⌘J / ⌘K would leave the app.
       if (key === 'k' || key === 'b' || key === 'j') e.preventDefault();
-      if (document.querySelector('[data-modal]')) return;
+      if (onboardingVisible || document.querySelector('[data-modal]')) return;
       if (key === 'k') {
         if (paletteOpen) setPaletteOpen(false);
         else openPalette();
@@ -276,7 +293,7 @@ export function App() {
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleSidebar, goSpace, openPalette, paletteOpen, sheetOpen]);
+  }, [toggleSidebar, goSpace, openPalette, paletteOpen, sheetOpen, onboardingVisible]);
 
   /** This opening of the form is still on screen, over the project it belongs to. */
   function stillOpen(form: ReturnType<typeof useFormDialog>): boolean {
@@ -415,128 +432,132 @@ export function App() {
         <NotificationCoordinator
           projectId={scoped ? projectId : null}
           items={inbox}
-          onOpenItem={(item) => select('inbox', item.id)}
+          onOpenItem={openNotifiedItem}
         />
-        <OnboardingGate projects={projects} providers={providers} live={live} onRefresh={refreshAll} onCreateProject={openNewProject} />
-        <div className="flex h-full bg-[var(--canvas)] text-[var(--ink)]">
-          {sidebarOpen && (
-            <div ref={desktopSidebarRef} className="hidden h-full md:flex">
-              <Sidebar {...sidebarProps} onCollapse={collapseSidebar} variant="docked" collapseButtonRef={collapseButtonRef} />
-            </div>
-          )}
+        {onboardingVisible && <OnboardingGate providers={providers} live={live} onRefresh={refreshAll} onCreateProject={openNewProject} />}
+        {!onboardingVisible && (
+          <>
+            <div className="flex h-full bg-[var(--canvas)] text-[var(--ink)]">
+              {sidebarOpen && (
+                <div ref={desktopSidebarRef} className="hidden h-full md:flex">
+                  <Sidebar {...sidebarProps} onCollapse={collapseSidebar} variant="docked" collapseButtonRef={collapseButtonRef} />
+                </div>
+              )}
 
-          {/* Main content: each space owns its own scrolling panes */}
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {space === 'settings' ? (
-              <SettingsView project={project} providers={providers} github={github} observability={observability} live={live} onRefresh={refreshAll} />
-            ) : project && !scoped ? (
-              <>
-                <ViewHeader breadcrumb={[project.name]} />
-                {loadError !== null && (
-                  <EmptyState
-                    className="flex-1"
-                    icon={<TriangleAlert />}
-                    title="Couldn’t load this project"
-                    action={<Button onClick={retry}>Retry</Button>}
-                  >
-                    {loadError}
-                  </EmptyState>
+              {/* Main content: each space owns its own scrolling panes */}
+              <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+                {space === 'settings' ? (
+                  <SettingsView project={project} providers={providers} github={github} observability={observability} live={live} onRefresh={refreshAll} />
+                ) : project && !scoped ? (
+                  <>
+                    <ViewHeader breadcrumb={[project.name]} />
+                    {loadError !== null && (
+                      <EmptyState
+                        className="flex-1"
+                        icon={<TriangleAlert />}
+                        title="Couldn’t load this project"
+                        action={<Button onClick={retry}>Retry</Button>}
+                      >
+                        {loadError}
+                      </EmptyState>
+                    )}
+                  </>
+                ) : !project ? (
+                  <>
+                    <ViewHeader breadcrumb={['Assembly Line']} />
+                    <EmptyState
+                      className="flex-1"
+                      icon={<BrandMark />}
+                      title="Welcome to Assembly Line"
+                      action={
+                        <Button variant="primary" onClick={openNewProject}>
+                          <Plus />
+                          Create Your First Project
+                        </Button>
+                      }
+                    >
+                      Connect a local git repository to go from idea → challenged Blueprint → verified, merged PRs.
+                    </EmptyState>
+                  </>
+                ) : space === 'inbox' ? (
+                  <InboxView
+                    project={project}
+                    items={inbox}
+                    tasks={tasks}
+                    initiatives={initiatives}
+                    selectedId={resolved('inbox')}
+                    panel={panelHost}
+                    onResolved={refreshAll}
+                  />
+                ) : space === 'studio' ? (
+                  <StudioView
+                    project={project}
+                    initiatives={initiatives}
+                    inbox={inbox}
+                    selectedId={resolved('studio')}
+                    panel={panelHost}
+                    onNewInitiative={() => initiativeForm.show(project.id)}
+                    onRefresh={refreshAll}
+                    onGoToPlan={() => goSpace('plan')}
+                    providers={providers}
+                    onOpenSettings={() => goSpace('settings')}
+                  />
+                ) : space === 'plan' ? (
+                  <PlanView
+                    project={project}
+                    tasks={tasks}
+                    onRunTask={(taskId) =>
+                      void runTask(taskId, () => {
+                        // Only someone still in Plan follows it to Build.
+                        if (screen.current.space === 'plan' && screen.current.projectId === project.id) select('build', taskId);
+                      })
+                    }
+                    onRefresh={refreshAll}
+                  />
+                ) : space === 'build' ? (
+                  <BuildView
+                    project={project}
+                    tasks={tasks}
+                    inbox={inbox}
+                    selectedId={resolved('build')}
+                    panel={panelHost}
+                    onRunTask={(id) => void runTask(id)}
+                    onRefresh={refreshAll}
+                    providers={providers}
+                    onOpenSettings={() => goSpace('settings')}
+                  />
+                ) : space === 'context' ? (
+                  <ContextView project={project} sessions={sessions} selectedId={resolved('context')} onRefresh={refreshAll} />
+                ) : (
+                  <BlueprintView
+                    project={project}
+                    docs={docs}
+                    mockups={mockups}
+                    pendingFiles={data.pendingFiles}
+                    selectedId={blueprintSelected}
+                    panel={panelHost}
+                    onNewDoc={() => docForm.show(project.id)}
+                    onRefresh={refreshAll}
+                  />
                 )}
-              </>
-            ) : !project ? (
-              <>
-                <ViewHeader breadcrumb={['Assembly Line']} />
-                <EmptyState
-                  className="flex-1"
-                  icon={<BrandMark />}
-                  title="Welcome to Assembly Line"
-                  action={
-                    <Button variant="primary" onClick={openNewProject}>
-                      <Plus />
-                      Create Your First Project
-                    </Button>
-                  }
-                >
-                  Connect a local git repository to go from idea → challenged Blueprint → verified, merged PRs.
-                </EmptyState>
-              </>
-            ) : space === 'inbox' ? (
-              <InboxView
-                project={project}
-                items={inbox}
-                tasks={tasks}
-                initiatives={initiatives}
-                selectedId={resolved('inbox')}
-                panel={panelHost}
-                onResolved={refreshAll}
-              />
-            ) : space === 'studio' ? (
-              <StudioView
-                project={project}
-                initiatives={initiatives}
-                inbox={inbox}
-                selectedId={resolved('studio')}
-                panel={panelHost}
-                onNewInitiative={() => initiativeForm.show(project.id)}
-                onRefresh={refreshAll}
-                onGoToPlan={() => goSpace('plan')}
-                providers={providers}
-                onOpenSettings={() => goSpace('settings')}
-              />
-            ) : space === 'plan' ? (
-              <PlanView
-                project={project}
-                tasks={tasks}
-                onRunTask={(taskId) =>
-                  void runTask(taskId, () => {
-                    // Only someone still in Plan follows it to Build.
-                    if (screen.current.space === 'plan' && screen.current.projectId === project.id) select('build', taskId);
-                  })
-                }
-                onRefresh={refreshAll}
-              />
-            ) : space === 'build' ? (
-              <BuildView
-                project={project}
-                tasks={tasks}
-                inbox={inbox}
-                selectedId={resolved('build')}
-                panel={panelHost}
-                onRunTask={(id) => void runTask(id)}
-                onRefresh={refreshAll}
-                providers={providers}
-                onOpenSettings={() => goSpace('settings')}
-              />
-            ) : space === 'context' ? (
-              <ContextView project={project} sessions={sessions} selectedId={resolved('context')} onRefresh={refreshAll} />
-            ) : (
-              <BlueprintView
-                project={project}
-                docs={docs}
-                mockups={mockups}
-                pendingFiles={data.pendingFiles}
-                selectedId={blueprintSelected}
-                panel={panelHost}
-                onNewDoc={() => docForm.show(project.id)}
-                onRefresh={refreshAll}
-              />
-            )}
-          </main>
-        </div>
+              </main>
+            </div>
 
-        {/* Below md the sidebar is a left sheet. */}
-        <Sheet
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
-          side="left"
-          label="Sidebar"
-          finalFocus={menuButtonRef}
-          className="w-64 max-w-[calc(100%-3rem)] border-r-0"
-        >
-          <Sidebar {...sidebarProps} className="w-full" onCollapse={() => setSheetOpen(false)} variant="sheet" />
-        </Sheet>
+            {/* Below md the sidebar is a left sheet. */}
+            <Sheet
+              open={sheetOpen}
+              onOpenChange={setSheetOpen}
+              side="left"
+              label="Sidebar"
+              finalFocus={menuButtonRef}
+              className="w-64 max-w-[calc(100%-3rem)] border-r-0"
+            >
+              <Sidebar {...sidebarProps} className="w-full" onCollapse={() => setSheetOpen(false)} variant="sheet" />
+            </Sheet>
 
-        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={commands} />
+            <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={commands} />
+          </>
+        )}
 
         {/* Each opening of a form is its own instance, bound to the project it was opened in. Its result only
             navigates while that opening is still on screen; a form closed meanwhile just refreshes the lists. */}
@@ -547,6 +568,8 @@ export function App() {
             providers={providers}
             onClose={() => projectForm.close(projectForm.state!.session)}
             onCreated={(id) => {
+              // A first project ends setup at once, so the welcome page does not flash back while the lists reload.
+              dismissOnboarding();
               if (stillOpen(projectForm)) switchProject(id);
               refreshAll();
             }}

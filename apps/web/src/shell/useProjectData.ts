@@ -72,6 +72,8 @@ export function useProjectData(onError: (message: string) => void) {
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [github, setGithub] = useState<{ available: boolean; reason?: string }>({ available: false });
   const [live, setLive] = useState<LiveStatus>('connecting');
+  /** The projects list and providers have loaded at least once (an empty list before that means "not loaded", not "none"). */
+  const [globalLoaded, setGlobalLoaded] = useState(false);
   /** Loaded data and the project it belongs to; null until the active project's first load. */
   const [loaded, setLoaded] = useState<{
     projectId: string;
@@ -98,6 +100,7 @@ export function useProjectData(onError: (message: string) => void) {
     setProviders(provRes.providers);
     setGithub(provRes.github);
     setActiveProjectId((cur) => cur ?? projRes.projects[0]?.id ?? null);
+    setGlobalLoaded(true);
   }, [globalOrder]);
 
   /**
@@ -234,6 +237,7 @@ export function useProjectData(onError: (message: string) => void) {
     project,
     setActiveProjectId,
     providers,
+    globalLoaded,
     refreshProviders,
     github,
     live,

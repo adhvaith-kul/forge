@@ -565,6 +565,7 @@ export function StudioView({
         ) : (
           <>
             <ViewHeader breadcrumb={[project.name, 'Studio']} />
+            <ProviderStatusBanner project={project} providers={providers} roleIds={STUDIO_ROLES} onOpenSettings={onOpenSettings} />
             <EmptyState
               className="flex-1"
               icon={<Sparkles />}

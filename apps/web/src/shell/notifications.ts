@@ -112,42 +112,65 @@ export function showInboxNotification(items: readonly InboxItem[], onOpen: (item
 }
 
 let audio: AudioContext | undefined;
+let suspendTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Called from a click so the browser lets later chimes play in the background. */
+/** How long after the last sound the audio context is suspended again, so the OS audio pipeline is not held open. */
+export const CHIME_SUSPEND_MS = 500;
+
+/** Suspends `ctx` once the chime has finished; a later sound pushes it back. */
+function suspendSoon(ctx: AudioContext): void {
+  clearTimeout(suspendTimer);
+  suspendTimer = setTimeout(() => void ctx.suspend().catch(() => undefined), CHIME_SUSPEND_MS);
+}
+
+/** Called from a click or key press so the browser lets later chimes play in the background. */
 export async function unlockAudio(): Promise<void> {
   try {
     audio ??= new AudioContext();
     await audio.resume();
+    suspendSoon(audio);
   } catch {
     // no Web Audio: sound is unavailable, nothing else is
   }
 }
 
-/** A short, soft two-note chime. Silent where Web Audio is missing, blocked, or not yet unlocked by a click. */
-export function playChime(): void {
+/**
+ * A soft two-note chime. Waits for a suspended context to resume before scheduling the notes, and suspends it again
+ * afterwards. Silent where Web Audio is missing, blocked, or not yet unlocked by a click.
+ */
+export function playChime(): Promise<void> {
   try {
     audio ??= new AudioContext();
     const ctx = audio;
-    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
-    if (ctx.state !== 'running') return;
-    const start = ctx.currentTime;
-    [660, 880].forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const t = start + i * 0.14;
-      osc.type = 'sine';
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0, t);
-      gain.gain.linearRampToValueAtTime(0.08, t + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.4);
-    });
+    const play = () => {
+      if (ctx.state !== 'running') return;
+      const start = ctx.currentTime;
+      [660, 880].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t = start + i * 0.14;
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0, t);
+        gain.gain.linearRampToValueAtTime(0.08, t + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.4);
+      });
+      suspendSoon(ctx);
+    };
+    if (ctx.state === 'suspended') return ctx.resume().then(play).catch(() => undefined);
+    play();
   } catch {
     // blocked or unsupported: no chime
   }
+  return Promise.resolve();
 }
+
+/** A transparent 1x1 PNG. */
+const BLANK_ICON =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
 
 let originalIcons: HTMLLinkElement[] | undefined;
 let badgeIcon: HTMLLinkElement | undefined;
@@ -158,8 +181,8 @@ export function badgeLabel(count: number): string {
 }
 
 /**
- * Draws the open Sacred count on the favicon. A count of 0 puts the page's own favicon back exactly as it was (or none,
- * when it had none).
+ * Draws the open Sacred count on the favicon. A count of 0 puts the page's own favicon back exactly as it was (or a
+ * blank one, when it had none).
  */
 export function setFaviconBadge(count: number): void {
   if (typeof document === 'undefined') return;
@@ -167,7 +190,15 @@ export function setFaviconBadge(count: number): void {
     if (!badgeIcon) return;
     badgeIcon.remove();
     badgeIcon = undefined;
-    for (const link of originalIcons ?? []) document.head.append(link);
+    if (originalIcons && originalIcons.length > 0) {
+      for (const link of originalIcons) document.head.append(link);
+    } else {
+      // The page had no icon of its own: a blank one replaces the badge, since browsers keep showing a removed one.
+      const blank = document.createElement('link');
+      blank.rel = 'icon';
+      blank.href = BLANK_ICON;
+      document.head.append(blank);
+    }
     originalIcons = undefined;
     return;
   }
