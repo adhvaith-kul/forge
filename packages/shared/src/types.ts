@@ -141,6 +141,9 @@ export interface AgentRoleConfig {
 // ---------------------------------------------------------------------------
 // Projects
 // ---------------------------------------------------------------------------
+/** Longest worktree setup command a project can store (after trimming). */
+export const SETUP_COMMAND_MAX = 500;
+
 export const ProjectSettingsSchema = z.object({
   blueprintDir: z.string().default('.assembly-line'),
   defaultBranch: z.string().default('main'),
@@ -167,7 +170,7 @@ export const ProjectSettingsSchema = z.object({
    * Run once in each new task worktree before its worker starts (e.g. `npm ci`). Plain executable + arguments, no
    * shell; '' = none.
    */
-  setupCommand: z.string().max(500).default(''),
+  setupCommand: z.string().trim().max(SETUP_COMMAND_MAX).default(''),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
@@ -410,7 +413,8 @@ export const DiffmapExcerptSchema = z.object({
   side: z.enum(['new', 'old']),
   start: z.number().int().positive(),
   end: z.number().int().positive(),
-  caption: z.string().optional(),
+  /** A model may send null for "no caption"; it is stored without one. */
+  caption: z.string().nullish(),
 });
 export type DiffmapExcerpt = z.infer<typeof DiffmapExcerptSchema>;
 
@@ -550,6 +554,8 @@ export const InboxPayloadSchema = z.discriminatedUnion('type', [
     convention: z.string().min(1).max(600),
     rationale: z.string().max(1_200),
   }),
+  /** A task's worktree setup command failed: the worker never ran, so the blocker is not feedback for one. */
+  z.object({ type: z.literal('worktree_setup_failed') }),
 ]);
 export type InboxPayload = z.infer<typeof InboxPayloadSchema>;
 

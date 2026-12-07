@@ -11,6 +11,7 @@ export {
   type RunRequest,
   type StartedRun,
 } from './orchestrator.ts';
+export { parseSetupCommand } from './setup-command.ts';
 export { PreviewManager, parsePreviewCommand, type PreviewManagerDeps, type PreviewTimeLimits } from './preview.ts';
 export {
   assertResolvesToLoopback,

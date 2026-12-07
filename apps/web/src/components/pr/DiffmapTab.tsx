@@ -21,7 +21,8 @@ import type { Diffmap, DiffmapAttention, DiffmapExcerpt, Task } from '#shared';
 import type { TaskDiff, TaskDiffFile } from '../../api.ts';
 import { reloadDiff, taskPages, useFold } from '../../pr/data.ts';
 import { fileNote, pathLabel, startsCollapsed } from '../../pr/diff.ts';
-import { hunksIn, parseFilePatch, type ParsedPatch } from '../../pr/patch.ts';
+import { diffmapStale, excerptDiff, excerptRows, type ExcerptRow } from '../../pr/diffmap.ts';
+import { hunksIn, parseFilePatch } from '../../pr/patch.ts';
 import type { Loaded } from '../../shell/keyedLoads.ts';
 import type { PrTarget, TaskPage } from '../../shell/taskPages.ts';
 import { FileIcon } from '../BrandIcons.tsx';
@@ -54,11 +55,6 @@ const ATTENTION: Record<DiffmapAttention['kind'], { label: string; Icon: LucideI
   product: { label: 'Product', Icon: Sparkles, tone: 'merged' },
   accessibility: { label: 'Accessibility', Icon: Accessibility, tone: 'cyan' },
 };
-
-/** The walkthrough was written for another commit than the task's head: the task changed after it. */
-function diffmapStale(diffmap: Diffmap, taskHead: string | null): boolean {
-  return Boolean(diffmap.headSha && taskHead && diffmap.headSha !== taskHead);
-}
 
 /** The change as a tour: the diagram, then its stops in order, each with the hunks it is about. */
 export default memo(DiffmapTab);
@@ -123,7 +119,7 @@ function DiffmapTab({
   if (!task.diffmap) return null;
   const stale = diffmapStale(task.diffmap, task.headSha);
   // Excerpt lines are of the walkthrough's commit: they are read from the loaded diff only when it is of that commit.
-  const excerptDiff = diff.value && (!task.diffmap.headSha || !diff.value.headSha || diff.value.headSha === task.diffmap.headSha) ? diff.value : null;
+  const excerptsFrom = excerptDiff(task.diffmap, diff.value);
   return (
     <div ref={scrollRef} aria-keyshortcuts="J K" className="@container h-full overflow-y-auto">
       <div>
@@ -172,8 +168,9 @@ function DiffmapTab({
                       <ExcerptBlock
                         key={`${ex.path}:${ex.side}:${ex.start}:${i}`}
                         excerpt={ex}
-                        diff={excerptDiff}
+                        diff={excerptsFrom}
                         loading={diff.value === null && diff.error === null}
+                        failed={diff.error !== null}
                         hasCode={task.branch !== null}
                         onGoTo={onGoTo}
                       />
@@ -251,7 +248,7 @@ function StopFileBlock({
   const label = file ? pathLabel(file) : path;
   return (
     <div className="overflow-clip rounded-lg border border-[var(--line)]">
-      <div className="flex min-h-9 items-center gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-3 py-1 text-xs">
+      <div className="flex min-h-9 items-center gap-2 bg-[var(--surface)] px-3 py-1 text-xs">
         <FileIcon path={path} />
         <span className="min-w-0 truncate font-mono text-[12px] text-[var(--ink)]" title={label}>
           {label}
@@ -334,27 +331,6 @@ function Questions({ questions }: { questions: readonly string[] }) {
   );
 }
 
-type ExcerptRow = { line: number; text: string; change: 'add' | 'del' | 'ctx' };
-
-/** Every line of `start..end` on one side of the patch, with how it changed; null unless the patch shows each one. */
-function excerptRows(patch: ParsedPatch, side: DiffmapExcerpt['side'], start: number, end: number): ExcerptRow[] | null {
-  const found = new Map<number, ExcerptRow>();
-  for (const hunk of patch.hunks) {
-    for (const row of hunk.rows) {
-      const line = side === 'new' ? row.new : row.old;
-      if (line === null || line < start || line > end) continue;
-      found.set(line, { line, text: row.text, change: row.old === null ? 'add' : row.new === null ? 'del' : 'ctx' });
-    }
-  }
-  const rows: ExcerptRow[] = [];
-  for (let n = start; n <= end; n++) {
-    const row = found.get(n);
-    if (!row) return null;
-    rows.push(row);
-  }
-  return rows;
-}
-
 const CHANGE_ROW: Record<ExcerptRow['change'], { mark: string; className: string }> = {
   add: { mark: '+', className: 'bg-[var(--approved-bg)]' },
   del: { mark: '-', className: 'bg-[var(--danger-bg)]' },
@@ -366,6 +342,7 @@ function ExcerptBlock({
   excerpt,
   diff,
   loading,
+  failed,
   hasCode,
   onGoTo,
 }: {
@@ -373,6 +350,8 @@ function ExcerptBlock({
   /** The loaded diff, when it is of the walkthrough's commit. */
   diff: TaskDiff | null;
   loading: boolean;
+  /** The diff did not load. */
+  failed: boolean;
   hasCode: boolean;
   onGoTo: (to: PrTarget) => void;
 }) {
@@ -380,6 +359,7 @@ function ExcerptBlock({
   const file = diff?.files.find((f) => f.path === path);
   const rows = useMemo(() => (file && file.patch !== '' ? excerptRows(parseFilePatch(file.patch), side, start, end) : null), [file, side, start, end]);
   const range = start === end ? `L${start}` : `L${start}–${end}`;
+  // A diff that did not load is said once for the stop (as for its files), not under each excerpt.
   const note = loading
     ? 'Loading the diff…'
     : diff === null
@@ -402,7 +382,7 @@ function ExcerptBlock({
           <Button
             variant="ghost"
             size="sm"
-            className="ml-auto"
+            className="ml-auto shrink-0"
             onClick={() => onGoTo({ tab: 'code', file: path, side: side === 'new' ? 'additions' : 'deletions', line: start })}
           >
             Open in Code
@@ -410,8 +390,8 @@ function ExcerptBlock({
           </Button>
         )}
       </div>
-      {caption && <p className="px-3 py-2 text-xs leading-relaxed text-[var(--ink-2)]">{caption}</p>}
-      {rows && note === null ? (
+      {caption && <p className="border-t border-[var(--line)] px-3 py-2 text-xs leading-relaxed text-[var(--ink-2)]">{caption}</p>}
+      {failed ? null : rows && note === null ? (
         <pre className="overflow-x-auto border-t border-[var(--line)] py-1 font-mono text-[12px] leading-[1.6] text-[var(--ink)]">
           {rows.map((r) => (
             <div key={r.line} className={cn('flex min-w-max pr-3', CHANGE_ROW[r.change].className)}>

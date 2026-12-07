@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
-import { commitDiff, parsePreviewCommand, splitCommandSafe, type BuildOrchestrator, type PreviewManager } from '#build';
+import { commitDiff, parsePreviewCommand, parseSetupCommand, type BuildOrchestrator, type PreviewManager } from '#build';
 import { excerptOf, existingTaskWorktree } from '#git';
 import {
   InvariantError,
@@ -100,14 +100,7 @@ export function assertProjectSettings(settings: unknown): void {
   const setup = given?.setupCommand;
   if (setup !== undefined) {
     if (typeof setup !== 'string') throw new InvariantError('SETUP_COMMAND', 'The worktree setup command must be text');
-    if (setup.length > 500) throw new InvariantError('SETUP_COMMAND', 'The worktree setup command is longer than 500 characters');
-    if (setup.trim().length > 0) {
-      try {
-        splitCommandSafe(setup.trim());
-      } catch (err) {
-        throw new InvariantError('SETUP_COMMAND', `Worktree setup command: ${(err as Error).message}`);
-      }
-    }
+    parseSetupCommand(setup);
   }
 }
 
