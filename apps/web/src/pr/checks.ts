@@ -30,3 +30,11 @@ export function checksStatus(task: Pick<Task, 'verifications' | 'reviews'>): { s
   if (count('skip') > 0) return { state: 'skip', label: `${count('pass')} of ${total} passed, ${count('skip')} skipped` };
   return { state: 'pass', label: total === 1 ? '1 check passed' : `All ${total} checks passed` };
 }
+
+/** The CI status GitHub reported for the task's PR, as a check. */
+export const CI_STATE: Record<Task['ciStatus'], { state: CheckState; word: string; tone: 'approved' | 'danger' | 'draft' | 'neutral' }> = {
+  passed: { state: 'pass', word: 'CI passed', tone: 'approved' },
+  failed: { state: 'fail', word: 'CI failed', tone: 'danger' },
+  pending: { state: 'pending', word: 'CI pending', tone: 'draft' },
+  none: { state: 'skip', word: 'No CI checks', tone: 'neutral' },
+};

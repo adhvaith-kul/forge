@@ -649,7 +649,8 @@ test('a plain run and a retry leave open comments open', async () => {
     assert.equal((await f.send('POST', `/api/tasks/${f.taskId}/run`)).status, 202);
     await f.idle();
     assert.equal(f.workerCalls.length, 2);
-    assert.ok(f.feedbackOf(0)!.includes('failed verification') && !f.feedbackOf(0)!.includes('a.txt'));
+    // No check failed: the blocker it was retried from says what went wrong.
+    assert.ok(f.feedbackOf(0)!.includes('The previous attempt was blocked: Checks failed') && !f.feedbackOf(0)!.includes('a.txt'));
     assert.equal(f.feedbackOf(1), undefined);
     assert.deepEqual(f.store.comments.list(f.taskId).map((c) => c.status), ['open']);
     assert.deepEqual(f.events('changes_requested'), []);

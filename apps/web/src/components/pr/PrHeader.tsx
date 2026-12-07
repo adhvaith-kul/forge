@@ -1,9 +1,10 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/pullRequest/PullRequestDetailLayout.tsx
 import { useEffect, type ReactNode } from 'react';
-import { ArrowLeft, ExternalLink, FileDiff, GitCommitHorizontal, GitMerge, Hammer, Play, ScrollText } from 'lucide-react';
+import { ArrowLeft, ExternalLink, FileDiff, GitCommitHorizontal, GitMerge, Hammer, Play, ScrollText, Square } from 'lucide-react';
 import type { ContextSnapshot, InboxItem, Project, ReviewComment, Task } from '#shared';
 import { api, type TaskDiff } from '../../api.ts';
-import { taskAction, taskLogs, useTaskAction } from '../../pr/data.ts';
+import { CI_STATE } from '../../pr/checks.ts';
+import { actionKey, cancelTask, taskAction, taskLogs, useRequest, useTaskAction } from '../../pr/data.ts';
 import { filesLabel, mergeTarget, shortSha } from '../../pr/diff.ts';
 import { canRequestChanges, isWorking, mergeState, primaryAction, workerOf, workingOn } from '../../pr/page.ts';
 import type { TaskLog } from '../../shell/taskEvents.ts';
@@ -72,6 +73,11 @@ export function PrHeader(props: PrHeaderProps) {
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--ink-3)]">
         <TaskStatusBadge status={task.status} />
         <Badge mono>{task.track}</Badge>
+        {task.prNumber !== null && (
+          <Badge tone={CI_STATE[task.ciStatus].tone} title={`GitHub CI on PR #${task.prNumber}, as last read`}>
+            {CI_STATE[task.ciStatus].word}
+          </Badge>
+        )}
         {worker && (
           <>
             <span aria-hidden>·</span>
@@ -149,7 +155,7 @@ const PRIMARY = {
 } as const;
 
 /** The task's one primary action, and Request Changes. */
-function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, onChangesOpenChange }: PrHeaderProps) {
+function Actions({ task, inbox, log, diff, comments, onRefresh, onRun, changesOpen, onChangesOpenChange }: PrHeaderProps) {
   const { pending } = useTaskAction(task.id);
   const action = primaryAction(task.status);
   const primary = action && PRIMARY[action];
@@ -166,6 +172,7 @@ function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, o
 
   return (
     <>
+      {isWorking(task.status) && <StopButton taskId={task.id} run={shownRun(log)} onStopped={onRefresh} />}
       {canRequestChanges(task, inbox) && (
         <RequestChanges task={task} comments={comments} blocked={merge !== null} open={changesOpen} onOpenChange={onChangesOpenChange} onSent={onRefresh} />
       )}
@@ -189,5 +196,31 @@ function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, o
         </Tooltip>
       )}
     </>
+  );
+}
+
+/** The run the log shows last; null while it shows none. */
+function shownRun(log: TaskLog): number | null {
+  return log.events.findLast((e) => e.kind === 'run_started')?.run ?? null;
+}
+
+/**
+ * Stops the running build, the one shown (`run`): one that started since is not stopped. The task comes back blocked
+ * ("Cancelled by user").
+ */
+function StopButton({ taskId, run, onStopped }: { taskId: string; run: number | null; onStopped: () => void }) {
+  const { pending } = useRequest(actionKey('cancel', taskId));
+  return (
+    <Button
+      variant="danger"
+      size="sm"
+      disabled={pending}
+      onClick={async () => {
+        if (await cancelTask(taskId, run)) onStopped();
+      }}
+    >
+      <Square />
+      {pending ? 'Stopping…' : 'Stop'}
+    </Button>
   );
 }

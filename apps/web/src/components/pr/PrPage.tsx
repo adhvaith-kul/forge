@@ -1,7 +1,7 @@
 // Adapted from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc.): apps/web/src/components/pullRequest/PullRequestDetailPanel.tsx
 import { Suspense, lazy, useCallback, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxItem, Project, Task } from '#shared';
-import { overlaps as overlapLoads, reloadDiff, taskPages, useComments, useLoad, useTaskDiff, useTaskLog } from '../../pr/data.ts';
+import { actionKey, overlaps as overlapLoads, reloadDiff, taskPages, useComments, useLoad, useTaskDiff, useTaskLog } from '../../pr/data.ts';
 import { filesLabel, mergeTarget } from '../../pr/diff.ts';
 import { overlapsOf, tabStates } from '../../pr/page.ts';
 import { fileTree, usePref } from '../../pr/prefs.ts';
@@ -10,7 +10,7 @@ import { taskSessions } from '../../panel/registry.tsx';
 import type { PanelData, PanelHandle } from '../../panel/types.ts';
 import type { PrTab, PrTarget } from '../../shell/taskPages.ts';
 import { Button, Notice } from '../ui/index.ts';
-import { ActionError } from './ActionError.tsx';
+import { ActionError, RequestError } from './ActionError.tsx';
 import { DetailsCard } from './DetailsCard.tsx';
 import { MergeUnknown } from './MergeNotices.tsx';
 import { PrHeader } from './PrHeader.tsx';
@@ -142,6 +142,7 @@ export function PrPage({
         }
       />
       {variant === 'page' && <ActionError subject={task.id} except={changesOpen ? 'changes' : null} className="mx-6 mb-3" />}
+      {variant === 'page' && <RequestError requestKey={actionKey('cancel', task.id)} className="mx-6 mb-3" />}
       {variant === 'page' && <MergeUnknown task={task} onChecked={onRefresh} asksAtOnce className="mx-6 mb-3" />}
       {/* Code says so itself. */}
       {outdated && active !== 'code' && (

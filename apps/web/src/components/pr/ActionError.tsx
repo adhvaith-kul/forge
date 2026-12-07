@@ -1,4 +1,4 @@
-import { taskActions, useTaskAction } from '../../pr/data.ts';
+import { requests, taskActions, useRequest, useTaskAction } from '../../pr/data.ts';
 import type { TaskAction } from '../../shell/taskActions.ts';
 import { ErrorNotice } from '../views/common.tsx';
 
@@ -7,4 +7,10 @@ export function ActionError({ subject, except = null, className }: { subject: st
   const { failed } = useTaskAction(subject);
   const message = failed !== null && failed.action !== except ? failed.message : null;
   return <ErrorNotice className={className} message={message} onDismiss={() => taskActions.dismiss(subject)} />;
+}
+
+/** Why the last call made under `requestKey` (see `actionKey`) failed. */
+export function RequestError({ requestKey, className }: { requestKey: string; className?: string }) {
+  const { error } = useRequest(requestKey);
+  return <ErrorNotice className={className} message={error} onDismiss={() => requests.dismiss(requestKey)} />;
 }

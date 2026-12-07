@@ -28,6 +28,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'BLUEPRINT_FILES_PENDING',
   'BLUEPRINT_FILE_CHANGED',
   'CHANGES_NOT_ALLOWED',
+  'CI_FAILED',
   'COMMENT_LIMIT',
   'COMMENT_NOT_OPEN',
   'COMMITS_MISSING',
@@ -48,12 +49,16 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'PREVIEW_UNAVAILABLE',
   'PR_AUTO_MERGE',
   'PR_BASE_MISMATCH',
+  'PR_HEAD_MISMATCH',
   'REPO_UNAVAILABLE',
   'SIDE_CHAT_BUSY',
   'SIDE_CHAT_FULL',
   'SIDE_CHAT_LIMIT',
   'SIDE_CHAT_ROLE',
   'TASK_BUSY',
+  'TASK_NOT_RUNNING',
+  'TASK_RUN_CHANGED',
+  'TASK_NO_PR',
   'TASK_NOT_MERGED',
   'TASK_NO_HEAD',
   'WORKTREE_CHANGED',
@@ -97,6 +102,7 @@ export function assertProjectSettings(settings: unknown): void {
 const ReviewedHead = z.string().min(1).max(64).nullable();
 
 const MergeSchema = z.object({ headSha: ReviewedHead }).strict();
+const CancelSchema = z.object({ run: z.number().int().positive().optional() }).strict();
 
 const RemoveWorktreeSchema = z
   .object({
@@ -147,6 +153,22 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
   app.post('/api/tasks/:id/run', (c) => {
     const { task, run } = build.startTask(c.req.param('id'));
     return c.json({ task, run }, 202);
+  });
+
+  /**
+   * Stops a running build; the task is blocked ("Cancelled by user") when this answers. With `run`, only that run:
+   * a newer one is not stopped (409 `TASK_RUN_CHANGED`).
+   */
+  app.post('/api/tasks/:id/cancel', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    const body = CancelSchema.parse(await optionalJson(c));
+    return c.json({ task: build.cancelTask(c.req.param('id'), body) });
+  });
+
+  /** Reads the CI status of the task's PR from GitHub and records it on the task. */
+  app.post('/api/tasks/:id/refresh-ci', async (c) => {
+    if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
+    return c.json({ task: await build.refreshPrStatus(c.req.param('id')) });
   });
 
   app.post('/api/tasks/:id/request-changes', async (c) => {

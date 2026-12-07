@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, RefreshCw } from 'lucide-react';
 import type { ReviewVerdict, Task, VerificationResult } from '#shared';
-import { REVIEW_STATE, REVIEW_WORD, verificationState, type CheckState } from '../../pr/checks.ts';
-import { useFold, useLoad, vaultKey, vaultOutput } from '../../pr/data.ts';
+import { CI_STATE, REVIEW_STATE, REVIEW_WORD, verificationState, type CheckState } from '../../pr/checks.ts';
+import { actionKey, refreshTaskCi, requests, useFold, useLoad, useRequest, vaultKey, vaultOutput } from '../../pr/data.ts';
 import { FAMILY_LABEL, FamilyIcon } from '../BrandIcons.tsx';
 import { Button, cn, focusRing } from '../ui/index.ts';
 import { plural } from '../views/common.tsx';
@@ -67,11 +67,12 @@ export function ChecksSection({
   /** Goes to a line in Code; null when there is no diff. */
   onOpenLine: ((file: string, line: number) => void) | null;
 }) {
-  if (task.verifications.length + task.reviews.length === 0) {
+  if (task.verifications.length + task.reviews.length === 0 && task.prNumber === null) {
     return <p className="text-xs text-[var(--ink-3)]">They run after the worker finishes.</p>;
   }
   return (
     <ul className="divide-y divide-[var(--line)] overflow-hidden rounded-lg border border-[var(--line)]">
+      {task.prNumber !== null && <CiRow task={task} prNumber={task.prNumber} />}
       {task.verifications.map((v, i) => (
         <VerificationRow key={i} id={`v${i}`} pageKey={pageKey} check={v} projectId={task.projectId} />
       ))}
@@ -93,6 +94,32 @@ export function ChecksSection({
         </CheckRow>
       ))}
     </ul>
+  );
+}
+
+/** GitHub's checks on the PR, as last read, and a way to read them again. */
+function CiRow({ task, prNumber }: { task: Task; prNumber: number }) {
+  const key = actionKey('ci', task.id);
+  const { pending, error } = useRequest(key);
+  const ci = CI_STATE[task.ciStatus];
+  const meta = CHECK_STATE[ci.state];
+  return (
+    <li data-check="ci" className="flex min-h-9 w-full items-center gap-2.5 px-4 py-1.5 text-xs">
+      <meta.Icon aria-label={meta.label} className="size-3.5 shrink-0" style={{ color: meta.color }} />
+      <span className="shrink-0 font-medium text-[var(--ink)]">GitHub CI</span>
+      <span className={cn('min-w-0 truncate', ci.state === 'fail' ? 'text-[var(--danger)]' : 'text-[var(--ink-3)]')}>
+        {ci.word} on PR #{prNumber}
+      </span>
+      {error !== null && (
+        <button type="button" title="Dismiss" onClick={() => requests.dismiss(key)} className={cn('min-w-0 truncate text-[var(--danger)]', focusRing)}>
+          {error}
+        </button>
+      )}
+      <Button variant="ghost" size="sm" className="-my-1 ml-auto h-6" disabled={pending} onClick={() => void refreshTaskCi(task.id)}>
+        <RefreshCw className={cn(pending && 'animate-spin')} />
+        {pending ? 'Refreshing…' : 'Refresh'}
+      </Button>
+    </li>
   );
 }
 

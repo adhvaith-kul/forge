@@ -14,6 +14,8 @@ export interface PullRequestStatus {
   state: 'OPEN' | 'MERGED' | 'CLOSED' | 'UNKNOWN';
   ciStatus: 'none' | 'pending' | 'passed' | 'failed';
   mergeable: string;
+  /** The PR's head commit the checks are on; null when GitHub did not say. */
+  headSha: string | null;
 }
 
 /** Everything a merge asks about a PR, from one answer: nothing can happen between two parts of it. */
@@ -55,6 +57,19 @@ const PrAnswerSchema = z.object({
       }),
     }),
   }),
+});
+/** Check-run conclusions and commit-status states that fail a PR's checks. */
+const FAILED_CHECKS: ReadonlySet<string> = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+/** Check-run conclusions and commit-status states that pass. Anything else (`STALE`, one GitHub adds later) is pending, as gh counts it. */
+const PASSED_CHECKS: ReadonlySet<string> = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+const PrStatusAnswerSchema = z.object({
+  state: z.enum(['OPEN', 'MERGED', 'CLOSED']),
+  mergeable: z.string().nullish(),
+  headRefOid: OidSchema.nullish().catch(null),
+  statusCheckRollup: z
+    .array(z.object({ status: z.string().nullish(), conclusion: z.string().nullish(), state: z.string().nullish() }))
+    .nullish()
+    .transform((checks) => checks ?? []),
 });
 const RefusalSchema = z.object({ message: z.string().optional(), errors: z.array(z.object({ message: z.string() })).optional().catch(undefined) });
 
@@ -118,35 +133,29 @@ export class GitHubClient {
     return { ok: true, url, number: m?.[1] ? Number(m[1]) : undefined };
   }
 
+  /**
+   * The PR's state, its head, and the combined state of the checks on that head: `failed` when any check failed (or
+   * was cancelled or timed out), else `pending` while any has not finished or ended in anything but a pass (`STALE`, a
+   * conclusion not known here), else `passed`; `none` without checks. Check runs report a `status` and a `conclusion`,
+   * commit statuses a `state`. An answer that cannot be read is `UNKNOWN`.
+   */
   async getPullRequestStatus(cwd: string, prNumber: number): Promise<PullRequestStatus> {
-    const res = await gh(['pr', 'view', String(prNumber), '--json', 'state,mergeable,statusCheckRollup'], { cwd });
-    if (res.code !== 0) {
-      return { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN' };
-    }
-    try {
-      const data = JSON.parse(res.stdout) as {
-        state?: string;
-        mergeable?: string;
-        statusCheckRollup?: Array<{ conclusion?: string; status?: string }>;
-      };
-      const checks = data.statusCheckRollup ?? [];
-      let ciStatus: PullRequestStatus['ciStatus'] = 'none';
-      if (checks.length > 0) {
-        if (checks.some((c) => c.conclusion === 'FAILURE' || c.conclusion === 'ERROR' || c.conclusion === 'TIMED_OUT')) {
-          ciStatus = 'failed';
-        } else if (checks.some((c) => c.status !== 'COMPLETED')) {
-          ciStatus = 'pending';
-        } else {
-          ciStatus = 'passed';
-        }
-      }
-      const state = (data.state === 'OPEN' || data.state === 'MERGED' || data.state === 'CLOSED')
-        ? data.state
-        : 'UNKNOWN';
-      return { state, ciStatus, mergeable: data.mergeable ?? 'UNKNOWN' };
-    } catch {
-      return { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN' };
-    }
+    const unknown: PullRequestStatus = { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN', headSha: null };
+    const res = await gh(['pr', 'view', String(prNumber), '--json', 'state,mergeable,headRefOid,statusCheckRollup'], { cwd });
+    if (res.code !== 0) return unknown;
+    const answer = PrStatusAnswerSchema.safeParse(parseJson(res.stdout));
+    if (!answer.success) return unknown;
+    const { state, mergeable, headRefOid, statusCheckRollup: checks } = answer.data;
+    const outcomes = checks.map((c) => {
+      // A check run's `conclusion` is empty until it completes; a commit status has only a `state`.
+      const result = (c.conclusion || c.state || '').toUpperCase();
+      if (FAILED_CHECKS.has(result)) return 'failed';
+      if (c.status !== undefined && c.status !== null && c.status.toUpperCase() !== 'COMPLETED') return 'pending';
+      return PASSED_CHECKS.has(result) ? 'passed' : 'pending';
+    });
+    const ciStatus: PullRequestStatus['ciStatus'] =
+      outcomes.length === 0 ? 'none' : outcomes.includes('failed') ? 'failed' : outcomes.includes('pending') ? 'pending' : 'passed';
+    return { state, ciStatus, mergeable: mergeable ?? 'UNKNOWN', headSha: headRefOid?.toLowerCase() ?? null };
   }
 
   /** The PR as it is now. */
