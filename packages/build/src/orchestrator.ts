@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   DiffmapSchema,
   InboxOptionSchema,
@@ -33,8 +34,10 @@ import {
   commitWorktreeChanges,
   createTaskWorktree,
   detectFileOverlaps,
+  execBin,
   getMergeBase,
   inspectRepo,
+  isWithin,
   pushBranch,
   requireBaseBranch,
   resolveTaskWorktreePath,
@@ -44,10 +47,12 @@ import {
 import type { RuntimeRegistry, RuntimeToolSpec, RuntimeTurnResult } from '#runtime';
 import { newId, type Store } from '#store';
 import { readPair } from './commit-diffs.ts';
+import { dropMalformedTourFields, normalizeDiffmap } from './diffmap-normalize.ts';
 import { TaskMerger, type MergeLimits, type MergeOptions, type MergePoint } from './merger.ts';
 import type { PreviewManager } from './preview.ts';
 import { DIFFMAP_SYSTEM_PROMPT, WORKER_SYSTEM_PROMPT, reviewerSystemPrompt } from './prompts.ts';
 import { RunLog } from './run-log.ts';
+import { parseSetupCommand } from './setup-command.ts';
 import { runVerificationSuite, verifyHttpEndpoint, type BrowserCheck } from './verifier.ts';
 import { createWorkspaceTools } from './workspace-tools.ts';
 
@@ -72,6 +77,21 @@ const NOT_STARTED = 'The worker did not start; the feedback was not delivered';
 const DEFAULT_MEMORY_DOC = '# Project Memory & Conventions\n';
 const CANCELLED = 'Cancelled by user';
 const NO_CHANGES = 'Worker completed without making any file changes';
+/** How long a project's worktree setup command (e.g. `npm ci`) may run. */
+const WORKTREE_SETUP_TIMEOUT_MS = 180_000;
+
+/** In a worktree's private git dir (never in its working tree): written once the worktree's setup passed. */
+const SETUP_MARKER = 'assembly-line-setup-done';
+
+/** Where a task worktree's setup marker is: its own git dir, which `git status` and diffs never show. */
+async function setupMarkerPath(worktreePath: string): Promise<string> {
+  const res = await execBin('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: worktreePath, allowGitCredentials: false });
+  const gitDir = res.stdout.trim();
+  assert(res.code === 0 && gitDir !== '', 'WORKTREE_GIT_DIR', `Cannot find the git dir of ${worktreePath}: ${res.stderr.trim()}`);
+  const real = fs.realpathSync(gitDir);
+  assert(!isWithin(fs.realpathSync(worktreePath), real, { allowEqual: true }), 'WORKTREE_SAFETY', `${worktreePath} has its git dir inside its working tree`);
+  return path.join(real, SETUP_MARKER);
+}
 
 /** What a turn's usage adds to its obs record: where its figures came from, and the agent's own context figures. */
 function usageMeta(usage: RuntimeTurnResult['usage']): Record<string, unknown> {
@@ -657,27 +677,65 @@ export class BuildOrchestrator {
 
     if (repoInfo.isGitRepo) {
       const { defaultBranch } = project.settings;
+      // A stored setup command that cannot be run blocks the run before any worktree is made for it.
+      let setupArgv: string[] | null;
+      try {
+        setupArgv = parseSetupCommand(project.settings.setupCommand);
+      } catch (err) {
+        const command = project.settings.setupCommand.trim();
+        runLog.write({
+          kind: 'verification',
+          level: 'error',
+          text: `${clipText(command, 300)}: Not run: ${(err as Error).message}`,
+          data: { command, checkKind: 'shell', passed: false, skipped: false, exitCode: 1, vaultHandle: null, durationMs: 0 },
+        });
+        return this.blockOnSetupFailure(project, task, runLog, phase, `Worktree setup failed: ${(err as Error).message}`, task.worktreePath);
+      }
+
       const reused = await this.reusableWorktree(project.repoPath, task, defaultBranch);
+      let wt: { worktreePath: string; baseSha: string; headSha: string };
       if (reused) {
         log(`Reusing worktree ${reused.worktreePath} on ${task.branch} (continuing the previous attempt).`);
-        workCwd = reused.worktreePath;
-        worktreePath = reused.worktreePath;
-        baseSha = reused.baseSha;
-        startSha = reused.headSha;
+        wt = reused;
       } else {
         log(`Creating isolated git worktree from ${defaultBranch}...`);
-        const wt = await createTaskWorktree(project.repoPath, task.id, defaultBranch);
-        workCwd = wt.worktreePath;
-        branch = wt.branch;
-        worktreePath = wt.worktreePath;
-        baseSha = wt.baseSha;
-        startSha = wt.headSha;
+        const created = await createTaskWorktree(project.repoPath, task.id, defaultBranch);
+        branch = created.branch;
+        wt = created;
       }
+      workCwd = wt.worktreePath;
+      worktreePath = wt.worktreePath;
+      baseSha = wt.baseSha;
+      startSha = wt.headSha;
+
+      // Recorded also when the run was cancelled meanwhile, or its setup fails below: the next run reuses this
+      // worktree, and until then it can be inspected, opened and cleaned up with its task.
+      task = this.store.updateTask(task.id, { branch, worktreePath })!;
+      checkpoint();
+
+      // Each worktree is set up once: its marker (in its private git dir) is written only once its setup passed.
+      const marker = await setupMarkerPath(wt.worktreePath);
+      checkpoint();
+      if (!fs.existsSync(marker)) {
+        if (setupArgv !== null) {
+          const moved = await this.refreshUnstartedWorktree(project.repoPath, wt, defaultBranch, runLog);
+          checkpoint();
+          if (moved !== null) {
+            baseSha = moved;
+            startSha = moved;
+          }
+          const setupFailure = await this.runWorktreeSetup(project, task, setupArgv, wt.worktreePath, runLog, signal);
+          checkpoint();
+          if (setupFailure !== null) return this.blockOnSetupFailure(project, task, runLog, phase, setupFailure, wt.worktreePath);
+        }
+        // With no setup command it needs none: one added to the project later is not run in it in the middle of its task.
+        fs.writeFileSync(marker, `${new Date().toISOString()} ${setupArgv === null ? '(no setup command)' : project.settings.setupCommand.trim()}\n`);
+      }
+    } else {
+      task = this.store.updateTask(task.id, { branch, worktreePath })!;
+      checkpoint();
     }
 
-    // Recorded also when the run was cancelled meanwhile: the next run reuses this worktree.
-    task = this.store.updateTask(task.id, { branch, worktreePath })!;
-    checkpoint();
     this.supersedeOpenTaskItems(project.id, task.id, 'Superseded by a new build run');
     this.hooks.onTaskUpdated?.(project.id, task.id);
 
@@ -1029,7 +1087,7 @@ export class BuildOrchestrator {
 
     const reviewCwd = worktreePath ?? project.repoPath;
     log('Generating Visual Diffmap walkthrough...');
-    const diffmap = await this.generateDiffmap(project.id, task, changedFiles, unifiedDiff, workerRes.text, reviewCwd, signal);
+    const diffmap = await this.generateDiffmap(project.id, task, changedFiles, unifiedDiff, workerRes.text, reviewCwd, signal, diff, headSha);
     checkpoint();
     runLog.write({ kind: 'diffmap', text: diffmap.summary, data: { nodes: diffmap.nodes.length } });
 
@@ -1184,12 +1242,18 @@ export class BuildOrchestrator {
   }
 
   /** A `retry` / `inspect` blocker in the Inbox for a run that stopped in `blocked`, and its line in the run log. */
-  private raiseBlocker(projectId: string, task: Task, runLog: RunLog, { title, body }: { title: string; body: string }): void {
+  private raiseBlocker(
+    projectId: string,
+    task: Task,
+    runLog: RunLog,
+    { title, body, payload = null }: { title: string; body: string; payload?: InboxPayload | null },
+  ): void {
     const blocker = this.store.createInboxItem({
       projectId,
       kind: 'blocker',
       title,
       body,
+      payload,
       entityType: 'task',
       entityId: task.id,
       options: [
@@ -1332,6 +1396,90 @@ export class BuildOrchestrator {
     return { worktreePath: real, baseSha, headSha: head };
   }
 
+  /**
+   * The project's worktree setup command (e.g. `npm ci`, as checked by {@link parseSetupCommand}), run in a task
+   * worktree that has not been set up yet: without a shell or git credentials, bounded in time, its output vaulted
+   * when large and its outcome in the run log. Null when it passed; otherwise why it failed. An aborted run ends it;
+   * what it returns then is not a verdict.
+   */
+  private async runWorktreeSetup(project: Project, task: Task, argv: string[], cwd: string, runLog: RunLog, signal: AbortSignal): Promise<string | null> {
+    const command = project.settings.setupCommand.trim();
+    if (signal.aborted) return null;
+    runLog.log(`Running worktree setup: ${command}`);
+    const [bin, ...args] = argv;
+    const res = await execBin(bin!, args, { cwd, timeoutMs: WORKTREE_SETUP_TIMEOUT_MS, allowGitCredentials: false, signal });
+    if (signal.aborted) return null;
+    const combined = `${res.stdout}${res.stderr ? `\n${res.stderr}` : ''}`.trim();
+    const captured = this.context.vault.captureIfLarge({
+      projectId: project.id,
+      sessionId: null,
+      sourceTool: 'worktree_setup',
+      label: `${command} (${task.title})`,
+      rawContent: combined || '(no output)',
+      inlineLimit: 1200,
+    });
+    const passed = res.code === 0;
+    const summary = passed ? `Passed (${res.durationMs}ms)` : `Failed (exit ${res.code}): ${captured.inlineText.slice(0, 300)}`;
+    runLog.write({
+      kind: 'verification',
+      level: passed ? 'info' : 'error',
+      text: `Worktree setup \`${command}\`: ${summary}`,
+      data: { command, checkKind: 'shell', passed, skipped: false, exitCode: res.code, vaultHandle: captured.handle ?? null, durationMs: res.durationMs },
+    });
+    return passed ? null : `Worktree setup failed: \`${command}\` ${summary}`;
+  }
+
+  /**
+   * A worktree whose setup has not passed yet, with no commit of its own (its head is its merge base) and no edit to a
+   * tracked file, is moved (fast-forward) to the project's base branch where that has moved on since it was made:
+   * what was fixed there (a broken lockfile, say) is what the retried setup runs on. Returns the new head, or null
+   * where nothing moved; a fast-forward git refuses leaves it as it is.
+   */
+  private async refreshUnstartedWorktree(
+    repoPath: string,
+    wt: { worktreePath: string; baseSha: string; headSha: string },
+    defaultBranch: string,
+    runLog: RunLog,
+  ): Promise<string | null> {
+    if (wt.headSha !== wt.baseSha) return null;
+    const tip = await requireBaseBranch(repoPath, defaultBranch);
+    if (tip === wt.headSha) return null;
+    const localGit = (args: string[]) => execBin('git', args, { cwd: wt.worktreePath, allowGitCredentials: false });
+    const status = await localGit(['status', '--porcelain', '--untracked-files=no']);
+    if (status.code !== 0 || status.stdout.trim() !== '') return null;
+    const ff = await localGit(['merge', '--ff-only', '--quiet', tip]);
+    if (ff.code !== 0) {
+      runLog.log(`Could not bring the worktree up to ${defaultBranch} (${tip.slice(0, 7)}): ${ff.stderr.trim()}`, 'warn');
+      return null;
+    }
+    runLog.log(`The worktree had no work yet; brought it up to ${defaultBranch} (${tip.slice(0, 7)}) before its setup.`);
+    return tip;
+  }
+
+  /**
+   * The run stops before its worker: the setup command could not be run or failed. The task keeps its branch and
+   * worktree (to inspect, open, clean up with it, and to set up again on retry) and gets a retry/inspect blocker
+   * marked as a setup failure, which is not feedback for a worker.
+   */
+  private blockOnSetupFailure(project: Project, task: Task, runLog: RunLog, phase: { current: string }, reason: string, worktreePath: string | null): Task {
+    this.supersedeOpenTaskItems(project.id, task.id, 'Superseded by a new build run');
+    const blocked = this.store.updateTask(task.id, { status: 'blocked', blockedReason: reason.slice(0, 2_000) })!;
+    runLog.write({ kind: 'failed', level: 'error', text: blocked.blockedReason!, data: { phase: phase.current } });
+    this.raiseBlocker(project.id, blocked, runLog, {
+      title: `Worktree setup failed for "${blocked.title}"`,
+      body: [
+        reason,
+        '',
+        worktreePath
+          ? `The worker was not started. The worktree is left at \`${worktreePath}\` for inspection; retrying runs the setup command in it again.`
+          : 'The worker was not started and no worktree was made. Fix the setup command in the project settings, then retry.',
+      ].join('\n'),
+      payload: { type: 'worktree_setup_failed' },
+    });
+    this.hooks.onTaskUpdated?.(project.id, task.id);
+    return blocked;
+  }
+
   /** Close stale sign-offs/blockers for a task whose state just moved on (new run or merge). */
   private supersedeOpenTaskItems(projectId: string, taskId: string, note: string, exceptInboxId?: string): void {
     const stale = this.store
@@ -1351,6 +1499,8 @@ export class BuildOrchestrator {
     workerSummary: string,
     cwd: string,
     signal: AbortSignal,
+    diff: CommitDiff,
+    headSha: string | null,
   ): Promise<Diffmap> {
     const cfg = this.resolveRole(projectId, 'orchestrator');
     const diffSnippet = unifiedDiff.slice(0, 12_000) || '(diff empty or demo run)';
@@ -1378,10 +1528,11 @@ export class BuildOrchestrator {
     });
 
     const parsed = DiffmapSchema.parse({
-      ...(extractJsonObject(res.text) as Record<string, unknown>),
+      ...(dropMalformedTourFields(extractJsonObject(res.text)) as Record<string, unknown>),
       generatedAt: new Date().toISOString(),
     });
-    return parsed;
+    // Excerpts are checked against the diff the walkthrough is of: a line range the diff does not show is dropped.
+    return normalizeDiffmap(parsed, diff, headSha);
   }
 
   private async runCrossModelReview(
@@ -1529,8 +1680,9 @@ export class BuildOrchestrator {
         for (const v of failed) {
           lines.push(`- \`${v.command}\`: ${v.summary}${v.vaultHandle ? ` (full log: context_query(handle="${v.vaultHandle}"))` : ''}`);
         }
-      } else {
-        // Stopped before verification (e.g. it changed no files): what the blocker said is what went wrong.
+      } else if (item?.payload?.type !== 'worktree_setup_failed') {
+        // Stopped before verification (e.g. it changed no files): what the blocker said is what went wrong. A setup
+        // failure is not: no worker ran, and its text (host paths, install logs) is not for one.
         lines.push(`The previous attempt was blocked: ${item?.title ?? 'it did not finish'}`);
         if (item?.body.trim()) lines.push(item.body.trim());
       }
