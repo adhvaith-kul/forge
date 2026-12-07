@@ -49,6 +49,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'PREVIEW_UNAVAILABLE',
   'PR_AUTO_MERGE',
   'PR_BASE_MISMATCH',
+  'PR_HEAD_MISMATCH',
   'REPO_UNAVAILABLE',
   'SIDE_CHAT_BUSY',
   'SIDE_CHAT_FULL',
@@ -56,6 +57,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   'SIDE_CHAT_ROLE',
   'TASK_BUSY',
   'TASK_NOT_RUNNING',
+  'TASK_RUN_CHANGED',
   'TASK_NO_PR',
   'TASK_NOT_MERGED',
   'TASK_NO_HEAD',
@@ -100,6 +102,7 @@ export function assertProjectSettings(settings: unknown): void {
 const ReviewedHead = z.string().min(1).max(64).nullable();
 
 const MergeSchema = z.object({ headSha: ReviewedHead }).strict();
+const CancelSchema = z.object({ run: z.number().int().positive().optional() }).strict();
 
 const RemoveWorktreeSchema = z
   .object({
@@ -152,10 +155,14 @@ export function mountTaskRoutes(app: Hono, deps: TaskRoutesDeps): void {
     return c.json({ task, run }, 202);
   });
 
-  /** Stops a running build; the task is blocked ("Cancelled by user") when this answers. */
-  app.post('/api/tasks/:id/cancel', (c) => {
+  /**
+   * Stops a running build; the task is blocked ("Cancelled by user") when this answers. With `run`, only that run:
+   * a newer one is not stopped (409 `TASK_RUN_CHANGED`).
+   */
+  app.post('/api/tasks/:id/cancel', async (c) => {
     if (!find(c.req.param('id'))) return c.json({ error: 'Task not found' }, 404);
-    return c.json({ task: build.cancelTask(c.req.param('id')) });
+    const body = CancelSchema.parse(await optionalJson(c));
+    return c.json({ task: build.cancelTask(c.req.param('id'), body) });
   });
 
   /** Reads the CI status of the task's PR from GitHub and records it on the task. */

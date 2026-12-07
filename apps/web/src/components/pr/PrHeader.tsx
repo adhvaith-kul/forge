@@ -155,7 +155,7 @@ const PRIMARY = {
 } as const;
 
 /** The task's one primary action, and Request Changes. */
-function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, onChangesOpenChange }: PrHeaderProps) {
+function Actions({ task, inbox, log, diff, comments, onRefresh, onRun, changesOpen, onChangesOpenChange }: PrHeaderProps) {
   const { pending } = useTaskAction(task.id);
   const action = primaryAction(task.status);
   const primary = action && PRIMARY[action];
@@ -172,7 +172,7 @@ function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, o
 
   return (
     <>
-      {isWorking(task.status) && <StopButton taskId={task.id} onStopped={onRefresh} />}
+      {isWorking(task.status) && <StopButton taskId={task.id} run={shownRun(log)} onStopped={onRefresh} />}
       {canRequestChanges(task, inbox) && (
         <RequestChanges task={task} comments={comments} blocked={merge !== null} open={changesOpen} onOpenChange={onChangesOpenChange} onSent={onRefresh} />
       )}
@@ -199,8 +199,16 @@ function Actions({ task, inbox, diff, comments, onRefresh, onRun, changesOpen, o
   );
 }
 
-/** Stops the running build. The task comes back blocked ("Cancelled by user"). */
-function StopButton({ taskId, onStopped }: { taskId: string; onStopped: () => void }) {
+/** The run the log shows last; null while it shows none. */
+function shownRun(log: TaskLog): number | null {
+  return log.events.findLast((e) => e.kind === 'run_started')?.run ?? null;
+}
+
+/**
+ * Stops the running build, the one shown (`run`): one that started since is not stopped. The task comes back blocked
+ * ("Cancelled by user").
+ */
+function StopButton({ taskId, run, onStopped }: { taskId: string; run: number | null; onStopped: () => void }) {
   const { pending } = useRequest(actionKey('cancel', taskId));
   return (
     <Button
@@ -208,7 +216,7 @@ function StopButton({ taskId, onStopped }: { taskId: string; onStopped: () => vo
       size="sm"
       disabled={pending}
       onClick={async () => {
-        if (await cancelTask(taskId)) onStopped();
+        if (await cancelTask(taskId, run)) onStopped();
       }}
     >
       <Square />

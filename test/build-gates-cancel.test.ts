@@ -191,6 +191,114 @@ test('HTTP: cancel and refresh-ci answer 404 for no task and 409 when there is n
   }
 });
 
+test('a Stop pressed on a run that has ended does not stop the next one (TASK_RUN_CHANGED)', async () => {
+  const f = await fixture();
+  try {
+    let started!: () => void;
+    let inTurn = new Promise<void>((resolve) => (started = resolve));
+    f.state.worker = holdsUntilAborted(() => started());
+    const first = f.build.startTask(f.taskId);
+    await inTurn;
+    f.build.cancelTask(f.taskId, { run: first.run });
+    await first.done;
+
+    inTurn = new Promise<void>((resolve) => (started = resolve));
+    const second = f.build.startTask(f.taskId);
+    await inTurn;
+    assert.equal(second.run, first.run + 1);
+    assert.throws(() => f.build.cancelTask(f.taskId, { run: first.run }), /TASK_RUN_CHANGED/);
+    assert.equal(f.task().status, 'building', 'the newer run goes on');
+    assert.equal(f.build.isTaskRunning(f.taskId), true);
+    assert.equal(f.build.cancelTask(f.taskId, { run: second.run }).blockedReason, CANCELLED);
+    await second.done;
+  } finally {
+    f.close();
+  }
+});
+
+test('HTTP: cancel with the run that was shown refuses when another one runs', async () => {
+  const repo = await gitRepo();
+  let started!: () => void;
+  const inTurn = new Promise<void>((resolve) => (started = resolve));
+  const state: { worker?: Worker } = { worker: holdsUntilAborted(() => started()) };
+  const instance = createApp({ dbPath: ':memory:', runtime: runtimeWith(state).runtime });
+  try {
+    const { app, store, build } = instance;
+    const project = store.createProject({ name: 'H', repoPath: repo });
+    const task = store.createTask({ projectId: project.id, title: 'T' });
+    const { run, done } = build.startTask(task.id);
+    await inTurn;
+    const cancel = async (body: object) => {
+      const res = await app.request(`/api/tasks/${task.id}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      return [res.status, ((await res.json()) as { code?: string }).code];
+    };
+    assert.deepEqual(await cancel({ run: run + 1 }), [409, 'TASK_RUN_CHANGED']);
+    assert.equal(build.isTaskRunning(task.id), true);
+    assert.deepEqual(await cancel({ run }), [200, undefined]);
+    await done;
+  } finally {
+    await instance.dispose();
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('what the worker said before a cancel is in the log before the cancel', async () => {
+  const f = await fixture();
+  try {
+    let started!: () => void;
+    const inTurn = new Promise<void>((resolve) => (started = resolve));
+    f.state.worker = (req) => {
+      req.onTextDelta?.('Looking at index.js');
+      return holdsUntilAborted(() => started())(req);
+    };
+    const run = f.build.startTask(f.taskId);
+    await inTurn;
+    f.build.cancelTask(f.taskId);
+    await run.done;
+    const log = f.store.taskEvents.page(f.taskId).events.filter((e) => e.kind === 'agent_text' || e.kind === 'failed');
+    assert.deepEqual(log.map((e) => [e.kind, e.text]), [['agent_text', 'Looking at index.js'], ['failed', CANCELLED]]);
+  } finally {
+    f.close();
+  }
+});
+
+test('a cancel during verification ends the check commands at once, and what they started', async () => {
+  const marker = path.join(fs.realpathSync(os.tmpdir()), `al-verify-${process.pid}-${Date.now()}`);
+  // The check starts a grandchild that holds its output open, then waits: only a group kill ends it.
+  const script = `require('fs').writeFileSync('${marker}', ''); require('child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 60000)'], { stdio: 'inherit' }); setTimeout(()=>{}, 60000)`;
+  const f = await fixture({ checkCommands: [`node -e "${script}"`, 'node -e "process.exit(0)"'] });
+  try {
+    f.state.worker = writes;
+    const run = f.build.startTask(f.taskId);
+    await until(() => fs.existsSync(marker));
+    const stoppedAt = Date.now();
+    f.build.cancelTask(f.taskId);
+    const done = await run.done;
+    assert.ok(Date.now() - stoppedAt < 5_000, `stopped after ${Date.now() - stoppedAt}ms`);
+    assert.deepEqual([done.status, done.blockedReason], ['blocked', CANCELLED]);
+    assert.deepEqual(f.events('verification'), [], 'a stopped check is no verdict');
+    assert.deepEqual(f.readOnly(), []);
+    assert.deepEqual(f.inbox(), []);
+    assert.deepEqual(f.events('failed').map((e) => e.data), [{ phase: 'verification' }]);
+  } finally {
+    fs.rmSync(marker, { force: true });
+    f.close();
+  }
+});
+
+test('a check command that cannot be run safely fails its check with a blocker, not the run', async () => {
+  const f = await fixture({ checkCommands: ['npm test && rm -rf /'] });
+  try {
+    f.state.worker = writes;
+    const task = await f.build.runTask(f.taskId);
+    assert.equal(task.status, 'blocked');
+    assert.match(task.verifications[0]!.summary, /^Not run: .*shell metacharacters/);
+    assert.deepEqual(f.inbox().map((i) => i.kind), ['blocker']);
+  } finally {
+    f.close();
+  }
+});
+
 async function until(cond: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
   assert.ok(cond(), 'timed out');
@@ -279,6 +387,42 @@ test('a decision the worker raised holds the task until it is answered; the answ
   }
 });
 
+test('a decision answered while the worker ran holds the sign-off: the worker never saw it; the next brief has it', async () => {
+  const f = await fixture();
+  try {
+    // One asked before the run and one asked in it, both answered before the turn ends.
+    const before = f.store.createInboxItem({
+      projectId: f.project.id, kind: 'decision', title: 'Tabs or spaces?', body: '', entityType: 'task', entityId: f.taskId,
+      options: [{ id: 'tabs', label: 'Tabs', consequence: 'Narrow' }], requestedBy: `agent:worker:${f.taskId}`,
+    });
+    f.state.worker = async (req) => {
+      writes(req);
+      const tool = req.tools!.find((t) => t.name === 'request_decision')!;
+      await tool.execute({ title: 'CSV or JSON?', body: '', options: [{ id: 'json', label: 'JSON', consequence: 'Keeps nesting' }] });
+      for (const d of f.inbox().filter((i) => i.kind === 'decision' && i.status === 'open')) {
+        await f.build.resolveInbox(d.id, { chosenOption: d.options[0]!.id });
+      }
+    };
+    const held = await f.build.runTask(f.taskId);
+    assert.equal(held.status, 'blocked');
+    assert.match(held.blockedReason!, /Answered after the worker started: .*"Tabs or spaces\?".*"CSV or JSON\?"/);
+    assert.deepEqual(f.readOnly(), [], 'no review of work that did not follow the answer');
+    assert.equal(held.prNumber, null);
+    assert.ok(f.events('log').some((e) => e.text.includes(before.id) && e.text.includes('did not see the answer')));
+    assert.deepEqual(f.inbox().filter((i) => i.status === 'open').map((i) => i.kind), ['blocker']);
+    const first = f.workers()[0]!.messages.at(-1)!.content;
+    assert.ok(first.includes('## Open Questions') && first.includes('- Tabs or spaces?') && !first.includes('## Founder Decisions'), first);
+
+    f.state.worker = writes;
+    const done = await f.build.runTask(f.taskId);
+    assert.equal(done.status, 'pr_open');
+    const brief = f.workers()[1]!.messages.at(-1)!.content;
+    assert.ok(brief.includes('### Tabs or spaces?') && brief.includes('### CSV or JSON?') && brief.includes('JSON (Keeps nesting)'), brief);
+  } finally {
+    f.close();
+  }
+});
+
 test('a decision raised through MCP (any task-scoped decision item) holds the task the same way', async () => {
   const f = await fixture();
   try {
@@ -323,7 +467,7 @@ test('the TigerStyle audit is in the review only when the project asks for it', 
 class FakeGitHub extends GitHubClient {
   prHead = 'a'.repeat(40);
   state: 'OPEN' | 'MERGED' = 'OPEN';
-  status: PullRequestStatus = { state: 'OPEN', ciStatus: 'pending', mergeable: 'MERGEABLE' };
+  status: PullRequestStatus = { state: 'OPEN', ciStatus: 'pending', mergeable: 'MERGEABLE', headSha: null };
   statusReads = 0;
   mergeCalls: string[] = [];
   override async isAuthenticated() {
@@ -356,14 +500,14 @@ test('refreshPrStatus records what GitHub says of the PR’s CI, and refuses whe
     const task = store.createTask({ projectId: project.id, title: 'PR' });
     store.updateTask(task.id, { status: 'pr_open', prNumber: 7, ciStatus: 'pending' });
 
-    github.status = { state: 'OPEN', ciStatus: 'failed', mergeable: 'MERGEABLE' };
+    github.status = { state: 'OPEN', ciStatus: 'failed', mergeable: 'MERGEABLE', headSha: null };
     assert.equal((await build.refreshPrStatus(task.id)).ciStatus, 'failed');
     assert.deepEqual(updated, [task.id]);
     // Unchanged: nothing to announce.
     await build.refreshPrStatus(task.id);
     assert.deepEqual(updated, [task.id]);
     // An answer that cannot be read changes nothing.
-    github.status = { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN' };
+    github.status = { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN', headSha: null };
     await assert.rejects(build.refreshPrStatus(task.id), /PR_VIEW_FAILED/);
     assert.equal(store.getTask(task.id)!.ciStatus, 'failed');
   } finally {
@@ -388,7 +532,7 @@ test('a PR whose CI failed is not merged, unless with an explicit override; CI t
     };
 
     const a = await prTask('tsk_ci_a');
-    github.status = { state: 'OPEN', ciStatus: 'failed', mergeable: 'MERGEABLE' };
+    github.status = { state: 'OPEN', ciStatus: 'failed', mergeable: 'MERGEABLE', headSha: null };
     await assert.rejects(build.mergeTask(a.id, { headSha: a.head }), /CI_FAILED/);
     assert.deepEqual([store.getTask(a.id)!.status, store.getTask(a.id)!.ciStatus, store.getTask(a.id)!.mergeIntent], ['pr_open', 'failed', null]);
     assert.deepEqual(github.mergeCalls, []);
@@ -399,15 +543,132 @@ test('a PR whose CI failed is not merged, unless with an explicit override; CI t
     assert.deepEqual(github.mergeCalls, [a.head]);
 
     const b = await prTask('tsk_ci_b');
-    github.status = { state: 'OPEN', ciStatus: 'passed', mergeable: 'MERGEABLE' };
+    github.status = { state: 'OPEN', ciStatus: 'passed', mergeable: 'MERGEABLE', headSha: null };
     const merged = await build.mergeTask(b.id, { headSha: b.head });
     assert.deepEqual([merged.status, merged.ciStatus], ['merged', 'passed']);
 
     // CI that cannot be read refuses nothing: GitHub enforces its own required checks.
     const c = await prTask('tsk_ci_c');
-    github.status = { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN' };
+    github.status = { state: 'UNKNOWN', ciStatus: 'none', mergeable: 'UNKNOWN', headSha: null };
     assert.equal((await build.mergeTask(c.id, { headSha: c.head })).status, 'merged');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('refreshPrStatus records CI only as the reviewed commit’s, and only the latest of overlapping reads', async () => {
+  const repo = await gitRepo();
+  try {
+    const store = new Store(openDatabase(':memory:'));
+    const reviewed = 'a'.repeat(40);
+    const answers: Array<(s: PullRequestStatus) => void> = [];
+    class SlowGitHub extends FakeGitHub {
+      override async getPullRequestStatus() {
+        return new Promise<PullRequestStatus>((resolve) => answers.push(resolve));
+      }
+    }
+    const build = new BuildOrchestrator({ store, runtime: new DefaultRuntimeRegistry(), context: new ContextEngine(store), github: new SlowGitHub() });
+    const project = store.createProject({ name: 'C', repoPath: repo, githubRepo: 'o/r' });
+    const task = store.createTask({ projectId: project.id, title: 'PR' });
+    store.updateTask(task.id, { status: 'pr_open', prNumber: 7, headSha: reviewed, ciStatus: 'pending' });
+    const answer = (ciStatus: PullRequestStatus['ciStatus'], headSha: string | null) => ({ state: 'OPEN' as const, ciStatus, mergeable: 'MERGEABLE', headSha });
+
+    // Another commit's CI is not this one's: refused, nothing recorded.
+    const moved = build.refreshPrStatus(task.id);
+    answers.shift()!(answer('passed', 'b'.repeat(40)));
+    await assert.rejects(moved, /PR_HEAD_MISMATCH/);
+    assert.equal(store.getTask(task.id)!.ciStatus, 'pending');
+
+    // Two reads overlap and answer out of order: the earlier one's answer, arriving last, is not recorded.
+    const older = build.refreshPrStatus(task.id);
+    const newer = build.refreshPrStatus(task.id);
+    const [answerOlder, answerNewer] = answers.splice(0, 2);
+    answerNewer!(answer('failed', reviewed));
+    assert.equal((await newer).ciStatus, 'failed');
+    answerOlder!(answer('passed', reviewed));
+    assert.equal((await older).ciStatus, 'failed');
+    assert.equal(store.getTask(task.id)!.ciStatus, 'failed');
+
+    // A run pushed another commit while it read: the answer is not about the task's head any more.
+    const during = build.refreshPrStatus(task.id);
+    store.updateTask(task.id, { headSha: 'c'.repeat(40), ciStatus: 'pending' });
+    answers.shift()!(answer('passed', reviewed));
+    assert.equal((await during).ciStatus, 'pending');
+    // GitHub not saying which head: recorded, as before.
+    const unsaid = build.refreshPrStatus(task.id);
+    answers.shift()!(answer('passed', null));
+    assert.equal((await unsaid).ciStatus, 'passed');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a merge is never judged by the CI of another commit than the reviewed one', async () => {
+  const repo = await gitRepo();
+  try {
+    const store = new Store(openDatabase(':memory:'));
+    const github = new FakeGitHub();
+    const build = new BuildOrchestrator({ store, runtime: new DefaultRuntimeRegistry(), context: new ContextEngine(store), github });
+    const project = store.createProject({ name: 'M', repoPath: repo, githubRepo: 'o/r' });
+    const wt = await createTaskWorktree(repo, 'tsk_ci_head', 'main');
+    const task = store.createTask({ projectId: project.id, title: 'tsk_ci_head' });
+    store.updateTask(task.id, { status: 'pr_open', branch: wt.branch, worktreePath: wt.worktreePath, prNumber: 7, headSha: wt.headSha, ciStatus: 'pending' });
+    github.prHead = wt.headSha;
+    // The PR moved between the two reads: its checks are another commit's.
+    github.status = { state: 'OPEN', ciStatus: 'passed', mergeable: 'MERGEABLE', headSha: 'b'.repeat(40) };
+    await assert.rejects(build.mergeTask(task.id, { headSha: wt.headSha }), /PR_HEAD_MISMATCH/);
+    assert.deepEqual([store.getTask(task.id)!.status, store.getTask(task.id)!.ciStatus], ['pr_open', 'pending']);
+    assert.deepEqual(github.mergeCalls, []);
+
+    github.status = { state: 'OPEN', ciStatus: 'failed', mergeable: 'MERGEABLE', headSha: wt.headSha.toUpperCase() };
+    await assert.rejects(build.mergeTask(task.id, { headSha: wt.headSha }), (err: Error) => {
+      assert.match(err.message, /CI_FAILED|CI failed/);
+      assert.doesNotMatch(err.message, /override/, 'no override is offered where there is none');
+      return true;
+    });
+    assert.equal(store.getTask(task.id)!.ciStatus, 'failed');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a cancel while the branch is pushed opens no PR', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'al-push-')));
+  const repo = path.join(dir, 'repo');
+  await initRepo(repo, 'main');
+  for (const [k, v] of [['user.name', 'T'], ['user.email', 't@example.com']] as const) await execBin('git', ['config', k, v], { cwd: repo });
+  fs.writeFileSync(path.join(repo, 'index.js'), 'export const v = 1;\n');
+  await execBin('git', ['add', '-A'], { cwd: repo });
+  await execBin('git', ['commit', '-q', '-m', 'init'], { cwd: repo });
+  await execBin('git', ['init', '-q', '--bare', 'remote.git'], { cwd: dir });
+  await execBin('git', ['remote', 'add', 'origin', 'https://github.com/o/r.git'], { cwd: repo });
+  await execBin('git', ['remote', 'set-url', '--push', 'origin', path.join(dir, 'remote.git')], { cwd: repo });
+  // The push waits until the test lets it go.
+  const pushing = path.join(dir, 'pushing');
+  const go = path.join(dir, 'go');
+  fs.writeFileSync(path.join(repo, '.git', 'hooks', 'pre-push'), `#!/bin/sh\ntouch "${pushing}"\nwhile [ ! -f "${go}" ]; do sleep 0.05; done\nexit 0\n`, { mode: 0o755 });
+  try {
+    const store = new Store(openDatabase(':memory:'));
+    const created: string[] = [];
+    class PrGitHub extends FakeGitHub {
+      override async createPullRequest(input: { head: string }) {
+        created.push(input.head);
+        return { ok: true, number: 9, url: 'https://github.com/o/r/pull/9' };
+      }
+    }
+    const rt = runtimeWith({ worker: writes });
+    const build = new BuildOrchestrator({ store, runtime: rt.runtime, context: new ContextEngine(store), github: new PrGitHub() });
+    const project = store.createProject({ name: 'P', repoPath: repo, githubRepo: 'o/r' });
+    const task = store.createTask({ projectId: project.id, title: 'T' });
+    const run = build.startTask(task.id);
+    await until(() => fs.existsSync(pushing));
+    build.cancelTask(task.id);
+    fs.writeFileSync(go, '');
+    const done = await run.done;
+    assert.deepEqual([done.status, done.blockedReason, done.prNumber], ['blocked', CANCELLED, null]);
+    assert.deepEqual(created, [], 'gh pr create is not run after a cancel');
+    assert.deepEqual(store.taskEvents.page(task.id).events.filter((e) => e.kind === 'pr'), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
