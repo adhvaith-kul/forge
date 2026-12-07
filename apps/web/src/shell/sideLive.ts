@@ -16,6 +16,8 @@ export function sideThreadEvent(event: ServerEvent): ServerEvent | null {
       const { projectId, sideChatId, authorId, turnId, delta } = event;
       return { type: 'studio.delta', projectId, initiativeId: sideChatId, authorId, turnId, kind: 'chat', delta };
     }
+    case 'sidechat.thought':
+      return { type: 'studio.thought', projectId: event.projectId, initiativeId: event.sideChatId, turnId: event.turnId, delta: event.delta };
     case 'sidechat.tool':
       return { type: 'studio.tool', projectId: event.projectId, initiativeId: event.sideChatId, turnId: event.turnId, phase: event.phase, name: event.name };
     case 'sidechat.message':

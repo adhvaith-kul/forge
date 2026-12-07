@@ -657,10 +657,23 @@ export interface ContextSnapshot {
   provider: ProviderKind;
   model: string;
   tier: RuntimeTier;
+  /** The context window: as the agent reported it when `usageSource` is `reported`, else as the runtime resolves it. */
   modelWindow: number;
+  /** Tokens in the window: as the agent reported it when `usageSource` is `reported`, else the ledger's estimate. */
   usedTokens: number;
   freeTokens: number;
+  /** `usedTokens / modelWindow`, bounded to 1: what the fill meter and the auto-handoff threshold read. */
   fillRatio: number;
+  /**
+   * `reported`: the agent itself reported its context use and window after its last turn in this epoch (ACP
+   * `usage_update`); `estimated`: nothing was reported, and the figures are the ledger's estimate (~3.8 chars a token)
+   * against the window the runtime resolves. Absent on snapshots from older servers (estimated).
+   */
+  usageSource?: 'reported' | 'estimated';
+  /** The ledger's own estimate of what it recorded (the categories' sum), whichever `usageSource` is. */
+  ledgerTokens?: number;
+  /** When the reported figures were reported; absent when estimated. */
+  reportedAt?: string;
   handoffThreshold: number;
   epoch: number;
   handoffCount: number;
@@ -731,11 +744,14 @@ export type ServerEvent =
   | { type: 'studio.delta'; projectId: string; initiativeId: string; authorId: string; turnId: string; kind: Turn['kind']; delta: string }
   | { type: 'studio.turn'; projectId: string; initiativeId: string; turn: Turn; state: 'start' | 'end' }
   | { type: 'studio.tool'; projectId: string; initiativeId: string; turnId: string; phase: 'start' | 'end'; name: string }
+  /** The model's reasoning in a `chat` turn, as it is written (where the provider sends it). */
+  | { type: 'studio.thought'; projectId: string; initiativeId: string; turnId: string; delta: string }
   | { type: 'sidechat.updated'; projectId: string; initiativeId: string; sideChatId: string }
   | { type: 'sidechat.message'; projectId: string; initiativeId: string; sideChatId: string; message: SideChatMessage }
   | { type: 'sidechat.turn'; projectId: string; initiativeId: string; sideChatId: string; turn: SideTurn; state: 'start' | 'end' }
   | { type: 'sidechat.delta'; projectId: string; initiativeId: string; sideChatId: string; authorId: string; turnId: string; delta: string }
   | { type: 'sidechat.tool'; projectId: string; initiativeId: string; sideChatId: string; turnId: string; phase: 'start' | 'end'; name: string }
+  | { type: 'sidechat.thought'; projectId: string; initiativeId: string; sideChatId: string; turnId: string; delta: string }
   | { type: 'blueprint.updated'; projectId: string; docId: string }
   | { type: 'task.updated'; projectId: string; taskId: string }
   | { type: 'inbox.updated'; projectId: string }

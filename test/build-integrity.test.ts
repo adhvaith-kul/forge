@@ -488,7 +488,7 @@ test('Inbox retry / rework re-run the worker with check errors or reviewer findi
 // ---------------------------------------------------------------------------
 // Blocker 4 + Warning 7: ACP permission policy & stop reasons
 // ---------------------------------------------------------------------------
-function permissionAgent(kind: string | undefined, stopReason = 'end_turn') {
+function permissionAgent(kind: string | undefined, stopReason = 'end_turn', more: Record<string, unknown> = {}) {
   const outcomes: unknown[] = [];
   const app = agent({ name: 'perm-agent' })
     .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
@@ -496,7 +496,7 @@ function permissionAgent(kind: string | undefined, stopReason = 'end_turn') {
     .onRequest('session/prompt', async (ctx) => {
       const perm = await ctx.client.request('session/request_permission', {
         sessionId: ctx.params.sessionId,
-        toolCall: { toolCallId: 't1', title: 'Some tool', ...(kind ? { kind } : {}) },
+        toolCall: { toolCallId: 't1', title: 'Some tool', ...(kind ? { kind } : {}), ...more },
         options: [
           { optionId: 'once', name: 'Allow', kind: 'allow_once' },
           { optionId: 'rej', name: 'Reject', kind: 'reject_once' },
@@ -511,8 +511,8 @@ function permissionAgent(kind: string | undefined, stopReason = 'end_turn') {
 test('ACP: read_only (the default) rejects mutating/executing tools; workspace_write allows them', async () => {
   const req = (over: Partial<RuntimeTurnRequest> = {}) =>
     ({ provider: 'claude-acp', model: 'x', systemPrompt: 's', messages: [{ role: 'user', content: 'hi' }], ...over }) as RuntimeTurnRequest;
-  const decide = async (kind: string | undefined, over: Partial<RuntimeTurnRequest> = {}) => {
-    const a = permissionAgent(kind);
+  const decide = async (kind: string | undefined, over: Partial<RuntimeTurnRequest> = {}, more: Record<string, unknown> = {}) => {
+    const a = permissionAgent(kind, 'end_turn', more);
     await runAcpClientTurn(a.app, req(over), '/tmp');
     return a.outcomes[0];
   };
@@ -522,7 +522,10 @@ test('ACP: read_only (the default) rejects mutating/executing tools; workspace_w
   for (const kind of ['read', 'search', 'think']) {
     assert.deepEqual(await decide(kind), { outcome: 'selected', optionId: 'once' }, kind);
   }
-  assert.deepEqual(await decide('edit', { permissionPolicy: 'workspace_write' }), { outcome: 'selected', optionId: 'once' });
+  // workspace_write: an edit inside the worktree is allowed; one that names no path is refused (fail closed).
+  assert.deepEqual(await decide('edit', { permissionPolicy: 'workspace_write' }, { locations: [{ path: 'src/a.ts' }] }), { outcome: 'selected', optionId: 'once' });
+  assert.deepEqual(await decide('edit', { permissionPolicy: 'workspace_write' }), { outcome: 'selected', optionId: 'rej' });
+  assert.deepEqual(await decide('execute', { permissionPolicy: 'workspace_write' }), { outcome: 'selected', optionId: 'once' });
   assert.deepEqual(await decide('execute', { permissionPolicy: 'read_only' }), { outcome: 'selected', optionId: 'rej' });
 
   // Cancelled / refused turns are failures, not successful answers.

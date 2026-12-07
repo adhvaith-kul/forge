@@ -211,6 +211,7 @@ function eventRow(
     case 'log':
     case 'tool':
     case 'agent_text':
+    case 'agent_thought':
     case 'feedback_sent': // part of the request it belongs to
     case 'feedback_returned':
       return null;

@@ -265,6 +265,10 @@ export interface StudioHooks extends SideChatHooks {
   onDelta?: (projectId: string, turn: Turn, delta: string) => void;
   onTurn?: (projectId: string, turn: Turn, state: 'start' | 'end') => void;
   onTool?: (projectId: string, turn: Turn, phase: 'start' | 'end', name: string) => void;
+  /** The model's reasoning in a `chat` turn, as it is written (where its provider sends it). */
+  onThought?: (projectId: string, turn: Turn, delta: string) => void;
+  /** The same for a side chat's turn. */
+  onSideThought?: (projectId: string, turn: SideTurn, delta: string) => void;
   onMessage?: (projectId: string, initiativeId: string, msg: StudioMessage) => void;
   onInitiativeUpdated?: (projectId: string, initiativeId: string) => void;
   onBlueprintUpdated?: (projectId: string, docId: string) => void;
@@ -449,12 +453,15 @@ export class StudioService {
     if (signal?.aborted) throw cancelled();
     let result: RuntimeTurnResult;
     // A stopped call may still stream for a moment: nothing it says after the stop is passed on.
-    const { onTextDelta, onToolEvent } = request;
+    const { onTextDelta, onThoughtDelta, onToolEvent } = request;
     const guarded: RuntimeTurnRequest = {
       ...request,
       signal,
       onTextDelta: onTextDelta && ((delta) => void (signal?.aborted || onTextDelta(delta))),
-      onToolEvent: onToolEvent && ((ev) => void (signal?.aborted || onToolEvent(ev))),
+      onThoughtDelta: onThoughtDelta && ((delta) => void (signal?.aborted || onThoughtDelta(delta))),
+      // A stop still ends the calls it cut short (the runtime settles them as `cancelled`), so none is left running.
+      onToolEvent:
+        onToolEvent && ((ev) => void ((signal?.aborted && !(ev.phase === 'end' && ev.status === 'cancelled')) || onToolEvent(ev))),
     };
     try {
       result = await this.runtime.runTurn(guarded);
@@ -737,6 +744,7 @@ export class StudioService {
     /** Opened for Tier 2 only, closed after the call. */
     openMcp?: () => ReturnType<StudioMcpSessionFactory> | undefined;
     onTextDelta: (delta: string) => void;
+    onThoughtDelta?: (delta: string) => void;
     onToolEvent: RuntimeTurnRequest['onToolEvent'];
     obsMeta: Record<string, unknown>;
   }): Promise<{ result: RuntimeTurnResult; sessionId: string }> {
@@ -800,6 +808,7 @@ export class StudioService {
         apiKeys: this.getApiKeys(),
         tools: [contextQuery, ...(input.moreTools ?? [])],
         onTextDelta: input.onTextDelta,
+        onThoughtDelta: input.onThoughtDelta,
         onToolEvent: input.onToolEvent,
       });
     } catch (err) {
@@ -841,9 +850,9 @@ export class StudioService {
       label: `${role.toUpperCase()} reply`,
       content: result.text,
     });
-    this.hooks.onContextUpdated?.(projectId, session.id);
-
+    // Recorded before the context is announced: the call's reported usage is part of what the snapshot shows.
     this.recordCall(projectId, session.id, 'turn', result, input.obsMeta);
+    this.hooks.onContextUpdated?.(projectId, session.id);
     return { result, sessionId: session.id };
   }
 
@@ -916,6 +925,7 @@ export class StudioService {
         },
       ],
       onTextDelta: (delta) => this.hooks.onDelta?.(projectId, turn, delta),
+      onThoughtDelta: (delta) => this.hooks.onThought?.(projectId, turn, delta),
       onToolEvent: this.toolEvents(projectId, turn),
       obsMeta: { scope: 'studio', role, initiativeId: initiative.id },
     });
@@ -969,6 +979,7 @@ export class StudioService {
       },
       openMcp: () => this.createMcpSession?.({ projectId: project.id, sideChatId: chat.id, actor: agentOf(role), tools: ['context_query'] }),
       onTextDelta: (delta) => this.hooks.onSideDelta?.(project.id, turn, delta),
+      onThoughtDelta: (delta) => this.hooks.onSideThought?.(project.id, turn, delta),
       onToolEvent: (ev) => this.hooks.onSideTool?.(project.id, turn, ev.phase, ev.name.slice(0, MAX_TOOL_NAME)),
       obsMeta: { scope: 'side_chat', role, initiativeId: initiative.id, sideChatId: chat.id },
     });
@@ -1085,8 +1096,15 @@ export class StudioService {
       cacheWriteTokens: result.usage.cacheWriteTokens,
       costUsd: result.usage.costUsd,
       durationMs: result.durationMs,
-      meta,
+      meta: {
+        ...meta,
+        ...(result.usage.usageSource ? { usageSource: result.usage.usageSource } : {}),
+        ...(result.usage.contextUsed !== undefined ? { contextUsed: result.usage.contextUsed } : {}),
+        ...(result.usage.contextWindow !== undefined ? { contextWindow: result.usage.contextWindow } : {}),
+      },
     });
+    // The agent's own figures for the session's context, when it reported them, drive its fill meter and handoff.
+    if (sessionId !== null) this.context.recordReportedUsage(sessionId, result.usage);
   }
 
   /**

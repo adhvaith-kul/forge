@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Archive,
   BookOpen,
+  Cpu,
   GitBranch,
   Info,
   MessageSquare,
@@ -30,6 +31,11 @@ export const CATEGORY_META: Record<ContextCategory, { label: string; color: stri
   tools: { label: 'Tools & File Reads', color: 'var(--draft)', Icon: Wrench },
   free: { label: 'Free Headroom', color: 'var(--ink-3)', Icon: Sparkles },
 };
+
+/** A cell of the window the agent reported in use beyond what the ledger recorded: the CLI's own context. */
+const AGENT_CELL = { label: "CLI's own context (tools, history, its prompt)", color: 'var(--ink-2)', Icon: Cpu } as const;
+type Cell = ContextCategory | 'agent';
+const cellMeta = (cell: Cell) => (cell === 'agent' ? AGENT_CELL : CATEGORY_META[cell]);
 
 function tint(color: string, pct: number): string {
   return `color-mix(in oklab, ${color} ${pct}%, transparent)`;
@@ -190,12 +196,18 @@ export function ContextGrid({
   const inspectedItem = snapshot.items.find((i) => i.id === inspectedItemId && i.vaultHandle) ?? null;
   const family = PROVIDER_FAMILY[snapshot.provider];
 
-  // 100 cells (10×10), each 1% of the model window.
-  const cells: ContextCategory[] = [];
+  const reported = snapshot.usageSource === 'reported';
+  // 100 cells (10×10), each 1% of the model window: the ledger's categories, then (when the agent reported its use) the
+  // rest of what it reported, which is its own context.
+  const cells: Cell[] = [];
   for (const cat of snapshot.categories) {
     if (cat.category === 'free') continue;
     const count = cat.tokens > 0 ? Math.max(1, Math.round((cat.tokens / snapshot.modelWindow) * 100)) : 0;
     for (let i = 0; i < count && cells.length < 100; i++) cells.push(cat.category);
+  }
+  if (reported) {
+    const usedCells = Math.min(100, Math.round(snapshot.fillRatio * 100));
+    while (cells.length < usedCells) cells.push('agent');
   }
   while (cells.length < 100) cells.push('free');
   const thresholdCell = Math.round(snapshot.handoffThreshold * 100);
@@ -301,6 +313,17 @@ export function ContextGrid({
               <Badge mono>
                 Epoch {snapshot.epoch} · {snapshot.handoffCount} handoff{snapshot.handoffCount === 1 ? '' : 's'}
               </Badge>
+              <Badge
+                mono
+                tone={reported ? 'cyan' : 'neutral'}
+                title={
+                  reported
+                    ? `The CLI reported its context use and window after its last turn${snapshot.reportedAt ? ` (${new Date(snapshot.reportedAt).toLocaleString()})` : ''}.`
+                    : 'No usage was reported: the figures are estimated from the items Assembly Line recorded.'
+                }
+              >
+                {reported ? 'Reported by CLI' : 'Estimated from ledger'}
+              </Badge>
             </div>
           </div>
           <div className="w-full max-w-[280px] text-[11px] text-[var(--ink-3)]">
@@ -321,15 +344,25 @@ export function ContextGrid({
           </p>
         )}
 
-        {cli && (
+        {(cli || reported) && (
           <div className="border-b border-[var(--line)] px-6 py-3">
             <Notice>
               <Info className="mt-px" />
-              <span>
-                This is an estimate (about 3.8 characters per token) of the items Assembly Line has recorded for this session, such as its system
-                policy, briefs and replies. It does not measure the CLI&apos;s own context window. Surgical pruning is not available for CLI
-                sessions: Fresh Handoff starts a new epoch from a compiled brief.
-              </span>
+              {reported ? (
+                <span>
+                  The fill and the window are what the CLI reported after its last turn: {fmtTokens(snapshot.usedTokens)} of{' '}
+                  {fmtTokens(snapshot.modelWindow)} tokens. They set when the next handoff happens. The categories are Assembly Line&apos;s
+                  estimate (about 3.8 characters per token) of the items it recorded
+                  {snapshot.ledgerTokens !== undefined ? `, ${fmtTokens(snapshot.ledgerTokens)} tokens` : ''}; the rest is the CLI&apos;s own
+                  context.{cli ? ' Surgical pruning is not available for CLI sessions: Fresh Handoff starts a new epoch from a compiled brief.' : ''}
+                </span>
+              ) : (
+                <span>
+                  This is an estimate (about 3.8 characters per token) of the items Assembly Line has recorded for this session, such as its system
+                  policy, briefs and replies, against the model&apos;s known window. The CLI did not report its own context use. Surgical pruning is
+                  not available for CLI sessions: Fresh Handoff starts a new epoch from a compiled brief.
+                </span>
+              )}
             </Notice>
           </div>
         )}
@@ -386,7 +419,7 @@ export function ContextGrid({
           <div>
             <div className="grid grid-cols-10 gap-[3px]" role="img" aria-label={`Context window ${pct.toFixed(0)}% full`}>
               {cells.map((cat, idx) => {
-                const meta = CATEGORY_META[cat];
+                const meta = cellMeta(cat);
                 const isThreshold = idx === thresholdCell - 1;
                 return (
                   <div

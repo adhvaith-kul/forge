@@ -11,6 +11,10 @@ export const TASK_EVENT_LIMITS = {
   agentTextMs: 1_000,
   agentTextChars: 2_000,
   maxToolName: 200,
+  /** A tool event's id, kind and status; its input (as JSON) and output. */
+  maxToolField: 200,
+  maxToolInput: 1_000,
+  maxToolOutput: 2_000,
 } as const;
 
 /** `text` cut to `max` characters, ending in `…` when cut, and never through a surrogate pair. */
@@ -59,9 +63,27 @@ export const TaskEventSchema = z.discriminatedUnion('kind', [
     }),
   ),
   eventOf('log', NoData),
-  eventOf('tool', z.object({ name: z.string(), phase: z.enum(['start', 'end']) })),
+  /**
+   * A tool call starting or ending. Detail where the runtime gives it (absent in events written before it was kept):
+   * the call's `id` and `kind`, its `input` as JSON, and at its end its `output` and `status` (e.g. `completed`,
+   * `failed`, `cancelled`, `interrupted`, `unfinished`), each bounded.
+   */
+  eventOf(
+    'tool',
+    z.object({
+      name: z.string(),
+      phase: z.enum(['start', 'end']),
+      id: z.string().max(TASK_EVENT_LIMITS.maxToolField).optional(),
+      kind: z.string().max(TASK_EVENT_LIMITS.maxToolField).optional(),
+      status: z.string().max(TASK_EVENT_LIMITS.maxToolField).optional(),
+      input: z.string().max(TASK_EVENT_LIMITS.maxToolInput).optional(),
+      output: z.string().max(TASK_EVENT_LIMITS.maxToolOutput).optional(),
+    }),
+  ),
   /** A piece of the worker's own text, in order. */
   eventOf('agent_text', NoData),
+  /** A piece of the worker's reasoning, in order (where its provider sends it). */
+  eventOf('agent_thought', NoData),
   eventOf('commit', z.object({ sha: z.string().nullable(), committed: z.boolean(), files: z.number().int().nonnegative() })),
   /** One per check. */
   eventOf(

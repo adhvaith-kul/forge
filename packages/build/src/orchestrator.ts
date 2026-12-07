@@ -73,6 +73,16 @@ const DEFAULT_MEMORY_DOC = '# Project Memory & Conventions\n';
 const CANCELLED = 'Cancelled by user';
 const NO_CHANGES = 'Worker completed without making any file changes';
 
+/** What a turn's usage adds to its obs record: where its figures came from, and the agent's own context figures. */
+function usageMeta(usage: RuntimeTurnResult['usage']): Record<string, unknown> {
+  return {
+    ...(usage.usageSource ? { usageSource: usage.usageSource } : {}),
+    ...(usage.contextUsed !== undefined ? { contextUsed: usage.contextUsed } : {}),
+    ...(usage.contextWindow !== undefined ? { contextWindow: usage.contextWindow } : {}),
+    ...(usage.sessionCostUsd !== undefined ? { sessionCostUsd: usage.sessionCostUsd } : {}),
+  };
+}
+
 /** Thrown at the first checkpoint after {@link BuildOrchestrator.cancelTask}; the task has recorded it already. */
 class RunCancelled extends Error {
   constructor() {
@@ -788,8 +798,17 @@ export class BuildOrchestrator {
           if (delta.length > 0) onActivity();
           runLog.text(delta);
         },
-        onToolEvent: (ev) => {
+        onThoughtDelta: (delta) => {
           if (signal.aborted) return;
+          if (delta.length > 0) onActivity();
+          runLog.thought(delta);
+        },
+        onToolEvent: (ev) => {
+          // A stop still ends the calls it cut short (the runtime settles them as `cancelled`), so no call is left running.
+          if (signal.aborted) {
+            if (ev.phase === 'end' && ev.status === 'cancelled') runLog.tool(ev);
+            return;
+          }
           onActivity();
           runLog.tool(ev);
         },
@@ -815,6 +834,8 @@ export class BuildOrchestrator {
     if (workerRes.externalSessionId) {
       this.store.updateSession(session.id, { externalSessionId: workerRes.externalSessionId });
     }
+    // The CLI's own figures for its context, when it reported them, drive the fill meter and the next handoff.
+    this.context.recordReportedUsage(session.id, workerRes.usage);
 
     this.context.recordItem({
       sessionId: session.id,
@@ -837,7 +858,12 @@ export class BuildOrchestrator {
       cacheWriteTokens: workerRes.usage.cacheWriteTokens,
       costUsd: workerRes.usage.costUsd,
       durationMs: workerRes.durationMs,
-      meta: { scope: 'build_worker', taskId: task.id, ...(workerRes.modelNote ? { modelNote: workerRes.modelNote } : {}) },
+      meta: {
+        scope: 'build_worker',
+        taskId: task.id,
+        ...(workerRes.modelNote ? { modelNote: workerRes.modelNote } : {}),
+        ...usageMeta(workerRes.usage),
+      },
     });
 
     // 3. Commit, and record the one diff that everything after this reads: the pair `baseSha..headSha`

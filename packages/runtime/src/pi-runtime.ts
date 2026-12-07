@@ -137,6 +137,8 @@ export class PiAiRuntime implements AgentRuntime {
         if (ev.type === 'text_delta') {
           roundText += ev.delta;
           req.onTextDelta?.(ev.delta);
+        } else if (ev.type === 'thinking_delta') {
+          if (ev.delta.length > 0) req.onThoughtDelta?.(ev.delta);
         } else if (ev.type === 'done') {
           doneMessage = ev.message;
           usage.inputTokens += ev.message.usage.input;
@@ -169,18 +171,26 @@ export class PiAiRuntime implements AgentRuntime {
         if (req.signal?.aborted) throw new Error('aborted');
         const handler = toolsByName.get(call.name);
         const args = (call.arguments ?? {}) as Record<string, unknown>;
-        req.onToolEvent?.({ phase: 'start', name: call.name, args });
+        const detail = { id: call.id, input: args };
+        req.onToolEvent?.({ phase: 'start', name: call.name, args, ...detail });
         let resultText: string;
         let isError = false;
         try {
           resultText = handler ? await handler.execute(args) : `Unknown tool: ${call.name}`;
         } catch (err) {
-          if (req.signal?.aborted) throw err;
+          if (req.signal?.aborted) {
+            // Every call that starts also ends, on a stop too.
+            req.onToolEvent?.({ phase: 'end', name: call.name, args, ...detail, status: 'cancelled' });
+            throw err;
+          }
           isError = true;
           resultText = `Tool error: ${(err as Error).message}`;
         }
-        if (req.signal?.aborted) throw new Error('aborted');
-        req.onToolEvent?.({ phase: 'end', name: call.name, args, result: resultText });
+        if (req.signal?.aborted) {
+          req.onToolEvent?.({ phase: 'end', name: call.name, args, ...detail, status: 'cancelled' });
+          throw new Error('aborted');
+        }
+        req.onToolEvent?.({ phase: 'end', name: call.name, args, result: resultText, ...detail, output: resultText, status: isError ? 'failed' : 'completed' });
         toolCalls.push({ name: call.name, args, result: resultText });
         messages.push({
           role: 'toolResult',

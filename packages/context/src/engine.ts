@@ -35,6 +35,26 @@ export interface EpochContext {
 
 const HANDOFF_BRIEF_LABEL_PREFIX = 'Compiled Handoff Brief';
 
+/** Sessions whose reported usage is remembered; the oldest report is dropped beyond it (TigerStyle: bounded). */
+const MAX_REPORTED_SESSIONS = 2_000;
+
+/** What an agent reported of its own context after a turn (`TurnUsage.contextUsed`/`contextWindow`). */
+export interface ReportedContextUsage {
+  contextUsed?: number;
+  contextWindow?: number;
+}
+
+/** A session's last reported usage, with what it was reported for: it holds only while all of that is unchanged. */
+interface ReportedEntry {
+  epoch: number;
+  provider: ProviderKind;
+  model: string;
+  externalSessionId: string | null;
+  used: number;
+  window: number;
+  at: string;
+}
+
 export interface PruneResult {
   sessionId: string;
   prunedItemIds: string[];
@@ -52,6 +72,11 @@ export interface PruneResult {
 export class ContextEngine {
   readonly store: Store;
   readonly vault: ContextVault;
+  /**
+   * The last usage each session's agent reported, in memory: after a restart a session is estimated until its agent
+   * reports again. Kept apart from the ledger, which stays this client's own estimate of what it recorded.
+   */
+  private readonly reported = new Map<string, ReportedEntry>();
 
   constructor(store: Store) {
     this.store = store;
@@ -74,6 +99,7 @@ export class ContextEngine {
     const existing = this.store.findSession(input.projectId, input.scopeType, input.scopeId, input.agentRole);
     if (existing) {
       const changed = existing.provider !== input.provider || existing.model !== input.model || existing.tier !== input.tier;
+      if (changed) this.reported.delete(existing.id); // another agent: what the old one reported says nothing of it
       if (changed || (input.modelWindow !== undefined && existing.modelWindow !== input.modelWindow)) {
         return this.store.updateSession(existing.id, {
           provider: input.provider,
@@ -120,6 +146,43 @@ export class ContextEngine {
     });
   }
 
+  /**
+   * What the session's agent reported of its own context after a turn: its use and window, which the snapshot, the fill
+   * meter and the auto-handoff threshold then read instead of the ledger's estimate. A turn that reported neither (or
+   * no window) clears the last report, so the session is estimated again. The report holds until the session rotates,
+   * changes agent or model, or loses its CLI session.
+   */
+  recordReportedUsage(sessionId: string, usage: ReportedContextUsage): void {
+    const session = this.store.getSession(sessionId);
+    assert(session, 'SESSION_NOT_FOUND', `Agent session ${sessionId} not found`);
+    const { contextUsed: used, contextWindow: window } = usage;
+    this.reported.delete(sessionId);
+    const valid = (n: number | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+    if (!valid(used) || !valid(window) || window === 0) return;
+    if (this.reported.size >= MAX_REPORTED_SESSIONS) this.reported.delete(this.reported.keys().next().value!);
+    this.reported.set(sessionId, {
+      epoch: session.epoch,
+      provider: session.provider,
+      model: session.model,
+      externalSessionId: session.externalSessionId,
+      used: Math.round(used),
+      window: Math.round(window),
+      at: new Date().toISOString(),
+    });
+  }
+
+  /** The session's last report, when it still describes the session as it is now. */
+  private reportedFor(session: AgentSessionRow): ReportedEntry | null {
+    const r = this.reported.get(session.id);
+    if (!r) return null;
+    const current =
+      r.epoch === session.epoch &&
+      r.provider === session.provider &&
+      r.model === session.model &&
+      r.externalSessionId === session.externalSessionId;
+    return current ? r : null;
+  }
+
   snapshot(sessionId: string): ContextSnapshot {
     const session = this.store.getSession(sessionId);
     assert(session, 'SESSION_NOT_FOUND', `Agent session ${sessionId} not found`);
@@ -128,16 +191,20 @@ export class ContextEngine {
     const totals = new Map<Exclude<ContextCategory, 'free'>, { tokens: number; count: number }>();
     for (const c of ACTIVE_CATEGORIES) totals.set(c, { tokens: 0, count: 0 });
 
-    let usedTokens = 0;
+    let ledgerTokens = 0;
     for (const item of items) {
       const bucket = totals.get(item.category)!;
       bucket.tokens += item.tokens;
       bucket.count += 1;
-      usedTokens += item.tokens;
+      ledgerTokens += item.tokens;
     }
 
-    const freeTokens = Math.max(0, session.modelWindow - usedTokens);
-    const fillRatio = Math.min(1, usedTokens / Math.max(1, session.modelWindow));
+    // The agent's own figures when it reported them for the session as it is; else the ledger against the known window.
+    const reported = this.reportedFor(session);
+    const modelWindow = reported ? reported.window : session.modelWindow;
+    const usedTokens = reported ? reported.used : ledgerTokens;
+    const freeTokens = Math.max(0, modelWindow - usedTokens);
+    const fillRatio = Math.min(1, usedTokens / Math.max(1, modelWindow));
 
     const categories: ContextCategoryStat[] = [
       ...ACTIVE_CATEGORIES.map((category) => {
@@ -145,14 +212,14 @@ export class ContextEngine {
         return {
           category,
           tokens: b.tokens,
-          percentage: Number(((b.tokens / Math.max(1, session.modelWindow)) * 100).toFixed(2)),
+          percentage: Number(((b.tokens / Math.max(1, modelWindow)) * 100).toFixed(2)),
           itemCount: b.count,
         };
       }),
       {
         category: 'free',
         tokens: freeTokens,
-        percentage: Number(((freeTokens / Math.max(1, session.modelWindow)) * 100).toFixed(2)),
+        percentage: Number(((freeTokens / Math.max(1, modelWindow)) * 100).toFixed(2)),
         itemCount: 0,
       },
     ];
@@ -164,10 +231,13 @@ export class ContextEngine {
       provider: session.provider,
       model: session.model,
       tier: session.tier,
-      modelWindow: session.modelWindow,
+      modelWindow,
       usedTokens,
       freeTokens,
       fillRatio: Number(fillRatio.toFixed(4)),
+      usageSource: reported ? 'reported' : 'estimated',
+      ledgerTokens,
+      ...(reported ? { reportedAt: reported.at } : {}),
       handoffThreshold: session.handoffThreshold,
       epoch: session.epoch,
       handoffCount: session.handoffCount,
@@ -445,6 +515,7 @@ export class ContextEngine {
     const systemItems = currentItems.filter((i) => i.category === 'system');
 
     const nextEpoch = session.epoch + 1;
+    this.reported.delete(sessionId); // the next epoch starts a new CLI session, which has reported nothing yet
     this.store.updateSession(sessionId, {
       epoch: nextEpoch,
       handoffCount: session.handoffCount + 1,

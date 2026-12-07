@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TaskEvent, TaskEventPage } from '#shared';
 import { createTaskEvents } from '../apps/web/src/shell/taskEvents.ts';
+import { logRows } from '../apps/web/src/pr/runLog.ts';
+import { RunLog } from '../packages/build/src/run-log.ts';
+import { openDatabase, Store } from '#store';
 
 const tick = () => new Promise((r) => setImmediate(r));
 
@@ -254,4 +257,48 @@ test('at most maxTasks logs are kept; the one opened longest ago goes first', as
   for (const id of ['t1', 't2', 't3', 't1', 't4']) await s.store.open(id);
   assert.equal(s.store.get('t2').loaded, false);
   assert.equal(s.store.get('t1').loaded, true);
+});
+
+test('the run log keeps the worker\'s reasoning apart from its text, and each tool call with its input, output and status', () => {
+  const store = new Store(openDatabase(':memory:'));
+  const project = store.createProject({ name: 'Log', repoPath: '/tmp/al-log' });
+  const task = store.createTask({ projectId: project.id, title: 'Log it' });
+  const emitted: TaskEvent[] = [];
+  const log = new RunLog({ store, taskId: task.id, run: 1, emit: (e) => emitted.push(e) });
+  log.thought('Let me ');
+  log.thought('look.');
+  log.tool({ phase: 'start', name: 'Read a.ts', id: 'r1', kind: 'read', input: { path: 'a.ts' } });
+  log.tool({ phase: 'end', name: 'Read a.ts', id: 'r1', kind: 'read', input: { path: 'a.ts' }, output: 'x'.repeat(5_000), status: 'completed' });
+  log.text('Reading ');
+  log.thought('Hmm.');
+  log.text('done.');
+  log.tool({ phase: 'start', name: 'Edit', id: 'e1', kind: 'edit' });
+  log.tool({ phase: 'end', name: 'Edit', id: 'e1', kind: 'edit', status: 'cancelled' });
+  log.endAgent();
+  log.thought('too late');
+
+  assert.deepEqual(
+    emitted.map((e) => [e.kind, e.kind === 'tool' ? `${e.data.phase}:${e.data.status ?? ''}` : e.text, e.level]),
+    [
+      ['agent_thought', 'Let me look.', 'info'],
+      ['tool', 'start:', 'info'],
+      ['tool', 'end:completed', 'info'],
+      ['agent_text', 'Reading ', 'info'],
+      ['agent_thought', 'Hmm.', 'info'],
+      ['agent_text', 'done.', 'info'],
+      ['tool', 'start:', 'info'],
+      ['tool', 'end:cancelled', 'warn'],
+    ],
+  );
+  const end = emitted[2]!;
+  assert.ok(end.kind === 'tool');
+  assert.equal(end.data.input, '{"path":"a.ts"}');
+  assert.equal(end.data.output!.length, 2_000, 'bounded');
+  // What is stored reads back the same.
+  assert.deepEqual(store.taskEvents.page(task.id, { after: 0, limit: 100 }).events, emitted);
+
+  const rows = logRows(emitted).filter((r) => r.type === 'event').map((r) => (r.type === 'event' ? r.text.split('\n')[0] : ''));
+  assert.deepEqual(rows, ['Thinking: Let me look.', 'Read a.ts started', 'Read a.ts finished', 'Reading ', 'Thinking: Hmm.', 'done.', 'Edit started', 'Edit cancelled']);
+  const started = logRows(emitted).find((r) => r.type === 'event' && r.text.startsWith('Read a.ts started'));
+  assert.ok(started?.type === 'event' && started.text === 'Read a.ts started\n{"path":"a.ts"}', 'a start shows its input');
 });

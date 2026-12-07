@@ -7,6 +7,11 @@ export interface TurnActivity {
   readonly text: string | null;
   /** Names of the tool calls running now, oldest first. */
   readonly tools: readonly string[];
+  /**
+   * The model's reasoning so far, where its provider sends it; absent until some arrives. Like `text`, only kept for a
+   * turn seen from its start.
+   */
+  readonly thought?: string;
   /** Its message is stored: the thread shows that instead. */
   readonly replied: boolean;
 }
@@ -37,6 +42,7 @@ export type LiveAction =
 const MAX_TURNS = 200;
 const MAX_ENDED = 200;
 const MAX_TEXT = 200_000;
+const MAX_THOUGHT = 50_000;
 const MAX_TOOLS = 20;
 
 export const NO_LIVE: LiveState = { turns: [], activity: new Map(), seq: 0, ended: [] };
@@ -90,6 +96,12 @@ function reduceEvent(state: LiveState, event: ServerEvent): LiveState {
       return withActivity(state, event.turnId, (a) =>
         a.text === null || a.replied || a.text.length >= MAX_TEXT ? a : { ...a, text: (a.text + event.delta).slice(0, MAX_TEXT) },
       );
+    case 'studio.thought':
+      return withActivity(state, event.turnId, (a) => {
+        const so = a.thought ?? '';
+        if (a.text === null || a.replied || so.length >= MAX_THOUGHT) return a;
+        return { ...a, thought: (so + event.delta).slice(0, MAX_THOUGHT) };
+      });
     case 'studio.tool':
       return withActivity(state, event.turnId, (a) => {
         if (event.phase === 'start') return a.tools.length >= MAX_TOOLS ? a : { ...a, tools: [...a.tools, event.name] };
@@ -98,7 +110,7 @@ function reduceEvent(state: LiveState, event: ServerEvent): LiveState {
       });
     case 'studio.message': {
       const { turnId } = event.message.meta;
-      return typeof turnId === 'string' ? withActivity(state, turnId, (a) => ({ ...a, text: '', tools: [], replied: true })) : state;
+      return typeof turnId === 'string' ? withActivity(state, turnId, () => ({ text: '', tools: [], replied: true })) : state;
     }
     default:
       return state;
@@ -136,7 +148,8 @@ export function createLiveStore(schedule: (run: () => void) => void) {
     get: () => state,
     dispatch(action: LiveAction): void {
       state = liveReducer(state, action);
-      if (action.type !== 'event' || action.event.type !== 'studio.delta') emit();
+      // Text and reasoning arriving faster than the screen draws are shown once per `schedule`.
+      if (action.type !== 'event' || (action.event.type !== 'studio.delta' && action.event.type !== 'studio.thought')) emit();
       else if (!scheduled) {
         scheduled = true;
         schedule(() => {
