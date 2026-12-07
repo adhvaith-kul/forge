@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link2, GitBranch, GitMerge, CircleAlert, CircleCheck, LoaderCircle, Cpu, TriangleAlert } from 'lucide-react';
 import type { ProviderStatus } from '#shared';
 import { api, type RepoInspection } from '../api.ts';
-import { defaultRoles, ROLE_IDS, type RoleAssignment, type RoleId } from './defaultRoles.ts';
+import { defaultRoles, isRealProvider, ROLE_IDS, type RoleAssignment, type RoleId } from './defaultRoles.ts';
 import { Modal, ModalFooter } from './Modal.tsx';
 import { Badge, Button, Field, Input, Notice, Select } from './ui/index.ts';
 
@@ -40,7 +40,10 @@ export function NewProjectModal({
   open: boolean;
   onClose: () => void;
   onCreated: (projectId: string) => void;
-  /** Providers the app already detected; when empty or absent the dialog asks the server itself. */
+  /**
+   * Providers the app already detected, followed as they change. While none of them is a real, available provider the
+   * dialog asks the server itself each time it opens (detection may have finished, or a CLI been installed, since).
+   */
   providers?: ProviderStatus[];
 }) {
   const [name, setName] = useState('');
@@ -49,21 +52,27 @@ export function NewProjectModal({
   const [baseBranch, setBaseBranch] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [providersState, setProvidersState] = useState<ProvidersState>(() =>
-    knownProviders && knownProviders.length > 0 ? { phase: 'done', providers: knownProviders } : { phase: 'loading' },
-  );
+  const knownReady = (knownProviders ?? []).some(isRealProvider);
+  const [fetched, setFetched] = useState<ProvidersState>({ phase: 'loading' });
 
   useEffect(() => {
-    if (!open || providersState.phase !== 'loading') return;
+    if (!open || knownReady) return;
     let active = true;
+    setFetched({ phase: 'loading' });
     api
       .providers()
-      .then((res) => active && setProvidersState({ phase: 'done', providers: res.providers }))
-      .catch((e) => active && setProvidersState({ phase: 'error', message: (e as Error).message }));
+      .then((res) => active && setFetched({ phase: 'done', providers: res.providers }))
+      .catch((e) => active && setFetched({ phase: 'error', message: (e as Error).message }));
     return () => {
       active = false;
     };
-  }, [open, providersState.phase]);
+  }, [open, knownReady]);
+
+  // Rule: the app's providers when one of them is ready, else what the dialog's own request found.
+  const providersState = useMemo<ProvidersState>(
+    () => (knownReady ? { phase: 'done', providers: knownProviders! } : fetched),
+    [knownReady, knownProviders, fetched],
+  );
 
   const roles = useMemo(
     () => (providersState.phase === 'done' ? defaultRoles(providersState.providers) : {}),

@@ -114,6 +114,10 @@ export class FakeRuntime implements AgentRuntime {
     }
 
     const toolCalls = this.live ? await playLive(req, text) : [];
+    if (process.env.AL_DEMO === '1') {
+      const note = await writeDemoWorkerNote(req, lastUser);
+      if (note) toolCalls.push(note);
+    }
     if (!this.live) req.onTextDelta?.(text);
     const inputTokens = Math.max(50, Math.ceil(prompt.length / 4));
     const outputTokens = Math.max(20, Math.ceil(text.length / 4));
@@ -149,6 +153,57 @@ async function playLive(req: RuntimeTurnRequest, text: string): Promise<RuntimeT
     req.onTextDelta?.(text.slice(at, at + size));
   }
   return toolCalls;
+}
+
+/** Where a demo worker writes: one note per task, so tasks built in parallel never touch the same file. */
+export const DEMO_WORKER_NOTES_DIR = 'demo-worker-notes';
+const DEMO_SLUG_MAX_CHARS = 60;
+
+/** The task a Build worker brief names on its first line (`# Task: <title> (<track> track)`), or null. */
+function briefTaskTitle(brief: string): string | null {
+  const m = /^# Task: (.+) \([a-z]+ track\)$/m.exec(brief);
+  return m ? m[1]!.trim() : null;
+}
+
+/** The note a demo worker writes for `title`: `demo-worker-notes/<slug>.md`. */
+export function demoWorkerNotePath(title: string | null): string {
+  const slug = (title ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, DEMO_SLUG_MAX_CHARS)
+    .replace(/-+$/, '');
+  return `${DEMO_WORKER_NOTES_DIR}/${slug || 'task'}.md`;
+}
+
+/**
+ * Demo mode (`AL_DEMO=1`) only: a turn offered `write_file` is a Build worker's, and the simulator writes a small,
+ * deterministic note through it so the run has a real diff to commit, review and merge. Each further turn on the same
+ * task (rework) appends one revision line, so it changes the file again. Null when the turn is not a worker's.
+ */
+async function writeDemoWorkerNote(req: RuntimeTurnRequest, brief: string): Promise<RuntimeTurnResult['toolCalls'][number] | null> {
+  const write = req.tools?.find((t) => t.name === 'write_file');
+  if (!write) return null;
+  const title = briefTaskTitle(brief);
+  const notePath = demoWorkerNotePath(title);
+  let previous = '';
+  const read = req.tools?.find((t) => t.name === 'read_file');
+  if (read) {
+    try {
+      previous = await read.execute({ path: notePath });
+    } catch {
+      previous = ''; // no note yet
+    }
+  }
+  const revision = (previous.match(/^- Revision \d+$/gm)?.length ?? 0) + 1;
+  const content = previous
+    ? `${previous.replace(/\n*$/, '\n')}- Revision ${revision}\n`
+    : [`# ${title ?? 'Demo task'}`, '', 'Written by the offline simulator in demo mode so this run has a real change.', '', `- Revision ${revision}`, ''].join('\n');
+  const args = { path: notePath, content };
+  req.onToolEvent?.({ phase: 'start', name: write.name, args });
+  const result = await write.execute(args);
+  req.onToolEvent?.({ phase: 'end', name: write.name, args, result });
+  return { name: write.name, args, result };
 }
 
 function firstLine(text: string): string {
