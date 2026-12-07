@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Upload } from 'lucide-react';
-import { useFileDrop } from '@chassis/chat';
+import { useFileDrop } from '@namay-foundry/chat';
 import { composerAttachments } from '../../shell/composerAttachments.ts';
 import type { ThreadHome } from '../../shell/composerDrafts.ts';
 

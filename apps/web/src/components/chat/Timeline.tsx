@@ -9,7 +9,7 @@ import { CopyButton } from '../CopyButton.tsx';
 import { Button, Tooltip, cn, focusRing } from '../ui/index.ts';
 import { Working } from './Working.tsx';
 
-// What this app puts around the messages `@chassis/chat` draws: who wrote them, their receipts, their actions. The
+// What this app puts around the messages `@namay-foundry/chat` draws: who wrote them, their receipts, their actions. The
 // message itself (bubble, markdown, tool calls) is the library's.
 
 /** A full-width row ruled off from the reply below it ("Worked for 32s", "Working 12s"). */

@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { ArrowDown } from 'lucide-react';
-import { useStickyFollow } from '@chassis/chat';
+import { useStickyFollow } from '@namay-foundry/chat';
 import { CopyButton } from '../../components/CopyButton.tsx';
 import { LoadFailed } from '../../components/pr/LoadFailed.tsx';
 import { Button, Tooltip, cn } from '../../components/ui/index.ts';

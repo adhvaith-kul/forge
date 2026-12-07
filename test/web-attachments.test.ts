@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ComposerAttachment } from '@chassis/chat/attachments';
+import type { ComposerAttachment } from '@namay-foundry/chat/attachments';
 import { ATTACHMENT_LIMITS, type MessageAttachment } from '#shared';
 import { ApiError, UPLOAD_STALL_MS, uploadAttachment, uploadBody, type UploadClock, type UploadRequest } from '../apps/web/src/api.ts';
 import { KEEP_DEADLINE_MS, KEEP_EVERY_MS, createAttachmentKeeper, parseKeepAnswer } from '../apps/web/src/shell/attachmentKeeper.ts';

@@ -1,4 +1,4 @@
-// How attachments are described in text: sizes and line counts, the same way the chat UI (@chassis/chat) shows them.
+// How attachments are described in text: sizes and line counts, the same way the chat UI (@namay-foundry/chat) shows them.
 
 /** A byte count as "512 B", "1.5 KB", "12 MB". */
 export function formatBytes(bytes: number): string {

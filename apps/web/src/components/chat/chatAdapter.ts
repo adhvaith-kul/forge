@@ -1,12 +1,12 @@
-import type { ChatAttachment } from '@chassis/chat/attachments';
-import type { ChatMessage, ChatPart } from '@chassis/chat/runtime';
+import type { ChatAttachment } from '@namay-foundry/chat/attachments';
+import type { ChatMessage, ChatPart } from '@namay-foundry/chat/runtime';
 import type { MessageAttachment, StudioMessage, Turn } from '#shared';
 import type { SavedDraft } from '../../shell/composerDrafts.ts';
 import type { TurnActivity } from '../../shell/liveTurns.ts';
 import { isEntry, type OutgoingEntry } from '../../shell/outgoing.ts';
 import type { StudioRequest } from '../../shell/studioRequests.ts';
 
-// A thread as `@chassis/chat` shows it: one `ChatMessage` per row of the thread. Each carries the row it was made
+// A thread as `@namay-foundry/chat` shows it: one `ChatMessage` per row of the thread. Each carries the row it was made
 // from in `meta.al`, so the host's own header, footer and actions can be drawn from the real records. Pure (no React/DOM).
 
 /** What one row of a thread is. */

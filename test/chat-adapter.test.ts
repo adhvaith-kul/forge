@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { ChatMessage } from '@chassis/chat/runtime';
+import type { ChatMessage } from '@namay-foundry/chat/runtime';
 import type { StudioMessage, Turn } from '#shared';
 import { rowOf, storedMessage, threadMessages, type ThreadView } from '../apps/web/src/components/chat/chatAdapter.ts';
 import type { SavedDraft } from '../apps/web/src/shell/composerDrafts.ts';

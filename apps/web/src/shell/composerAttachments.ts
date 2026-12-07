@@ -8,7 +8,7 @@ import {
   validateAttachmentFiles,
   type AttachmentAction,
   type ComposerAttachment,
-} from '@chassis/chat/attachments';
+} from '@namay-foundry/chat/attachments';
 import { ATTACHMENT_ACCEPT, ATTACHMENT_LIMITS, type AttachmentKind, type MessageAttachment } from '#shared';
 import { api } from '../api.ts';
 import { leaseStart, SOURCE_LEASE_MS, type AttachmentSources } from './attachmentSources.ts';
