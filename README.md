@@ -6,7 +6,7 @@ An open-source, local-first, zero-telemetry AI software studio for solo founders
 - **Studio pipeline:** talk an idea through with PM, Architect, and Designer roles, then draft a **Scope Brief → Architecture → Cross-family Second Opinion**. Each step is one explicit model call you start, can stop, and approve; approving a plan creates its tasks.
 - **Context Engine, honestly scoped:**
   - **Tier 1 (API keys via `pi-ai`)**: full control: an interactive `/context` grid, pin and prune individual items, cache-aware epoch pruning, and `context-mode` output isolation.
-  - **Tier 2 (agent CLIs over ACP)**: a ledger of the prompts Assembly Line sends (estimated at about 3.8 characters per token) and compiled handoffs ("Compile, Don't Compact"). It cannot see or prune a CLI's own file reads, tool output or memory, so its real context is larger than the grid shows.
+  - **Tier 2 (agent CLIs over ACP)**: a ledger of the items Assembly Line records for the session (system policy, briefs, replies), estimated at about 3.8 characters per token, and compiled handoffs ("Compile, Don't Compact"). It is an estimate, not a measure of the CLI's own context window, and it cannot see or prune the CLI's own file reads, tool output or memory.
 - **Build and review:** each task runs in its own git worktree, then goes through cross-model review, with Diffmap-style PR walkthroughs.
 - **GitHub-native:** real local git repos, isolated worktrees, real GitHub PRs and CI, and approved Blueprint docs synced into `.assembly-line/`.
 
@@ -19,7 +19,7 @@ An open-source, local-first, zero-telemetry AI software studio for solo founders
 ## Requirements
 - Node.js 22.18+ (tested on Node 26 with built-in `node:sqlite`)
 - Git + GitHub CLI (`gh`) for PR/CI automation
-- Any supported agent CLI (**Claude Code**, **Codex CLI**, **Antigravity / Gemini CLI**, **OpenCode**) and/or API keys via `pi-ai` (Anthropic, OpenAI, Google, OpenRouter, Ollama)
+- Any supported agent CLI (**Claude Code**, **Codex CLI**, **Antigravity / Gemini CLI**, **OpenCode**) and/or API keys via `pi-ai` (Anthropic, OpenAI, Google, OpenRouter)
 - A checkout of the `chassis` repository at `~/Developer/chassis` (or elsewhere, with `CHASSIS_ROOT` set): `npm install` runs `scripts/link-chassis.mjs`, which links `@chassis/chat` from it and fails when it is missing
 
 ## Quick Start

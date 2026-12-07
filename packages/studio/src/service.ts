@@ -360,6 +360,15 @@ export class StudioService {
     return this.sideChats.listTurns(projectId);
   }
 
+  /** Whether an agent is answering, drafting or writing a plan in the project, in its threads or its side chats. */
+  hasActiveWork(projectId: string): boolean {
+    return (
+      this.turns.list(projectId).length > 0 ||
+      this.sideChats.listTurns(projectId).length > 0 ||
+      this.store.listInitiatives(projectId).some((i) => this.planWriters.has(i.id))
+    );
+  }
+
   /** A new side chat; without a role, the lead of the initiative's phase answers until the first question says otherwise. */
   createSideChat(initiativeId: string, role?: StudioRole): SideChat {
     const initiative = this.store.getInitiative(initiativeId);
@@ -438,8 +447,16 @@ export class StudioService {
     const cancelled = () => new InvariantError('TURN_CANCELLED', 'Stopped before the reply was finished');
     if (signal?.aborted) throw cancelled();
     let result: RuntimeTurnResult;
+    // A stopped call may still stream for a moment: nothing it says after the stop is passed on.
+    const { onTextDelta, onToolEvent } = request;
+    const guarded: RuntimeTurnRequest = {
+      ...request,
+      signal,
+      onTextDelta: onTextDelta && ((delta) => void (signal?.aborted || onTextDelta(delta))),
+      onToolEvent: onToolEvent && ((ev) => void (signal?.aborted || onToolEvent(ev))),
+    };
     try {
-      result = await this.runtime.runTurn({ ...request, signal });
+      result = await this.runtime.runTurn(guarded);
     } catch (err) {
       throw signal?.aborted ? cancelled() : err;
     }
@@ -782,6 +799,12 @@ export class StudioService {
         onTextDelta: input.onTextDelta,
         onToolEvent: input.onToolEvent,
       });
+    } catch (err) {
+      // An interrupted CLI session is never resumed: the retry starts a fresh one from the compiled brief.
+      if (this.turnSignals.get(input.turn.turnId)?.aborted && this.store.getSession(session.id)?.externalSessionId) {
+        this.store.updateSession(session.id, { externalSessionId: null });
+      }
+      throw err;
     } finally {
       mcp?.close();
     }

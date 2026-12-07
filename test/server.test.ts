@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { DefaultRuntimeRegistry, FakeRuntime, type RuntimeRegistry, type RuntimeTurnRequest, type RuntimeTurnResult } from '#runtime';
 import { createApp } from '../apps/server/src/app.ts';
 
 test('HTTP API: demo seed, /context prune & handoff, mockup CSP isolation, and API-key masking', async (t) => {
@@ -279,4 +281,58 @@ test('HTTP API: cancelling an initiative or side chat with nothing running says 
   assert.deepEqual(await idle.json(), { cancelled: false });
   assert.equal((await post('/api/initiatives/nope/cancel')).status, 404);
   assert.equal((await post('/api/side-chats/nope/cancel')).status, 404);
+});
+
+test('a project is not deleted while an agent works in it, in its Studio threads or its side chats', async () => {
+  const held: Array<() => void> = [];
+  const fake = new FakeRuntime();
+  const real = new DefaultRuntimeRegistry();
+  const runtime: RuntimeRegistry = {
+    detectProviders: () => real.detectProviders(),
+    tierOf: () => 'owned',
+    familyOf: (provider) => real.familyOf(provider),
+    async runTurn(req: RuntimeTurnRequest): Promise<RuntimeTurnResult> {
+      await new Promise<void>((resolve) => held.push(resolve));
+      return fake.runTurn(req);
+    },
+  };
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'al-del-'));
+  const instance = createApp({ dbPath: ':memory:', runtime });
+  const { app, store, studio } = instance;
+  const tick = () => new Promise((r) => setImmediate(r));
+  const post = (url: string, body: unknown) =>
+    app.request(url, { method: 'POST', headers: { 'Content-Type': 'application/json', host: 'localhost' }, body: JSON.stringify(body) });
+  const remove = (id: string) => app.request(`/api/projects/${id}`, { method: 'DELETE', headers: { host: 'localhost' } });
+  try {
+    const project = store.createProject({ name: 'Busy', repoPath: repo, settings: {} });
+    const initiative = studio.createInitiative({ projectId: project.id, title: 'A', intent: 'x' });
+
+    // A Studio turn at work.
+    const sent = studio.sendMessage({ initiativeId: initiative.id, text: 'hi', targets: ['pm'] });
+    await tick();
+    assert.equal(studio.hasActiveWork(project.id), true);
+    const refused = await remove(project.id);
+    assert.equal(refused.status, 409);
+    assert.equal(((await refused.json()) as { code: string }).code, 'STUDIO_BUSY');
+    assert.ok(store.getProject(project.id), 'nothing was deleted');
+    studio.cancelInitiativeTurn(initiative.id);
+    held.shift()!();
+    await sent;
+    assert.equal(studio.hasActiveWork(project.id), false);
+
+    // A side chat at work.
+    const chat = studio.createSideChat(initiative.id);
+    const side = post(`/api/side-chats/${chat.id}/messages`, { text: 'q' });
+    for (let i = 0; i < 50 && held.length === 0; i++) await tick();
+    assert.equal((await remove(project.id)).status, 409);
+    held.shift()!();
+    await side;
+
+    // Everything is quiet: the project goes.
+    assert.equal((await remove(project.id)).status, 200);
+    assert.equal(store.getProject(project.id), undefined);
+  } finally {
+    await instance.dispose();
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });

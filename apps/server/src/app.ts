@@ -492,6 +492,10 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   });
 
   app.delete('/api/projects/:id', async (c) => {
+    // Studio turns write replies and plans into the project: stop them (or let them end) first.
+    if (studio.hasActiveWork(c.req.param('id'))) {
+      return c.json({ error: 'An agent is still working in this project; stop it or wait for it to finish before deleting', code: 'STUDIO_BUSY' }, 409);
+    }
     const tasks = store.listTasks(c.req.param('id'));
     tasks.forEach(assertNotBusy);
     const taskIds = tasks.map((t) => t.id);

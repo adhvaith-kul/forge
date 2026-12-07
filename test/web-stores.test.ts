@@ -11,6 +11,7 @@ import {
   type ComposerDraft,
 } from '../apps/web/src/shell/composerDrafts.ts';
 import { LoadGuard, LoadOrder } from '../apps/web/src/shell/loadGuard.ts';
+import { notifyProjectDeleted, onProjectDeleted } from '../apps/web/src/shell/projectDeleted.ts';
 import {
   addTask,
   canApplyEdits,
@@ -369,4 +370,24 @@ test('an older list never replaces a newer one', () => {
   assert.equal(order.accept(after), true);
   assert.equal(order.accept(before), false);
   assert.equal(order.accept(order.begin()), true);
+});
+
+test('a list loaded before a change made here is dropped, a later one is kept', () => {
+  const order = new LoadOrder();
+  const inFlight = order.begin();
+  order.supersede();
+  assert.equal(order.accept(inFlight), false);
+  assert.equal(order.accept(order.begin()), true);
+});
+
+test('a deleted project is announced to everyone listening, until they stop', () => {
+  const heard: string[] = [];
+  const stop = onProjectDeleted((id) => heard.push(`a:${id}`));
+  const other = onProjectDeleted((id) => heard.push(`b:${id}`));
+  notifyProjectDeleted('p1');
+  stop();
+  notifyProjectDeleted('p2');
+  other();
+  notifyProjectDeleted('p3');
+  assert.deepEqual(heard, ['a:p1', 'b:p1', 'b:p2']);
 });
