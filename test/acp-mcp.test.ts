@@ -21,6 +21,7 @@ import {
   killChildReliably,
   runAcpClientTurn,
   readUsageUpdate,
+  toolInputOf,
   workspaceWriteViolation,
   type RuntimeRegistry,
   type RuntimeToolEvent,
@@ -315,6 +316,181 @@ test('ACP workspace_write: a refused edit ends its tool call with why', async ()
   }
 });
 
+test('ACP workspace_write: trailing slashes, padded paths, sibling prefixes, snake_case keys and kindless diffs cannot escape', () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'al-contain2-')));
+  try {
+    const wt = path.join(base, 'work');
+    const sibling = path.join(base, 'work2'); // shares the worktree's name as a prefix
+    fs.mkdirSync(path.join(wt, 'src'), { recursive: true });
+    fs.mkdirSync(sibling);
+    fs.symlinkSync(path.join(base, 'nowhere', 'secret.txt'), path.join(wt, 'dangling'));
+    const opts = [
+      { optionId: 'once', name: 'Allow', kind: 'allow_once' as const },
+      { optionId: 'rej', name: 'Reject', kind: 'reject_once' as const },
+    ];
+    const write = (toolCall: Record<string, unknown>) => decidePermission(opts, toolCall as never, 'workspace_write', wt)?.optionId;
+
+    // A dangling symlink named with a trailing separator is still refused.
+    for (const p of ['dangling', 'dangling/', 'dangling//', path.join(wt, 'dangling') + '/']) {
+      assert.equal(write({ kind: 'edit', locations: [{ path: p }] }), 'rej', p);
+    }
+    // Whitespace around a path is no way around the checks.
+    for (const p of [' /etc/passwd', '/etc/passwd ', ' ~/x', '\t~/x', ' file:///etc/passwd', ' ../work2/x']) {
+      assert.equal(write({ kind: 'edit', locations: [{ path: p }] }), 'rej', JSON.stringify(p));
+    }
+    assert.equal(write({ kind: 'edit', locations: [{ path: ' src/a.ts ' }] }), 'once');
+    // POSIX: a backslash may mean another file to the agent, absolute or not.
+    if (path.sep === '/') {
+      assert.equal(write({ kind: 'edit', locations: [{ path: '/tmp\\..\\x' }] }), 'rej');
+      assert.equal(write({ kind: 'edit', locations: [{ path: 'src\\a.ts' }] }), 'rej');
+    }
+    // A sibling whose name starts with the worktree's is outside it.
+    assert.equal(write({ kind: 'edit', locations: [{ path: path.join(sibling, 'x.ts') }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: '../work2/x.ts' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: path.join(wt, 'src', 'x.ts') }] }), 'once');
+    // snake_case raw input keys name paths too.
+    assert.equal(write({ kind: 'move', rawInput: { old_path: 'src/a.ts', new_path: path.join(sibling, 'a.ts') } }), 'rej');
+    assert.equal(write({ kind: 'move', rawInput: { old_path: path.join(sibling, 'a.ts'), new_path: 'src/a.ts' } }), 'rej');
+    assert.equal(write({ kind: 'edit', rawInput: { target_path: '/etc/hosts' } }), 'rej');
+    assert.equal(write({ kind: 'move', rawInput: { old_path: 'src/a.ts', new_path: 'src/b.ts' } }), 'once');
+    // A diff is a file change whatever kind the call declares (none, `other`).
+    for (const kind of [undefined, 'other', 'execute']) {
+      assert.equal(write({ kind, content: [{ type: 'diff', path: '/etc/hosts', newText: 'y' }] }), 'rej', String(kind));
+      assert.equal(write({ kind, content: [{ type: 'diff', path: path.join(wt, 'src/a.ts'), newText: 'y' }] }), 'once', String(kind));
+    }
+    assert.match(workspaceWriteViolation({ content: [{ type: 'diff', path: '/etc/hosts', newText: 'y' }] } as never, wt)!, /outside the worktree/);
+    assert.match(workspaceWriteViolation({ content: [{ type: 'diff', newText: 'y' }] } as never, wt)!, /^the file change names a path that cannot be checked/);
+    assert.equal(write({ kind: 'other', content: [{ type: 'content', content: { type: 'text', text: 'hi' } }] }), 'once');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+/** An agent whose turn sends `steps`: an update, or a permission request (its answer kept in `answers`). */
+function permissionAgent(steps: Array<{ update: Record<string, unknown> } | { ask: Record<string, unknown> }>) {
+  const answers: Array<string | null> = [];
+  const app = agent({ name: 'asking-agent' })
+    .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
+    .onRequest('session/new', () => ({ sessionId: 'p1' }))
+    .onRequest('session/prompt', async (ctx) => {
+      const { sessionId } = ctx.params;
+      for (const step of steps) {
+        if ('update' in step) {
+          await ctx.client.notify('session/update', { sessionId, update: step.update } as never);
+          continue;
+        }
+        const res = (await ctx.client.request('session/request_permission', {
+          sessionId,
+          toolCall: step.ask,
+          options: [
+            { optionId: 'once', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'rej', name: 'Reject', kind: 'reject_once' },
+          ],
+        } as never)) as { outcome: { outcome: string; optionId?: string } };
+        answers.push(res.outcome.outcome === 'selected' ? res.outcome.optionId! : null);
+      }
+      return { stopReason: 'end_turn' };
+    });
+  return { app, answers };
+}
+
+test('ACP permission: a request that sends only part of its call is judged with what the call said before', async () => {
+  const wt = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'al-partial-')));
+  try {
+    fs.mkdirSync(path.join(wt, 'src'));
+    const writeTurn = async (steps: Parameters<typeof permissionAgent>[0]) => {
+      const fake = permissionAgent(steps);
+      const events: RuntimeToolEvent[] = [];
+      await runAcpClientTurn(fake.app, turnRequest({ permissionPolicy: 'workspace_write', onToolEvent: (e) => events.push(e) }), wt);
+      return { answers: fake.answers, events };
+    };
+    // No kind in the request: the edit out of the worktree is still refused.
+    const out = await writeTurn([
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Write', kind: 'edit', locations: [{ path: '/etc/hosts' }], status: 'pending' } },
+      { ask: { toolCallId: 'e1' } },
+      { ask: { toolCallId: 'e1', title: 'Write it' } },
+    ]);
+    assert.deepEqual(out.answers, ['rej', 'rej']);
+    assert.match(out.events.find((e) => e.phase === 'end')!.output!, /^Permission denied: the path "\/etc\/hosts" is outside/);
+    // The kind in a later update, the path in the call: still refused.
+    const later = await writeTurn([
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'e2', title: 'Write', locations: [{ path: '/etc/hosts' }], status: 'pending' } },
+      { update: { sessionUpdate: 'tool_call_update', toolCallId: 'e2', kind: 'edit' } },
+      { ask: { toolCallId: 'e2', locations: null } },
+    ]);
+    assert.deepEqual(later.answers, ['rej']);
+    // No locations in the request: an edit in the worktree is still allowed.
+    const inside = await writeTurn([
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'e3', title: 'Edit', kind: 'edit', locations: [{ path: 'src/a.ts' }], status: 'pending' } },
+      { ask: { toolCallId: 'e3', kind: 'edit' } },
+      { ask: { toolCallId: 'e3' } },
+    ]);
+    assert.deepEqual(inside.answers, ['once', 'once']);
+    // A request with nothing known before it is judged by itself (fail closed for an edit without a path).
+    const unknown = await writeTurn([{ ask: { toolCallId: 'x1', kind: 'edit' } }, { ask: { toolCallId: 'x2' } }]);
+    assert.deepEqual(unknown.answers, ['rej', 'once']);
+
+    // read_only: a read whose request leaves out its kind is still a read.
+    const fake = permissionAgent([
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'r1', title: 'Read', kind: 'read', status: 'pending' } },
+      { ask: { toolCallId: 'r1' } },
+      { ask: { toolCallId: 'r2' } },
+    ]);
+    await runAcpClientTurn(fake.app, turnRequest(), wt);
+    assert.deepEqual(fake.answers, ['once', 'rej']);
+  } finally {
+    fs.rmSync(wt, { recursive: true, force: true });
+  }
+});
+
+test('ACP events: a call ends once however often the agent ends it; a refusal and a title are scrubbed and bounded', async () => {
+  const sys = 'TOP SECRET SYSTEM';
+  const wt = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'al-dupe-')));
+  try {
+    const evil = `/etc/\u001b[31m${sys}${'z'.repeat(6_000)}`;
+    const fake = permissionAgent([
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'd1', title: `\u001b[1mGrep ${sys}`, kind: 'search', status: 'in_progress' } },
+      { update: { sessionUpdate: 'tool_call_update', toolCallId: 'd1', status: 'completed' } },
+      { update: { sessionUpdate: 'tool_call_update', toolCallId: 'd1', status: 'completed' } },
+      { update: { sessionUpdate: 'tool_call_update', toolCallId: 'd1', status: 'failed', title: 'again' } },
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'd1', title: 'reborn', kind: 'search', status: 'completed' } },
+      { update: { sessionUpdate: 'tool_call', toolCallId: 'e1', title: 'Write', kind: 'edit', locations: [{ path: evil }], status: 'pending' } },
+      { ask: { toolCallId: 'e1' } },
+      { update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'failed' } },
+      { update: { sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'failed' } },
+    ]);
+    const events: RuntimeToolEvent[] = [];
+    const out = await runAcpClientTurn(
+      fake.app,
+      turnRequest({ systemPrompt: sys, permissionPolicy: 'workspace_write', onToolEvent: (e) => events.push(e) }),
+      wt,
+    );
+    assert.deepEqual(
+      events.map((e) => `${e.phase}:${e.id}:${e.status ?? ''}`),
+      ['start:d1:', 'end:d1:completed', 'start:e1:', 'end:e1:failed'],
+    );
+    assert.deepEqual(out.toolCalls.map((c) => c.result), ['completed', 'failed'], 'one record per call');
+    const grep = events.find((e) => e.id === 'd1')!;
+    assert.equal(grep.name, 'Grep [instructions redacted]');
+    const refusal = events.find((e) => e.id === 'e1' && e.phase === 'end')!.output!;
+    assert.match(refusal, /^Permission denied: /);
+    assert.ok(!refusal.includes('\u001b') && !refusal.includes(sys), refusal.slice(0, 80));
+    assert.ok(refusal.length <= 4_000, `bounded: ${refusal.length}`);
+  } finally {
+    fs.rmSync(wt, { recursive: true, force: true });
+  }
+});
+
+test('ACP tool values: keys that would change a prototype are left out, and empty containers spend the budget', () => {
+  const input = toolInputOf(JSON.parse('{"__proto__": {"polluted": true}, "constructor": 1, "prototype": 2, "ok": "yes"}'));
+  assert.deepEqual(input, { ok: 'yes' });
+  assert.equal(Object.getPrototypeOf(input), Object.prototype);
+  assert.equal(({} as Record<string, unknown>).polluted, undefined);
+  // 50 × 50 × 50 empty arrays: nothing but containers, which would be 250,000 characters if they cost nothing.
+  const nested = toolInputOf({ many: Array.from({ length: 50 }, () => Array.from({ length: 50 }, () => Array.from({ length: 50 }, () => []))) });
+  assert.ok(JSON.stringify(nested).length <= 5_000, `bounded: ${JSON.stringify(nested).length}`);
+});
+
 // ---------------------------------------------------------------------------
 // A3: real usage and context window
 // ---------------------------------------------------------------------------
@@ -439,6 +615,79 @@ test('ACP system prompt: sent natively in append mode when the agent advertises 
   // Nothing to send: no systemPrompt field even when advertised.
   const blank = await run({ systemPrompt: {} }, { systemPrompt: '  ' });
   assert.equal(blank.calls.find((c) => c.method === 'session/new')!.params.systemPrompt, undefined);
+});
+
+test('ACP system prompt: a resume that fails falls back to session/new with the native system prompt and the whole transcript', async () => {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const app = agent({ name: 'stale-agent' })
+    .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: { sessionCapabilities: { resume: {}, systemPrompt: {} } } }))
+    .onRequest('session/resume', (ctx) => {
+      calls.push({ method: 'session/resume', params: ctx.params as never });
+      throw new Error('no such session');
+    })
+    .onRequest('session/new', (ctx) => {
+      calls.push({ method: 'session/new', params: ctx.params as never });
+      return { sessionId: 'fresh' };
+    })
+    .onRequest('session/prompt', (ctx) => {
+      calls.push({ method: 'session/prompt', params: ctx.params as never });
+      return { stopReason: 'end_turn' };
+    });
+  const out = await runAcpClientTurn(
+    app,
+    turnRequest({ systemPrompt: 'BE A WORKER', externalSessionId: 'stale', resumeMessages: [{ role: 'user', content: 'only-new' }] }),
+    '/tmp',
+  );
+  assert.deepEqual(calls.map((c) => c.method), ['session/resume', 'session/new', 'session/prompt']);
+  const native = { mode: 'append', content: [{ type: 'text', text: 'BE A WORKER' }] };
+  assert.deepEqual(calls[0]!.params.systemPrompt, native);
+  assert.deepEqual(calls[1]!.params.systemPrompt, native, 'the new session gets the system prompt natively');
+  assert.equal(out.resumeFailed, true);
+  assert.equal(out.externalSessionId, 'fresh');
+  assert.ok(!out.prompt.includes('<instructions>') && !out.prompt.includes('BE A WORKER'));
+  assert.ok(out.prompt.includes('first') && out.prompt.includes('second') && !out.prompt.includes('only-new'), 'the whole transcript');
+});
+
+test('ACP system prompt: a whitespace-only one sends no empty <instructions>', async () => {
+  const app = agent({ name: 'plain' })
+    .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
+    .onRequest('session/new', () => ({ sessionId: 'w1' }))
+    .onRequest('session/prompt', () => ({ stopReason: 'end_turn' }));
+  const out = await runAcpClientTurn(app, turnRequest({ systemPrompt: ' \n\t ' }), '/tmp');
+  assert.ok(!out.prompt.includes('<instructions>'));
+  assert.ok(out.prompt.startsWith('[USER]:\nfirst'));
+});
+
+test('ACP usage: an update without cost keeps the cost before it; a report before the turn is not the turn\'s usage', async () => {
+  const keep = await runAcpClientTurn(
+    usageAgent({ updates: [{ used: 1_000, size: 200_000, cost: { amount: 0.4, currency: 'USD' } }, { used: 2_000, size: 200_000 }] }),
+    turnRequest(),
+    '/tmp',
+  );
+  assert.deepEqual(keep.usage, { contextUsed: 2_000, contextWindow: 200_000, sessionCostUsd: 0.4, turnCostUsd: 0.4 });
+
+  // Resumed with a report of the session so far, and nothing reported during the turn: no context or cost after it.
+  const stale = await runAcpClientTurn(
+    usageAgent({ resume: true, before: { used: 10, size: 100, cost: { amount: 1.5, currency: 'USD' } } }),
+    turnRequest({ externalSessionId: 'u1' }),
+    '/tmp',
+  );
+  assert.deepEqual(stale.usage, {});
+  assert.equal(acpTurnUsage(stale.usage, { inputTokens: 1, outputTokens: 1 }).usageSource, 'estimated');
+
+  // The cost before the turn still counts its share, though the turn's own update leaves cost out after one that had it.
+  const share = await runAcpClientTurn(
+    usageAgent({
+      resume: true,
+      before: { used: 10, size: 100, cost: { amount: 1.5, currency: 'USD' } },
+      updates: [{ used: 15, size: 100, cost: { amount: 1.6, currency: 'USD' } }, { used: 20, size: 100 }],
+    }),
+    turnRequest({ externalSessionId: 'u1' }),
+    '/tmp',
+  );
+  assert.equal(share.usage.contextUsed, 20);
+  assert.equal(share.usage.sessionCostUsd, 1.6);
+  assert.ok(Math.abs(share.usage.turnCostUsd! - 0.1) < 1e-9);
 });
 
 // ---------------------------------------------------------------------------

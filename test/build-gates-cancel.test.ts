@@ -262,6 +262,52 @@ test('what the worker said before a cancel is in the log before the cancel', asy
   }
 });
 
+test('a call open when the build is cancelled ends in the log as cancelled, also when the runtime reports it late', async () => {
+  for (const when of ['in abort()', 'after abort()'] as const) {
+    const f = await fixture();
+    try {
+      let started!: () => void;
+      const inTurn = new Promise<void>((resolve) => (started = resolve));
+      f.state.worker = (req) =>
+        new Promise<void>((_, reject) => {
+          req.onToolEvent?.({ phase: 'start', name: 'Edit', id: 't1', kind: 'edit' });
+          req.signal!.addEventListener(
+            'abort',
+            () => {
+              // ACP settles at once; PiAi and the fake runtime only once the stop reaches the running call.
+              const end = () => {
+                req.onToolEvent?.({ phase: 'end', name: 'Edit', id: 't1', kind: 'edit', status: 'cancelled' });
+                // Anything else the turn still sends after the stop is not kept.
+                req.onToolEvent?.({ phase: 'end', name: 'Other', id: 't2', status: 'completed' });
+                req.onTextDelta?.('late');
+                reject(new Error('turn aborted'));
+              };
+              if (when === 'in abort()') end();
+              else setTimeout(end, 20);
+            },
+            { once: true },
+          );
+          started();
+        });
+      const run = f.build.startTask(f.taskId);
+      await inTurn;
+      f.build.cancelTask(f.taskId);
+      await run.done;
+      const log = f.store.taskEvents
+        .page(f.taskId)
+        .events.filter((e) => e.kind === 'tool' || e.kind === 'agent_text' || e.kind === 'failed')
+        .map((e) => [e.kind, e.text, (e.data as { phase?: string; status?: string }).status ?? (e.data as { phase?: string }).phase]);
+      const end = ['tool', 'Edit', 'cancelled'];
+      const expected = when === 'in abort()'
+        ? [['tool', 'Edit', 'start'], end, ['failed', CANCELLED, 'worker turn']]
+        : [['tool', 'Edit', 'start'], ['failed', CANCELLED, 'worker turn'], end];
+      assert.deepEqual(log, expected, when);
+    } finally {
+      f.close();
+    }
+  }
+});
+
 test('a cancel during verification ends the check commands at once, and what they started', async () => {
   const marker = path.join(fs.realpathSync(os.tmpdir()), `al-verify-${process.pid}-${Date.now()}`);
   // The check starts a grandchild that holds its output open, then waits: only a group kill ends it.

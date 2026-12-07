@@ -158,7 +158,8 @@ export class ContextEngine {
     const { contextUsed: used, contextWindow: window } = usage;
     this.reported.delete(sessionId);
     const valid = (n: number | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
-    if (!valid(used) || !valid(window) || window === 0) return;
+    // A window that rounds to 0 tokens (e.g. 0.4) is no window: it would be stored as 0.
+    if (!valid(used) || !valid(window) || Math.round(window) < 1) return;
     if (this.reported.size >= MAX_REPORTED_SESSIONS) this.reported.delete(this.reported.keys().next().value!);
     this.reported.set(sessionId, {
       epoch: session.epoch,
