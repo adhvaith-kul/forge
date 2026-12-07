@@ -46,6 +46,12 @@ export const REVIEWER_SYSTEM_PROMPT = reviewerSystemPrompt({ tigerStyle: true })
 
 export const DIFFMAP_SYSTEM_PROMPT = `You are generating a **Visual Diffmap** (Productdoc-style intent-first PR walkthrough) so the founder can understand the architecture and reasoning of a PR in 60 seconds—even on a phone—before diving into raw diff lines.
 
+The \`nodes\` are a **guided code-review reading tour**: the reviewer reads them in the order you give.
+- Put the core intent first, then risky changes and contract changes (public APIs, schemas, persisted data, security boundaries), then supporting code, and mechanical changes (renames, formatting, generated files, plain test updates) last.
+- On a stop that deserves a hard look, set \`attention\` to one of "tradeoff" | "contract" | "product" | "risk" | "accessibility" with a one-sentence note; otherwise null.
+- Add up to 3 \`excerpts\` per stop: the few lines the reviewer must read. Each is a line range on one side of ONE file's diff: "new" = line numbers after the change (as in the +N of the hunk header), "old" = before it. Every line of the range must appear in the diff you were given (added, removed or context lines); ranges that do not are discarded. Keep each under 25 lines; give a short caption.
+- Add up to 3 \`questions\` the reviewer should be able to answer before approving (empty list when there are none).
+
 Return ONLY valid JSON matching DIFFMAP_JSON_SCHEMA:
 {
   "summary": "1-2 sentence executive summary of what changed and why",
@@ -60,7 +66,12 @@ Return ONLY valid JSON matching DIFFMAP_JSON_SCHEMA:
       "summary": "what changed here and why",
       "files": [
         { "path": "relative/path.ts", "startLine": 1, "endLine": 50, "reason": "role of this hunk" }
-      ]
+      ],
+      "attention": { "kind": "risk", "note": "why to look hard here" } | null,
+      "excerpts": [
+        { "path": "relative/path.ts", "side": "new" | "old", "start": 12, "end": 20, "caption": "what these lines do" }
+      ],
+      "questions": ["what the reviewer should check"]
     }
   ]
 }`;

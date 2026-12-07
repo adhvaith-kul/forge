@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
-import { PREVIEW_PORT_TOKEN, PreviewSettingsSchema, type Project } from '#shared';
+import { PREVIEW_PORT_TOKEN, PreviewSettingsSchema, SETUP_COMMAND_MAX, type Project } from '#shared';
 import { ApiError, api } from '../api.ts';
 import { requests, textDrafts, useRequest, useTextDraft } from '../pr/data.ts';
 import { Button, Field, Input, SettingsSection } from './ui/index.ts';
@@ -21,8 +21,18 @@ function fieldErrors(error: unknown, value: { command: string; path: string }): 
   return { command: of('command'), path: of('path') };
 }
 
-/** How the project's app runs from a task's worktree. Checked by the server; its answer is shown at the field. */
+/** How a task's worktree is set up and how the project's app runs from it. */
 export function PreviewSettings({ project, onRefresh }: { project: Project; onRefresh: () => void }) {
+  return (
+    <>
+      <WorktreeSetupSettings project={project} onRefresh={onRefresh} />
+      <AppPreviewSettings project={project} onRefresh={onRefresh} />
+    </>
+  );
+}
+
+/** How the project's app runs from a task's worktree. Checked by the server; its answer is shown at the field. */
+function AppPreviewSettings({ project, onRefresh }: { project: Project; onRefresh: () => void }) {
   const saved = project.settings.preview;
   const keys = { command: `preview.command:${project.id}`, path: `preview.path:${project.id}`, request: `settings.preview:${project.id}` };
   const command = useTextDraft(keys.command) ?? saved?.command ?? '';
@@ -101,6 +111,88 @@ export function PreviewSettings({ project, onRefresh }: { project: Project; onRe
         )}
         <Button disabled={pending || unchanged} onClick={() => void save()}>
           {pending ? 'Saving…' : 'Save App Preview'}
+        </Button>
+      </div>
+    </SettingsSection>
+  );
+}
+
+/**
+ * The command run once in each new task worktree before its worker starts (e.g. `npm ci`). Checked by the server
+ * (no shell, so no shell operators); its answer is shown at the field.
+ */
+function WorktreeSetupSettings({ project, onRefresh }: { project: Project; onRefresh: () => void }) {
+  const saved = project.settings.setupCommand;
+  const keys = { command: `setup.command:${project.id}`, request: `settings.setup:${project.id}` };
+  const command = useTextDraft(keys.command) ?? saved;
+  const { pending, error } = useRequest(keys.request);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const next = command.trim();
+  const unchanged = next === saved;
+  const tooLong = next.length > SETUP_COMMAND_MAX;
+  const elsewhere = error !== null && refused === null;
+
+  function edit(text: string) {
+    setDone(false);
+    setRefused(null);
+    requests.dismiss(keys.request);
+    textDrafts.set(keys.command, text);
+  }
+
+  async function save() {
+    const ok = await requests.run(keys.request, async () => {
+      try {
+        await api.updateProject(project.id, { settings: { setupCommand: next } });
+      } catch (e) {
+        if (e instanceof ApiError && (e.code === 'SETUP_COMMAND' || e.code === 'INVALID_INPUT')) setRefused(e.message);
+        throw e;
+      }
+    });
+    if (!ok) return;
+    setDone(true);
+    onRefresh();
+  }
+
+  // Typed text that is what the project has is no draft (any more).
+  useEffect(() => {
+    if (unchanged) textDrafts.drop(keys.command);
+  }, [unchanged, keys.command]);
+
+  const hint =
+    refused !== null ? (
+      <FieldError>{refused}</FieldError>
+    ) : tooLong ? (
+      <FieldError>{`At most ${SETUP_COMMAND_MAX} characters.`}</FieldError>
+    ) : (
+      'Runs once in each new task worktree, before its worker starts, without a shell (no &&, | or $). If it fails, the task stops with a blocker in the Inbox, and retrying runs it again. Leave empty for none.'
+    );
+  return (
+    <SettingsSection title="Worktree setup" description="Prepares a task’s new worktree, e.g. installs its dependencies.">
+      <Field label="Setup command" hint={hint}>
+        <Input
+          mono
+          aria-label="Worktree setup command"
+          aria-invalid={refused !== null || tooLong || undefined}
+          value={command}
+          readOnly={pending}
+          placeholder="npm ci"
+          onChange={(e) => edit(e.target.value)}
+        />
+      </Field>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        {elsewhere ? (
+          <FieldError>{error}</FieldError>
+        ) : done && unchanged ? (
+          <span role="status" className="inline-flex items-center gap-1 text-xs text-[var(--approved)]">
+            <Check className="size-3.5" />
+            Saved
+          </span>
+        ) : (
+          <span />
+        )}
+        <Button disabled={pending || unchanged || tooLong} onClick={() => void save()}>
+          {pending ? 'Saving…' : 'Save Setup Command'}
         </Button>
       </div>
     </SettingsSection>

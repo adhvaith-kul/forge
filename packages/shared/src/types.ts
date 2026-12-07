@@ -141,6 +141,9 @@ export interface AgentRoleConfig {
 // ---------------------------------------------------------------------------
 // Projects
 // ---------------------------------------------------------------------------
+/** Longest worktree setup command a project can store (after trimming). */
+export const SETUP_COMMAND_MAX = 500;
+
 export const ProjectSettingsSchema = z.object({
   blueprintDir: z.string().default('.assembly-line'),
   defaultBranch: z.string().default('main'),
@@ -163,6 +166,11 @@ export const ProjectSettingsSchema = z.object({
   })).default({}),
   /** How to run the app from a task's worktree; null = app preview is off. */
   preview: PreviewSettingsSchema.nullable().default(null),
+  /**
+   * Run once in each new task worktree before its worker starts (e.g. `npm ci`). Plain executable + arguments, no
+   * shell; '' = none.
+   */
+  setupCommand: z.string().trim().max(SETUP_COMMAND_MAX).default(''),
 });
 export type ProjectSettings = z.infer<typeof ProjectSettingsSchema>;
 
@@ -392,6 +400,39 @@ export const TaskStatusSchema = z.enum([
 ]);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
+/** Where a reviewer should look hard at one stop of the walkthrough, and why. */
+export const DiffmapAttentionSchema = z.object({
+  kind: z.enum(['tradeoff', 'contract', 'product', 'risk', 'accessibility']),
+  note: z.string(),
+});
+export type DiffmapAttention = z.infer<typeof DiffmapAttentionSchema>;
+
+/** Lines `start..end` of one side of a changed file's diff (`new`: after the change, `old`: before it). */
+export const DiffmapExcerptSchema = z.object({
+  path: z.string(),
+  side: z.enum(['new', 'old']),
+  start: z.number().int().positive(),
+  end: z.number().int().positive(),
+  /** A model may send null for "no caption"; it is stored without one. */
+  caption: z.string().nullish(),
+});
+export type DiffmapExcerpt = z.infer<typeof DiffmapExcerptSchema>;
+
+/** Bounds of a stored walkthrough; what a model returns beyond them is cut by `normalizeDiffmap`. */
+export const DIFFMAP_LIMITS = {
+  maxNodes: 24,
+  maxExcerptsPerNode: 6,
+  maxExcerptLines: 40,
+  maxQuestionsPerNode: 5,
+  maxQuestionChars: 400,
+  maxNoteChars: 800,
+  maxCaptionChars: 300,
+} as const;
+
+/**
+ * One stop of the reading tour. `attention`, `excerpts` and `questions` came later: a walkthrough stored without
+ * them reads as having none.
+ */
 export const DiffmapNodeSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -403,6 +444,9 @@ export const DiffmapNodeSchema = z.object({
     endLine: z.number().int().positive().optional(),
     reason: z.string(),
   })),
+  attention: DiffmapAttentionSchema.nullable().optional(),
+  excerpts: z.array(DiffmapExcerptSchema).optional(),
+  questions: z.array(z.string()).optional(),
 });
 
 export const DiffmapSchema = z.object({
@@ -410,8 +454,11 @@ export const DiffmapSchema = z.object({
   goals: z.array(z.string()),
   nonGoals: z.array(z.string()),
   mermaidDiagram: z.string(),
+  /** In reading order: the core intent and risky or contract changes first, mechanical ones last. */
   nodes: z.array(DiffmapNodeSchema),
   generatedAt: z.string(),
+  /** The commit the walkthrough was written for; it is stale once the task's head moves on. Null/absent: unknown. */
+  headSha: z.string().nullable().optional(),
 });
 export type Diffmap = z.infer<typeof DiffmapSchema>;
 
@@ -507,6 +554,8 @@ export const InboxPayloadSchema = z.discriminatedUnion('type', [
     convention: z.string().min(1).max(600),
     rationale: z.string().max(1_200),
   }),
+  /** A task's worktree setup command failed: the worker never ran, so the blocker is not feedback for one. */
+  z.object({ type: z.literal('worktree_setup_failed') }),
 ]);
 export type InboxPayload = z.infer<typeof InboxPayloadSchema>;
 
