@@ -25,7 +25,8 @@ export class DefaultRuntimeRegistry implements RuntimeRegistry {
   }
 
   familyOf(provider: ProviderKind, model?: string) {
-    return familyOfProvider(provider, model);
+    const resolvedModel = model ? (resolvePiModel(provider, model)?.id ?? model) : undefined;
+    return familyOfProvider(provider, resolvedModel);
   }
 
   /** For a pi-ai provider, the window of the model `PiAiRuntime` resolves to (`resolvePiModel`); else null. */

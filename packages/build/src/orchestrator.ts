@@ -894,9 +894,9 @@ export class BuildOrchestrator {
       this.hooks.onTaskUpdated?.(project.id, task.id);
       return task;
     }
-    // Gate: answered while the worker ran (also a question asked and answered in this run), or the latest answer did not fit in the brief.
+    // Gate: answered while the worker ran (also a question asked and answered in this run), or the most recently answered did not fit in the brief.
     const resolvedNow = this.taskDecisions(project.id, task.id, 'resolved');
-    const latestResolved = resolvedNow.at(-1);
+    const latestResolved = [...resolvedNow].sort((a, b) => (a.resolvedAt ?? a.createdAt).localeCompare(b.resolvedAt ?? b.createdAt)).at(-1);
     const answeredLate = resolvedNow.filter(
       (d) => !resolvedBeforeTurn.has(d.id) || (d.id === latestResolved?.id && !briefAnswers.has(d.id)),
     );
@@ -1201,8 +1201,9 @@ export class BuildOrchestrator {
     const answeredHeader = '## Founder Decisions (follow these; do not ask again)';
     const keptBlocks: string[] = [];
     let used = answeredHeader.length;
-    // Prioritise newest answers first with per-entry caps so older verbose notes can never push out recent decisions.
-    for (const d of [...answered].reverse()) {
+    // Prioritise most recently answered decisions first (by resolvedAt) with per-entry caps so older verbose notes can never push out recent answers.
+    const byAnsweredNewest = [...answered].sort((a, b) => (b.resolvedAt ?? b.createdAt).localeCompare(a.resolvedAt ?? a.createdAt));
+    for (const d of byAnsweredNewest) {
       const option = d.options.find((o) => o.id === d.chosenOption);
       const note = d.resolutionNote?.trim();
       const block = [
