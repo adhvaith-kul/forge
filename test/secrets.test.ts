@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { openDatabase, SecretStore, Store, defaultSecretsDir } from '#store';
+import { execFileSync } from 'node:child_process';
+import { openDatabase, SecretStore, SecretStoreError, Store, defaultSecretsDir, isSecretName } from '#store';
 import { createApp } from '../apps/server/src/app.ts';
 
 const POSIX = process.platform !== 'win32';
@@ -17,19 +18,19 @@ function tempDir(t: test.TestContext): string {
 
 const mode = (p: string) => fs.statSync(p).mode & 0o777;
 
-test('SecretStore: folder is 0700, files are 0600, values round-trip, overwrite and delete work', { skip: !POSIX && 'POSIX modes' }, (t) => {
+test('SecretStore: folder is 0700, files are 0600, values round-trip, overwrite and delete work', (t) => {
   const root = tempDir(t);
   const dir = path.join(root, 'secrets');
   const store = new SecretStore(dir);
-  assert.equal(mode(dir), 0o700);
+  if (POSIX) assert.equal(mode(dir), 0o700);
 
   store.set('pi-anthropic', 'sk-one');
-  assert.equal(mode(path.join(dir, 'pi-anthropic')), 0o600);
+  if (POSIX) assert.equal(mode(path.join(dir, 'pi-anthropic')), 0o600);
   assert.equal(store.get('pi-anthropic'), 'sk-one');
 
   store.set('pi-anthropic', 'sk-two');
   assert.equal(store.get('pi-anthropic'), 'sk-two');
-  assert.equal(mode(path.join(dir, 'pi-anthropic')), 0o600);
+  if (POSIX) assert.equal(mode(path.join(dir, 'pi-anthropic')), 0o600);
   store.set('b.key_2', 'v');
   assert.deepEqual(store.listNames(), ['b.key_2', 'pi-anthropic']);
   assert.deepEqual(store.getAll(), { 'b.key_2': 'v', 'pi-anthropic': 'sk-two' });
@@ -46,10 +47,76 @@ test('SecretStore: an existing loose folder is tightened, and a leftover tempora
   const dir = path.join(tempDir(t), 'secrets');
   fs.mkdirSync(dir, { mode: 0o755 });
   fs.chmodSync(dir, 0o755);
-  fs.writeFileSync(path.join(dir, '~tmp-left-over'), 'sk-half');
+  const stale = path.join(dir, '~tmp-left-over');
+  fs.writeFileSync(stale, 'sk-half');
+  const old = new Date(Date.now() - 10 * 60_000);
+  fs.utimesSync(stale, old, old);
   new SecretStore(dir);
   assert.equal(mode(dir), 0o700);
   assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('SecretStore: a fresh temporary file (a write in progress elsewhere) and a temporary folder are left alone', (t) => {
+  const dir = path.join(tempDir(t), 'secrets');
+  new SecretStore(dir);
+  const fresh = path.join(dir, '~tmp-active-writer');
+  fs.writeFileSync(fresh, 'sk-in-flight');
+  fs.mkdirSync(path.join(dir, '~tmp-a-folder'));
+  // A second server starting at the same time must neither delete it nor fail on the folder (EISDIR).
+  new SecretStore(dir);
+  assert.equal(fs.readFileSync(fresh, 'utf8'), 'sk-in-flight');
+  assert.ok(fs.statSync(path.join(dir, '~tmp-a-folder')).isDirectory());
+  // Once older than the grace, the file goes and the folder still stays.
+  const earlier = new Date(Date.now() - 5_000);
+  fs.utimesSync(fresh, earlier, earlier);
+  new SecretStore(dir, { tempGraceMs: 1_000 });
+  assert.ok(!fs.existsSync(fresh));
+  assert.ok(fs.existsSync(path.join(dir, '~tmp-a-folder')));
+});
+
+test('SecretStore: a name over 128 characters is refused before anything is written', (t) => {
+  const dir = path.join(tempDir(t), 'secrets');
+  const store = new SecretStore(dir);
+  assert.ok(isSecretName('a'.repeat(128)));
+  assert.ok(!isSecretName('a'.repeat(129)));
+  const long = 'k'.repeat(300);
+  assert.throws(() => store.set(long, 'v'), /secret name/i);
+  assert.throws(() => store.get(long), /secret name/i);
+  assert.throws(() => store.delete(long), /secret name/i);
+  store.set('a'.repeat(128), 'v');
+  assert.equal(store.get('a'.repeat(128)), 'v');
+});
+
+test('SecretStore: a regular file at the folder path is refused', (t) => {
+  const file = path.join(tempDir(t), 'secrets');
+  fs.writeFileSync(file, 'not a folder');
+  assert.throws(() => new SecretStore(file), SecretStoreError);
+  assert.throws(() => new SecretStore(file), /not a folder/);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'not a folder');
+});
+
+test('SecretStore: a folder where a secret should be is refused by get, set and delete', (t) => {
+  const dir = path.join(tempDir(t), 'secrets');
+  const store = new SecretStore(dir);
+  fs.mkdirSync(path.join(dir, 'adir'));
+  assert.throws(() => store.get('adir'), SecretStoreError);
+  assert.throws(() => store.set('adir', 'x'), SecretStoreError);
+  assert.throws(() => store.delete('adir'), SecretStoreError);
+  assert.deepEqual(store.listNames(), []);
+});
+
+test('SecretStore: a FIFO is refused without blocking', { skip: !POSIX && 'FIFOs' }, (t) => {
+  const dir = path.join(tempDir(t), 'secrets');
+  const store = new SecretStore(dir);
+  const fifo = path.join(dir, 'pipe');
+  try {
+    execFileSync('mkfifo', [fifo]);
+  } catch {
+    t.skip('mkfifo is not available');
+    return;
+  }
+  assert.throws(() => store.get('pipe'), /not a plain file/);
+  assert.deepEqual(store.listNames(), []);
 });
 
 test('SecretStore: a write is a rename of a private temporary file, never an in-place write', (t) => {
@@ -117,6 +184,31 @@ test('Store.deleteSetting removes a setting and nothing else', (t) => {
   assert.equal(store.getSetting('a', 'gone'), 'gone');
   assert.equal(store.getSetting('b', 0), 2);
   store.attachments.release();
+});
+
+test('Store.deleteSetting keeps secure_delete = FAST, and still empties the log', (t) => {
+  const dbPath = path.join(tempDir(t), 'state.sqlite');
+  const db = openDatabase(dbPath);
+  const store = new Store(db, { attachmentsDir: path.join(tempDir(t), 'a') });
+  const level = () => (db.prepare('PRAGMA secure_delete').get() as { secure_delete: number }).secure_delete;
+  db.exec('PRAGMA secure_delete = FAST');
+  assert.equal(level(), 2);
+  store.setSetting('a', 1);
+  store.deleteSetting('a');
+  assert.equal(level(), 2);
+  db.exec('PRAGMA secure_delete = OFF');
+  store.deleteSetting('a');
+  assert.equal(level(), 0);
+  db.exec('PRAGMA secure_delete = ON');
+  store.deleteSetting('a');
+  assert.equal(level(), 1);
+  // Inside a transaction it deletes, restores, and leaves the checkpoint for later without failing.
+  store.setSetting('b', 2);
+  store.transaction(() => store.deleteSetting('b'));
+  assert.equal(store.hasSetting('b'), false);
+  assert.equal(level(), 1);
+  store.attachments.release();
+  db.close();
 });
 
 const json = (body: unknown): RequestInit => ({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -243,4 +335,81 @@ test('In-memory database: keys live in a temporary folder that dispose removes; 
   t.after(() => custom.dispose());
   await custom.app.request('/api/settings/api-keys', json({ k: 'v2' }));
   assert.equal(fs.readFileSync(path.join(dir, 'k'), 'utf8'), 'v2');
+});
+
+test('Migration: a legacy value with a NUL byte is skipped (name reported, never the value) and a corrupt row is dropped', async (t) => {
+  const run = async (seedRow: (raw: DatabaseSync) => void, expected: Record<string, boolean>) => {
+    const root = tempDir(t);
+    const dbPath = path.join(root, 'state.sqlite');
+    const first = openDatabase(dbPath);
+    seedRow(first);
+    first.close();
+    const errors: unknown[][] = [];
+    const realError = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a);
+    let instance: ReturnType<typeof createApp>;
+    try {
+      instance = createApp({ dbPath });
+    } finally {
+      console.error = realError;
+    }
+    t.after(() => instance.dispose());
+    assert.deepEqual(await configured(instance.app), expected);
+    await instance.dispose();
+    const raw = new DatabaseSync(dbPath);
+    assert.equal((raw.prepare("SELECT count(*) AS n FROM settings WHERE key = 'api_keys'").get() as { n: number }).n, 0);
+    raw.close();
+    for (const f of fs.readdirSync(root).filter((n) => n.startsWith('state.sqlite') && fs.statSync(path.join(root, n)).isFile())) {
+      const bytes = fs.readFileSync(path.join(root, f)).toString('latin1');
+      assert.ok(!bytes.includes('sk-nul-SECRET'), `${f} holds the NUL value`);
+      assert.ok(!bytes.includes('sk-corrupt-SECRET'), `${f} holds the corrupt row`);
+    }
+    return errors.map((e) => e.map(String).join(' ')).join('\n');
+  };
+  const insert = (value: string) => (db: DatabaseSync) =>
+    void db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('api_keys', ?, '2026-01-01T00:00:00.000Z')").run(value);
+
+  const nul = await run(insert(JSON.stringify({ good: 'sk-good', nul: 'sk-nul-SECRET\0tail', ['x'.repeat(200)]: 'sk-long' })), { good: true });
+  assert.ok(nul.includes('"nul"'), 'the name is reported');
+  assert.ok(!nul.includes('sk-nul-SECRET'), 'the value is not');
+  const corrupt = await run(insert('{"pi": "sk-corrupt-SECRET"'), {});
+  assert.ok(!corrupt.includes('sk-corrupt-SECRET'));
+  assert.ok(/could not be read/.test(corrupt), 'the dropped row is reported');
+});
+
+test('PUT /api/settings/api-keys: a name over 128 characters is refused and nothing in the batch is written', async (t) => {
+  const root = tempDir(t);
+  const instance = createApp({ dbPath: path.join(root, 'state.sqlite') });
+  t.after(() => instance.dispose());
+  const secretsDir = path.join(root, 'state.sqlite.secrets');
+  const res = await instance.app.request('/api/settings/api-keys', json({ first: 'sk-first', ['n'.repeat(300)]: 'sk-second' }));
+  assert.equal(res.status, 400);
+  assert.deepEqual(fs.readdirSync(secretsDir), []);
+});
+
+test('PUT /api/settings/api-keys: malformed JSON gives a fixed 400 that echoes nothing of the body', async (t) => {
+  const instance = createApp({ dbPath: ':memory:' });
+  t.after(() => instance.dispose());
+  const res = await instance.app.request('/api/settings/api-keys', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"pi-anthropic": "sk-ant-LEAKME-123"',
+  });
+  assert.equal(res.status, 400);
+  const text = await res.text();
+  assert.deepEqual(JSON.parse(text), { error: 'Invalid JSON body.', code: 'INVALID_INPUT' });
+  assert.ok(!text.includes('LEAKME'));
+});
+
+test('GET and PUT agree on a secret file that is empty or only whitespace', async (t) => {
+  const root = tempDir(t);
+  const instance = createApp({ dbPath: path.join(root, 'state.sqlite') });
+  t.after(() => instance.dispose());
+  const secretsDir = path.join(root, 'state.sqlite.secrets');
+  fs.writeFileSync(path.join(secretsDir, 'blank'), '  \n');
+  fs.writeFileSync(path.join(secretsDir, 'empty'), '');
+  const put = await instance.app.request('/api/settings/api-keys', json({ real: 'sk-real' }));
+  const fromPut = ((await put.json()) as { configured: Record<string, boolean> }).configured;
+  assert.deepEqual(fromPut, { blank: false, empty: false, real: true });
+  assert.deepEqual(await configured(instance.app), fromPut);
 });

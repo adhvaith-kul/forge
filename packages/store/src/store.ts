@@ -151,6 +151,11 @@ export class Store {
     return row ? parseJson<T>(row.value, fallback) : fallback;
   }
 
+  /** Whether a row exists for the setting, whatever it holds (even a value that is not valid JSON). */
+  hasSetting(key: string): boolean {
+    return this.db.prepare('SELECT 1 AS one FROM settings WHERE key = ?').get(key) !== undefined;
+  }
+
   setSetting(key: string, value: unknown): void {
     const now = nowIso();
     this.db
@@ -163,15 +168,28 @@ export class Store {
    * the database file (a setting that held a secret).
    */
   deleteSetting(key: string): void {
-    const before = (this.db.prepare('PRAGMA secure_delete').get() as Row).secure_delete;
+    const before = Number((this.db.prepare('PRAGMA secure_delete').get() as Row).secure_delete);
+    // SQLite reads `secure_delete = 2` as ON, so FAST is restored by name.
+    const restore = before === 2 ? 'FAST' : before === 1 ? 'ON' : 'OFF';
     this.db.exec('PRAGMA secure_delete = ON');
     try {
       this.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
     } finally {
-      this.db.exec(`PRAGMA secure_delete = ${Number(before)}`);
+      try {
+        this.db.exec(`PRAGMA secure_delete = ${restore}`);
+      } catch (err) {
+        // Never hides an error from the delete.
+        console.warn(`Could not restore PRAGMA secure_delete: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
-    // A no-op for a database that does not use a write-ahead log.
-    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    // A checkpoint cannot run inside a transaction. The freed pages are already overwritten; the log is emptied by the
+    // next checkpoint.
+    if (this.db.isTransaction) return;
+    // A no-op for a database that does not use a write-ahead log (`busy` is 0 there).
+    const checkpoint = this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as Row | undefined;
+    if (checkpoint !== undefined && Number(checkpoint.busy) !== 0) {
+      console.warn(`The write-ahead log could not be emptied after removing the setting ${JSON.stringify(key)}: the database is busy.`);
+    }
   }
 
   // -------------------------------------------------------------------------

@@ -180,14 +180,21 @@ const NO_ROW = Symbol('no settings row');
  * folder (or cannot be kept: a name the folder refuses is reported, without its value, and dropped with the row).
  */
 function migrateLegacyApiKeys(store: Store, secrets: SecretStore): void {
+  // The row's own existence decides, so a row that is not valid JSON is still found and removed.
+  if (!store.hasSetting(LEGACY_API_KEYS_SETTING)) return;
   const legacy = store.getSetting<unknown>(LEGACY_API_KEYS_SETTING, NO_ROW);
-  if (legacy === NO_ROW) return;
-  if (typeof legacy === 'object' && legacy !== null && !Array.isArray(legacy)) {
+  if (legacy === NO_ROW) {
+    console.error('The API keys an earlier version kept in the database could not be read (not valid JSON); they were dropped.');
+  } else if (typeof legacy === 'object' && legacy !== null && !Array.isArray(legacy)) {
     const held = new Set(secrets.listNames());
     for (const [name, value] of Object.entries(legacy as Record<string, unknown>)) {
       if (typeof value !== 'string' || value.trim() === '') continue;
       if (!isSecretName(name)) {
         console.error(`An API key named ${JSON.stringify(name)} was not moved to the secrets folder: the name is not valid.`);
+        continue;
+      }
+      if (value.includes('\0')) {
+        console.error(`An API key named ${JSON.stringify(name)} was not moved to the secrets folder: the value is not valid.`);
         continue;
       }
       if (!held.has(name)) secrets.set(name, value.trim());
@@ -263,6 +270,9 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   migrateLegacyApiKeys(store, secrets);
 
   const getApiKeys = (): Partial<Record<string, string>> => secrets.getAll();
+  /** Which keys are set (not empty); the one answer both routes give. */
+  const configuredKeys = (): Record<string, boolean> =>
+    Object.fromEntries(Object.entries(getApiKeys()).map(([k, v]) => [k, Boolean(v && v.trim().length > 0)]));
 
   // Per-turn MCP tokens for Tier 2 ACP CLIs; the URL is finalized once `listen()` knows the real port.
   const mcpRegistry = new McpSessionRegistry();
@@ -443,27 +453,33 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   });
 
   app.get('/api/settings/api-keys', (c) => {
-    return c.json({ configured: Object.fromEntries(Object.entries(getApiKeys()).map(([k, v]) => [k, Boolean(v && v.trim().length > 0)])) });
+    return c.json({ configured: configuredKeys() });
   });
 
   app.put('/api/settings/api-keys', async (c) => {
-    const body: unknown = await c.req.json();
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      // A parser's message quotes part of the text it could not read, which may hold a key.
+      return c.json({ error: 'Invalid JSON body.', code: 'INVALID_INPUT' }, 400);
+    }
     if (typeof body !== 'object' || body === null || Array.isArray(body)) {
       return c.json({ error: 'Send an object of key names to values.', code: 'INVALID_INPUT' }, 400);
     }
     const changes = Object.entries(body as Record<string, unknown>);
     // Everything is checked before anything is written.
     for (const [k, v] of changes) {
-      if (!isSecretName(k)) return c.json({ error: `"${k}" is not a valid key name.`, code: 'INVALID_INPUT' }, 400);
-      if (v !== null && typeof v !== 'string') return c.json({ error: `The value of "${k}" must be a string or null.`, code: 'INVALID_INPUT' }, 400);
-      if (typeof v === 'string' && v.includes('\0')) return c.json({ error: `The value of "${k}" is not valid.`, code: 'INVALID_INPUT' }, 400);
+      if (!isSecretName(k)) return c.json({ error: `${JSON.stringify(k)} is not a valid key name.`, code: 'INVALID_INPUT' }, 400);
+      if (v !== null && typeof v !== 'string') return c.json({ error: `The value of ${JSON.stringify(k)} must be a string or null.`, code: 'INVALID_INPUT' }, 400);
+      if (typeof v === 'string' && v.includes('\0')) return c.json({ error: `The value of ${JSON.stringify(k)} is not valid.`, code: 'INVALID_INPUT' }, 400);
     }
     for (const [k, v] of changes) {
       const value = typeof v === 'string' ? v.trim() : '';
       if (value === '') secrets.delete(k);
       else secrets.set(k, value);
     }
-    return c.json({ configured: Object.fromEntries(secrets.listNames().map((name) => [name, true])) });
+    return c.json({ configured: configuredKeys() });
   });
 
   // -------------------------------------------------------------------------
