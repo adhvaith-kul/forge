@@ -13,6 +13,11 @@ const MODEL_WINDOWS: Array<[RegExp, number]> = [
   [/deepseek|qwen|llama|mistral/i, 128_000],
 ];
 
+/**
+ * The window a model is assumed to have when nothing better is known: neither the runtime (pi-ai's catalog) nor the
+ * agent itself (an ACP `usage_update`) has said. Snapshots that use it are marked `usageSource: 'estimated'`, and a
+ * window the agent reports replaces it (`ContextEngine.recordReportedUsage`).
+ */
 export function modelContextWindow(model: string): number {
   for (const [re, win] of MODEL_WINDOWS) {
     if (re.test(model)) return win;

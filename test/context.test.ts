@@ -208,3 +208,63 @@ test('Prune Stale is enabled exactly when an epoch prune would fold something, a
   // Folded once: nothing is left to do.
   assert.deepEqual(prunableItems(engine.snapshot(ses.id).items), []);
 });
+
+test('ContextEngine: usage the agent reported drives the snapshot, fill meter and auto-handoff; otherwise the ledger estimate', () => {
+  const store = new Store(openDatabase(':memory:'));
+  const engine = new ContextEngine(store);
+  const project = store.createProject({ name: 'Reported', repoPath: '/tmp/test-repo' });
+  const base = {
+    projectId: project.id,
+    agentRole: 'worker:t1',
+    scopeType: 'task',
+    scopeId: 't1',
+    provider: 'claude-acp' as const,
+    model: 'sonnet',
+    tier: 'managed_cli' as const,
+    handoffThreshold: 0.65,
+    modelWindow: 100_000,
+  };
+  const ses = engine.ensureSession(base);
+  engine.recordItem({ sessionId: ses.id, category: 'system', label: 'Rules', content: 'x'.repeat(3_800) }); // ~1k tokens
+
+  // Nothing reported: the ledger against the known window, said to be an estimate.
+  let snap = engine.snapshot(ses.id);
+  assert.equal(snap.usageSource, 'estimated');
+  assert.equal(snap.usedTokens, 1_000);
+  assert.equal(snap.ledgerTokens, 1_000);
+  assert.equal(snap.modelWindow, 100_000);
+  assert.equal(snap.fillRatio, 0.01);
+  assert.equal(snap.reportedAt, undefined);
+  assert.equal(engine.shouldAutoRotate(ses.id), false);
+
+  // Reported: the agent's own use and window, which also decide the handoff.
+  engine.recordReportedUsage(ses.id, { contextUsed: 140_000, contextWindow: 200_000 });
+  snap = engine.snapshot(ses.id);
+  assert.equal(snap.usageSource, 'reported');
+  assert.equal(snap.usedTokens, 140_000);
+  assert.equal(snap.modelWindow, 200_000);
+  assert.equal(snap.fillRatio, 0.7);
+  assert.equal(snap.freeTokens, 60_000);
+  assert.equal(snap.ledgerTokens, 1_000, 'the ledger stays what it recorded');
+  assert.equal(snap.categories.find((c) => c.category === 'system')!.percentage, 0.5);
+  assert.ok(snap.reportedAt);
+  assert.equal(engine.shouldAutoRotate(ses.id), true);
+
+  // A turn that reported nothing (or no window) clears the report: back to the estimate.
+  engine.recordReportedUsage(ses.id, { contextUsed: 5 });
+  assert.equal(engine.snapshot(ses.id).usageSource, 'estimated');
+  engine.recordReportedUsage(ses.id, {});
+  assert.equal(engine.snapshot(ses.id).usageSource, 'estimated');
+
+  // A report holds only for the session as it was: a lost CLI session, a rotation, another model each drop it.
+  engine.recordReportedUsage(ses.id, { contextUsed: 10_000, contextWindow: 200_000 });
+  store.updateSession(ses.id, { externalSessionId: 'cli-1' });
+  assert.equal(engine.snapshot(ses.id).usageSource, 'estimated', 'reported for another CLI session');
+  engine.recordReportedUsage(ses.id, { contextUsed: 10_000, contextWindow: 200_000 });
+  assert.equal(engine.snapshot(ses.id).usageSource, 'reported');
+  engine.rotateHandoff(ses.id);
+  assert.equal(engine.snapshot(ses.id).usageSource, 'estimated', 'a new epoch has reported nothing yet');
+  engine.recordReportedUsage(ses.id, { contextUsed: 10_000, contextWindow: 200_000 });
+  engine.ensureSession({ ...base, model: 'opus' });
+  assert.equal(engine.snapshot(ses.id).usageSource, 'estimated', 'another model');
+});

@@ -109,12 +109,23 @@ function runningTools(turnId: string | null, names: readonly string[], startedAt
   });
 }
 
-/** A turn in flight: its running tools, then the reply as it is written (an empty text part, while there is none). */
+/**
+ * A turn in flight: its reasoning so far (where its provider sends it), its running tools, then the reply as it is
+ * written (an empty text part, while there is none).
+ */
 function liveMessage(row: Extract<ThreadRow, { kind: 'live' }>, activity: TurnActivity): ChatMessage {
   const startedAt = time(row.startedAt);
   // The text part is always there: the host shows its own "Working" status, so the message never has "no parts yet".
   const reply = row.turn === 'chat' && activity.text !== null ? activity.text : '';
-  return chat(`live:${row.turnId ?? 'pending'}`, 'assistant', 'streaming', [...runningTools(row.turnId, activity.tools, startedAt), text(reply)], startedAt, row);
+  const thinking: ChatPart[] = row.turn === 'chat' && activity.thought ? [{ type: 'thinking', text: activity.thought, startedAt }] : [];
+  return chat(
+    `live:${row.turnId ?? 'pending'}`,
+    'assistant',
+    'streaming',
+    [...thinking, ...runningTools(row.turnId, activity.tools, startedAt), text(reply)],
+    startedAt,
+    row,
+  );
 }
 
 /** The stored messages as chat messages. Keep the result while `messages` is unchanged so their rows stay memoized. */

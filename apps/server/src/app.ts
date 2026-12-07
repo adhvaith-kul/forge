@@ -251,6 +251,8 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
         broadcast({ type: 'studio.delta', projectId, initiativeId, authorId, turnId, kind, delta }),
       onTurn: (projectId, turn, state) =>
         broadcast({ type: 'studio.turn', projectId, initiativeId: turn.initiativeId, turn, state }),
+      onThought: (projectId, { initiativeId, turnId }, delta) => broadcast({ type: 'studio.thought', projectId, initiativeId, turnId, delta }),
+      onSideThought: (projectId, { initiativeId, sideChatId, turnId }, delta) => broadcast({ type: 'sidechat.thought', projectId, initiativeId, sideChatId, turnId, delta }),
       onTool: (projectId, turn, phase, name) =>
         broadcast({ type: 'studio.tool', projectId, initiativeId: turn.initiativeId, turnId: turn.turnId, phase, name }),
       onMessage: (projectId, initiativeId, message) =>

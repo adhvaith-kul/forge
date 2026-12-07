@@ -1,18 +1,29 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { agent, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
 import { BuildOrchestrator, parseLoopbackUrl, splitCommandSafe, verifyHttpEndpoint } from '#build';
 import { ContextEngine } from '#context';
 import {
+  AcpToolCalls,
+  acpTurnUsage,
+  changedPathsOfToolCall,
   choosePermissionOption,
   chooseResumeMode,
+  decidePermission,
   DefaultRuntimeRegistry,
   killChildReliably,
   runAcpClientTurn,
+  readUsageUpdate,
+  workspaceWriteViolation,
   type RuntimeRegistry,
+  type RuntimeToolEvent,
   type RuntimeTurnRequest,
 } from '#runtime';
 import { openDatabase, Store } from '#store';
@@ -175,6 +186,358 @@ test('ACP: killChildReliably escalates to SIGKILL when a child ignores SIGTERM',
   killChildReliably(child, 100);
   killChildReliably(child, 100); // idempotent
   assert.equal(await exited, 'SIGKILL');
+});
+
+test('ACP: killChildReliably answers whether the child is gone, and never claims a child that will not die is', async () => {
+  // A real child: gone.
+  const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+  assert.equal(await killChildReliably(child, 100), true);
+  assert.equal(await killChildReliably(child, 100), true, 'an exited child is gone at once');
+
+  // A child that never reports its exit (stands in for one that SIGKILL has not reaped): false, after the bound.
+  const signals: string[] = [];
+  const stuck = Object.assign(new EventEmitter(), {
+    pid: 999_999,
+    exitCode: null,
+    signalCode: null,
+    kill: (sig: string) => {
+      signals.push(sig);
+      return true;
+    },
+  }) as unknown as ChildProcess;
+  const warn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (msg: string) => void warnings.push(msg);
+  try {
+    const first = killChildReliably(stuck, 10, 20);
+    assert.equal(killChildReliably(stuck, 10, 20), first, 'every call shares the first');
+    assert.equal(await first, false);
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+  assert.ok(warnings.some((w) => w.includes('999999') && w.includes('may still be running')));
+});
+
+// ---------------------------------------------------------------------------
+// A9: workspace_write keeps file mutations inside the worktree
+// ---------------------------------------------------------------------------
+test('ACP workspace_write: an edit, delete or move is allowed only when every path it names stays in the worktree', () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'al-contain-')));
+  try {
+    const wt = path.join(base, 'wt');
+    const outside = path.join(base, 'outside');
+    fs.mkdirSync(path.join(wt, 'src'), { recursive: true });
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(wt, 'src', 'a.ts'), 'x');
+    fs.symlinkSync(outside, path.join(wt, 'escape')); // a directory link out of the worktree
+    fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(wt, 'dangling')); // points at nothing (yet)
+    const opts = [
+      { optionId: 'once', name: 'Allow', kind: 'allow_once' as const },
+      { optionId: 'rej', name: 'Reject', kind: 'reject_once' as const },
+    ];
+    const write = (toolCall: Record<string, unknown>) => decidePermission(opts, toolCall as never, 'workspace_write', wt)?.optionId;
+
+    // Inside: relative and absolute, existing and new files, a move within, a diff.
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'src/a.ts' }] }), 'once');
+    assert.equal(write({ kind: 'edit', locations: [{ path: path.join(wt, 'src', 'new.ts') }] }), 'once');
+    assert.equal(write({ kind: 'edit', rawInput: { file_path: 'src/deep/new/file.ts' } }), 'once');
+    assert.equal(write({ kind: 'move', rawInput: { oldPath: 'src/a.ts', newPath: 'src/b.ts' } }), 'once');
+    assert.equal(write({ kind: 'edit', content: [{ type: 'diff', path: path.join(wt, 'src/a.ts'), newText: 'y' }] }), 'once');
+
+    // Outside: an absolute path, a `..` traversal, a symlink out (existing and new targets), a dangling link.
+    assert.equal(write({ kind: 'edit', locations: [{ path: path.join(outside, 'x.ts') }] }), 'rej');
+    assert.equal(write({ kind: 'delete', locations: [{ path: '/etc/passwd' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: '../outside/x.ts' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'src/../../outside/x.ts' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'escape/x.ts' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'escape/new/dir/x.ts' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'dangling' }] }), 'rej');
+    // One path out of several is enough; a move out of the worktree too; a diff's path counts.
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'src/a.ts' }, { path: path.join(outside, 'x') }] }), 'rej');
+    assert.equal(write({ kind: 'move', rawInput: { oldPath: 'src/a.ts', newPath: path.join(outside, 'a.ts') } }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'src/a.ts' }], content: [{ type: 'diff', path: '/etc/hosts', newText: 'y' }] }), 'rej');
+
+    // Fail closed: no path, an unreadable one, a shape it does not know.
+    assert.equal(write({ kind: 'edit' }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: '' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', rawInput: { path: 42 } }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: '~/x.ts' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'file:///etc/passwd' }] }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: 'src/a.ts' }), 'rej');
+    assert.equal(write({ kind: 'edit', locations: [{ path: 'src/a.ts' }], content: [{ type: 'mystery' }] }), 'rej');
+    assert.equal(changedPathsOfToolCall({ locations: [{ path: 'a' }], content: [{ type: 'mystery' }] }), 'unknown');
+    // With no reject option offered, a refusal cancels.
+    assert.equal(decidePermission([opts[0]!], { kind: 'edit' }, 'workspace_write', wt), null);
+    assert.match(workspaceWriteViolation({ kind: 'edit', locations: [{ path: '../x' }] }, wt)!, /outside the worktree/);
+    assert.match(workspaceWriteViolation({ kind: 'delete' }, wt)!, /names no path/);
+
+    // Execute and the other kinds keep today's rule under workspace_write; read_only is unchanged.
+    assert.equal(write({ kind: 'execute', rawInput: { command: 'rm -rf /' } }), 'once');
+    assert.equal(write({ kind: 'read', locations: [{ path: '/etc/passwd' }] }), 'once');
+    assert.equal(decidePermission(opts, { kind: 'edit', locations: [{ path: 'src/a.ts' }] }, 'read_only', wt)?.optionId, 'rej');
+    assert.equal(decidePermission(opts, { kind: 'read' }, 'read_only', wt)?.optionId, 'once');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('ACP workspace_write: a refused edit ends its tool call with why', async () => {
+  const wt = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'al-refuse-')));
+  try {
+    const app = agent({ name: 'escaping-agent' })
+      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
+      .onRequest('session/new', () => ({ sessionId: 's1' }))
+      .onRequest('session/prompt', async (ctx) => {
+        const { sessionId } = ctx.params;
+        const update = (u: Record<string, unknown>) => ctx.client.notify('session/update', { sessionId, update: u } as never);
+        const toolCall = { toolCallId: 'e1', title: 'Write /etc/hosts', kind: 'edit', locations: [{ path: '/etc/hosts' }] };
+        await update({ sessionUpdate: 'tool_call', ...toolCall, status: 'pending' });
+        await ctx.client.request('session/request_permission', {
+          sessionId,
+          toolCall,
+          options: [
+            { optionId: 'once', name: 'Allow', kind: 'allow_once' },
+            { optionId: 'rej', name: 'Reject', kind: 'reject_once' },
+          ],
+        } as never);
+        await update({ sessionUpdate: 'tool_call_update', toolCallId: 'e1', status: 'failed' });
+        return { stopReason: 'end_turn' };
+      });
+    const events: RuntimeToolEvent[] = [];
+    await runAcpClientTurn(app, turnRequest({ permissionPolicy: 'workspace_write', onToolEvent: (e) => events.push(e) }), wt);
+    const end = events.find((e) => e.phase === 'end')!;
+    assert.equal(end.status, 'failed');
+    assert.match(end.output!, /^Permission denied: the path "\/etc\/hosts" is outside the worktree/);
+  } finally {
+    fs.rmSync(wt, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A3: real usage and context window
+// ---------------------------------------------------------------------------
+function usageAgent(opts: { updates?: Array<Record<string, unknown>>; before?: Record<string, unknown>; promptUsage?: Record<string, unknown>; resume?: boolean }) {
+  return agent({ name: 'usage-agent' })
+    .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: { sessionCapabilities: opts.resume ? { resume: {} } : {} } }))
+    .onRequest('session/new', () => ({ sessionId: 'u1' }))
+    .onRequest('session/resume', async (ctx) => {
+      // The session's state so far, reported while it is resumed.
+      if (opts.before) await ctx.client.notify('session/update', { sessionId: ctx.params.sessionId, update: { sessionUpdate: 'usage_update', ...opts.before } } as never);
+      return {};
+    })
+    .onRequest('session/prompt', async (ctx) => {
+      const { sessionId } = ctx.params;
+      await ctx.client.notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'done' } } } as never);
+      for (const u of opts.updates ?? []) await ctx.client.notify('session/update', { sessionId, update: { sessionUpdate: 'usage_update', ...u } } as never);
+      return { stopReason: 'end_turn', ...(opts.promptUsage ? { usage: opts.promptUsage } : {}) } as never;
+    });
+}
+
+test('ACP usage: usage_update is reported (context, window, per-turn cost); without it the turn is estimated with no window', async () => {
+  const estimate = { inputTokens: 100, outputTokens: 20 };
+  const reported = await runAcpClientTurn(
+    usageAgent({ updates: [{ used: 1_000, size: 200_000 }, { used: 42_000, size: 200_000, cost: { amount: 0.25, currency: 'USD' } }] }),
+    turnRequest(),
+    '/tmp',
+  );
+  assert.deepEqual(reported.usage, { contextUsed: 42_000, contextWindow: 200_000, sessionCostUsd: 0.25, turnCostUsd: 0.25 });
+  const usage = acpTurnUsage(reported.usage, estimate);
+  assert.equal(usage.usageSource, 'reported');
+  assert.equal(usage.contextUsed, 42_000);
+  assert.equal(usage.contextWindow, 200_000);
+  assert.equal(usage.costUsd, 0.25, 'a new session: its whole cost is this turn');
+  assert.equal(usage.inputTokens, 100, 'token counts stay estimated when the agent sent none');
+
+  const none = await runAcpClientTurn(usageAgent({}), turnRequest(), '/tmp');
+  assert.deepEqual(none.usage, {});
+  const estimated = acpTurnUsage(none.usage, estimate);
+  assert.equal(estimated.usageSource, 'estimated');
+  assert.equal(estimated.contextWindow, undefined);
+  assert.equal(estimated.contextUsed, undefined);
+  assert.equal(estimated.costUsd, 0);
+
+  // Cost is cumulative per session: a resumed turn costs its change; with no earlier report its share is unknown.
+  const resumed = await runAcpClientTurn(
+    usageAgent({ resume: true, before: { used: 10, size: 100, cost: { amount: 1.5, currency: 'USD' } }, updates: [{ used: 20, size: 100, cost: { amount: 1.75, currency: 'usd' } }] }),
+    turnRequest({ externalSessionId: 'u1' }),
+    '/tmp',
+  );
+  assert.equal(resumed.usage.turnCostUsd, 0.25);
+  const unknown = await runAcpClientTurn(
+    usageAgent({ resume: true, updates: [{ used: 20, size: 100, cost: { amount: 1.75, currency: 'USD' } }] }),
+    turnRequest({ externalSessionId: 'u1' }),
+    '/tmp',
+  );
+  assert.equal(unknown.usage.turnCostUsd, undefined);
+  assert.equal(acpTurnUsage(unknown.usage, estimate).costUsd, 0);
+  assert.equal(unknown.usage.sessionCostUsd, 1.75);
+
+  // Another currency is not counted as dollars; a window of 0 is no window.
+  const odd = await runAcpClientTurn(
+    usageAgent({ updates: [{ used: 5, size: 0, cost: { amount: 3, currency: 'EUR' } }] }),
+    turnRequest(),
+    '/tmp',
+  );
+  assert.deepEqual(odd.usage, { contextUsed: 5 });
+  assert.equal(readUsageUpdate({ used: 'many', size: 10 }), null, 'malformed figures are not trusted');
+  assert.equal(readUsageUpdate({ used: -1, size: 10 }), null);
+
+  // PromptResponse.usage (ACP unstable) gives the token counts.
+  const tokens = await runAcpClientTurn(
+    usageAgent({ promptUsage: { totalTokens: 1_300, inputTokens: 1_000, outputTokens: 300, cachedReadTokens: 800 } }),
+    turnRequest(),
+    '/tmp',
+  );
+  const counted = acpTurnUsage(tokens.usage, estimate);
+  assert.deepEqual(
+    [counted.inputTokens, counted.outputTokens, counted.cacheReadTokens, counted.cacheWriteTokens, counted.usageSource],
+    [1_000, 300, 800, 0, 'reported'],
+  );
+});
+
+// ---------------------------------------------------------------------------
+// A10: the system prompt as a system prompt
+// ---------------------------------------------------------------------------
+test('ACP system prompt: sent natively in append mode when the agent advertises it, else as <instructions> in the first message', async () => {
+  const run = async (caps: Record<string, unknown>, over: Partial<RuntimeTurnRequest> = {}) => {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const app = agent({ name: 'sys-agent' })
+      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: { sessionCapabilities: caps } }))
+      .onRequest('session/new', (ctx) => {
+        calls.push({ method: 'session/new', params: ctx.params as never });
+        return { sessionId: 'n1' };
+      })
+      .onRequest('session/resume', (ctx) => {
+        calls.push({ method: 'session/resume', params: ctx.params as never });
+        return {};
+      })
+      .onRequest('session/prompt', (ctx) => {
+        calls.push({ method: 'session/prompt', params: ctx.params as never });
+        return { stopReason: 'end_turn' };
+      });
+    const out = await runAcpClientTurn(app, turnRequest({ systemPrompt: 'BE A WORKER', ...over }), '/tmp');
+    return { calls, out };
+  };
+  const native = await run({ systemPrompt: {} });
+  const created = native.calls.find((c) => c.method === 'session/new')!;
+  assert.deepEqual(created.params.systemPrompt, { mode: 'append', content: [{ type: 'text', text: 'BE A WORKER' }] });
+  assert.ok(!native.out.prompt.includes('<instructions>') && !native.out.prompt.includes('BE A WORKER'));
+  assert.ok(native.out.prompt.includes('first'));
+
+  // A resumed session is sent the same value it was created with.
+  const resumed = await run({ systemPrompt: {}, resume: {} }, { externalSessionId: 'n1' });
+  assert.deepEqual(resumed.calls.find((c) => c.method === 'session/resume')!.params.systemPrompt, created.params.systemPrompt);
+
+  // Not advertised (absent or null): the current behaviour.
+  for (const caps of [{}, { systemPrompt: null }]) {
+    const fallback = await run(caps);
+    assert.equal(fallback.calls.find((c) => c.method === 'session/new')!.params.systemPrompt, undefined);
+    assert.ok(fallback.out.prompt.startsWith('<instructions>\nBE A WORKER\n</instructions>'));
+  }
+  // Nothing to send: no systemPrompt field even when advertised.
+  const blank = await run({ systemPrompt: {} }, { systemPrompt: '  ' });
+  assert.equal(blank.calls.find((c) => c.method === 'session/new')!.params.systemPrompt, undefined);
+});
+
+// ---------------------------------------------------------------------------
+// A7: the full turn event stream
+// ---------------------------------------------------------------------------
+test('ACP events: thoughts stream apart from text; tool calls carry id, kind, input and output, bounded and scrubbed', async () => {
+  const app = agent({ name: 'eventful' })
+    .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
+    .onRequest('session/new', () => ({ sessionId: 'ev1' }))
+    .onRequest('session/prompt', async (ctx) => {
+      const { sessionId } = ctx.params;
+      const update = (u: Record<string, unknown>) => ctx.client.notify('session/update', { sessionId, update: u } as never);
+      await update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Let me look ' } });
+      await update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'at it.' } });
+      await update({ sessionUpdate: 'tool_call', toolCallId: 'r1', title: 'Read a.ts', kind: 'read', status: 'pending' });
+      // The input comes in a later update; the secret system prompt is echoed in it.
+      await update({ sessionUpdate: 'tool_call_update', toolCallId: 'r1', rawInput: { path: 'a.ts', note: 'TOP SECRET SYSTEM' } });
+      await update({ sessionUpdate: 'tool_call_update', toolCallId: 'r1', status: 'completed', rawOutput: `\u001b[31m${'x'.repeat(10_000)}` });
+      await update({ sessionUpdate: 'tool_call', toolCallId: 'c1', title: 'Run tests', kind: 'execute', status: 'in_progress', rawInput: { command: 'npm test' } });
+      await update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'c1',
+        status: 'failed',
+        content: [{ type: 'content', content: { type: 'text', text: '1 failing' } }, { type: 'diff', path: 'a.ts', newText: 'y' }],
+      });
+      await update({ sessionUpdate: 'tool_call', toolCallId: 'j1', title: 'Json', kind: 'other', status: 'completed', rawOutput: { echo: 'TOP SECRET SYSTEM' } });
+      await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+      return { stopReason: 'end_turn' };
+    });
+  const thoughts: string[] = [];
+  const events: RuntimeToolEvent[] = [];
+  const out = await runAcpClientTurn(
+    app,
+    turnRequest({ systemPrompt: 'TOP SECRET SYSTEM', onThoughtDelta: (d) => thoughts.push(d), onToolEvent: (e) => events.push(e) }),
+    '/tmp',
+  );
+  assert.equal(out.text, 'Done.', 'thoughts are not part of the reply');
+  assert.deepEqual(thoughts, ['Let me look ', 'at it.']);
+  assert.deepEqual(
+    events.map((e) => [e.phase, e.id, e.name, e.kind, e.status]),
+    [
+      ['start', 'r1', 'Read a.ts', 'read', undefined],
+      ['end', 'r1', 'Read a.ts', 'read', 'completed'],
+      ['start', 'c1', 'Run tests', 'execute', undefined],
+      ['end', 'c1', 'Run tests', 'execute', 'failed'],
+      ['start', 'j1', 'Json', 'other', undefined],
+      ['end', 'j1', 'Json', 'other', 'completed'],
+    ],
+  );
+  assert.equal(events[5]!.output, '{"echo":"[instructions redacted]"}');
+  const readEnd = events[1]!;
+  assert.deepEqual(readEnd.input, { path: 'a.ts', note: '[instructions redacted]' });
+  assert.ok(readEnd.output!.length <= 4_000 && readEnd.output!.startsWith('xxx') && readEnd.output!.endsWith('…'), 'bounded, ANSI stripped');
+  assert.deepEqual(events[2]!.input, { command: 'npm test' });
+  assert.equal(events[3]!.output, '1 failing\n[diff a.ts]');
+  assert.deepEqual(out.toolCalls.map((t) => [t.name, t.result]), [['Read a.ts', 'completed'], ['Run tests', 'failed'], ['Json', 'completed']]);
+});
+
+test('ACP events: every open tool call is settled on every terminal path (completion, error, stop)', async () => {
+  const opening = (finish: 'end_turn' | 'throw' | 'hang', release?: Promise<void>) =>
+    agent({ name: 'opening' })
+      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} }))
+      .onRequest('session/new', () => ({ sessionId: 'o1' }))
+      .onRequest('session/prompt', async (ctx) => {
+        const { sessionId } = ctx.params;
+        const update = (u: Record<string, unknown>) => ctx.client.notify('session/update', { sessionId, update: u } as never);
+        await update({ sessionUpdate: 'tool_call', toolCallId: 'a', title: 'Edit', kind: 'edit', status: 'in_progress' });
+        await update({ sessionUpdate: 'tool_call', toolCallId: 'b', title: 'Grep', kind: 'search', status: 'pending' });
+        await update({ sessionUpdate: 'tool_call_update', toolCallId: 'b', status: 'completed' });
+        if (finish === 'throw') throw new Error('agent crashed');
+        if (finish === 'hang') await release;
+        // A late update for a settled call is never reported.
+        if (finish === 'hang') await update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
+        return { stopReason: 'end_turn' };
+      });
+  const ends = (events: RuntimeToolEvent[]) => events.filter((e) => e.phase === 'end').map((e) => `${e.id}:${e.status}`);
+
+  const done: RuntimeToolEvent[] = [];
+  await runAcpClientTurn(opening('end_turn'), turnRequest({ onToolEvent: (e) => done.push(e) }), '/tmp');
+  assert.deepEqual(ends(done), ['b:completed', 'a:unfinished']);
+
+  const failed: RuntimeToolEvent[] = [];
+  await assert.rejects(runAcpClientTurn(opening('throw'), turnRequest({ onToolEvent: (e) => failed.push(e) }), '/tmp'), /Internal error|agent crashed/);
+  assert.deepEqual(ends(failed), ['b:completed', 'a:interrupted']);
+
+  // A caller that gives up on the turn (as AcpRuntime does on abort, timeout or exit) settles the calls it holds.
+  const stopped: RuntimeToolEvent[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  const ac = new AbortController();
+  const tools = new AcpToolCalls((e) => stopped.push(e));
+  const turn = runAcpClientTurn(opening('hang', held), turnRequest({ signal: ac.signal }), '/tmp', tools);
+  while (stopped.length < 3) await new Promise((r) => setTimeout(r, 5));
+  ac.abort();
+  tools.settle('cancelled');
+  release();
+  await turn;
+  assert.deepEqual(ends(stopped), ['b:completed', 'a:cancelled']);
+  assert.equal(stopped.filter((e) => e.id === 'a' && e.phase === 'end').length, 1, 'settled once; nothing after');
 });
 
 // ---------------------------------------------------------------------------

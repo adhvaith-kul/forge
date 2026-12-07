@@ -16,6 +16,8 @@ import { NO_LIVE, createLiveStore, liveReducer, reloadsProject, type LiveAction,
 import { readReceipt, receiptTokens, receiptTools } from '../apps/web/src/shell/receipt.ts';
 import { ReplyFailed, createStudioRequests } from '../apps/web/src/shell/studioRequests.ts';
 import { mergeMessages } from '../apps/web/src/shell/thread.ts';
+import { sideThreadEvent } from '../apps/web/src/shell/sideLive.ts';
+import { threadMessages } from '../apps/web/src/components/chat/chatAdapter.ts';
 
 // ---------------------------------------------------------------------------
 // Server: turns in flight
@@ -720,4 +722,76 @@ test('the thread follows its bottom only within 80px of it', () => {
   assert.equal(followsAfterScroll(true, 1000, box(200)), true, 'the content grew, the user did not move');
   assert.equal(followsAfterScroll(false, 900, box(200)), false, 'scrolling down but not there yet');
   assert.equal(followsAfterScroll(false, 900, box(50)), true, 'back at the bottom');
+});
+
+test('a turn streams its reasoning apart from its text, and the usage its agent reported sets its session\'s context', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'al-thought-'));
+  try {
+    const store = new Store(openDatabase(':memory:'));
+    const context = new ContextEngine(store);
+    const fake = new FakeRuntime();
+    const real = new DefaultRuntimeRegistry();
+    const runtime: RuntimeRegistry = {
+      detectProviders: () => real.detectProviders(),
+      tierOf: () => 'managed_cli',
+      familyOf: (p) => real.familyOf(p),
+      async runTurn(req) {
+        req.onThoughtDelta?.('Weighing ');
+        req.onThoughtDelta?.('options.');
+        req.onToolEvent?.({ phase: 'start', name: 'context_query', id: 'q1' });
+        req.onToolEvent?.({ phase: 'end', name: 'context_query', id: 'q1', status: 'completed' });
+        const result = await fake.runTurn(req);
+        return { ...result, usage: { ...result.usage, contextUsed: 30_000, contextWindow: 200_000, usageSource: 'reported' } };
+      },
+    };
+    const log: string[] = [];
+    const studio = new StudioService({
+      store,
+      runtime,
+      context,
+      hooks: {
+        onThought: (_p, t, d) => log.push(`thought ${t.authorId} ${d}`),
+        onDelta: (_p, t) => log.push(`delta ${t.authorId}`),
+      },
+    });
+    const project = store.createProject({ name: 'Thinking', repoPath: repo, settings: {} });
+    const initiative = studio.createInitiative({ projectId: project.id, title: 'A', intent: 'x' });
+    await studio.sendMessage({ initiativeId: initiative.id, text: 'hi', targets: ['pm'] });
+    assert.deepEqual(log, ['thought agent:pm Weighing ', 'thought agent:pm options.', 'delta agent:pm']);
+    const session = store.listSessions(project.id).find((s) => s.agentRole.includes('pm'))!;
+    const snap = context.snapshot(session.id);
+    assert.equal(snap.usageSource, 'reported');
+    assert.equal(snap.usedTokens, 30_000);
+    assert.equal(snap.modelWindow, 200_000);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('live turns: reasoning belongs to its turn from its start, is shown before the reply, and goes with the reply', () => {
+  const a = turn('a');
+  const thought = (t: Turn, text: string): ServerEvent => ({ type: 'studio.thought', projectId: 'p1', initiativeId: t.initiativeId, turnId: t.turnId, delta: text });
+  let s = play(NO_LIVE, started(a), thought(a, 'Hmm, '), thought(a, 'yes.'), delta(a, 'Hi'));
+  assert.deepEqual(s.activity.get('a'), { text: 'Hi', tools: [], replied: false, thought: 'Hmm, yes.' });
+  const messages = threadMessages({ messages: [], outgoing: [], copies: [], turns: [a], activity: s.activity, request: null });
+  assert.deepEqual(
+    messages.at(-1)!.parts.map((p) => [p.type, 'text' in p ? p.text : '']),
+    [
+      ['thinking', 'Hmm, yes.'],
+      ['text', 'Hi'],
+    ],
+  );
+  s = play(s, stored(message('m', 1, { meta: { turnId: 'a' } })), thought(a, 'late'));
+  assert.deepEqual(s.activity.get('a'), { text: '', tools: [], replied: true });
+
+  // Joined mid-turn: its reasoning, like its text, is not shown from a middle.
+  const b = turn('b');
+  s = play(NO_LIVE, { type: 'loaded', projectId: 'p1', turns: [b], since: 0 }, thought(b, 'partial'));
+  assert.equal(s.activity.get('b')!.thought, undefined);
+
+  // A side chat's reasoning reads as its own thread's.
+  assert.deepEqual(
+    sideThreadEvent({ type: 'sidechat.thought', projectId: 'p1', initiativeId: 'i1', sideChatId: 'sc1', turnId: 't', delta: 'x' }),
+    { type: 'studio.thought', projectId: 'p1', initiativeId: 'sc1', turnId: 't', delta: 'x' },
+  );
 });

@@ -41,7 +41,44 @@ export interface TurnUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** This turn's cost in USD: reported by the agent where it says (for an ACP session, the change of its cumulative cost), else 0. */
   costUsd: number;
+  /** Tokens in the agent's own context after the turn, as the agent reported it (ACP `usage_update.used`). */
+  contextUsed?: number;
+  /** The agent's context window, as it reported it (ACP `usage_update.size`). */
+  contextWindow?: number;
+  /** The session's cumulative cost in USD, as the agent reported it (ACP `usage_update.cost`, USD only). */
+  sessionCostUsd?: number;
+  /**
+   * `reported`: the agent itself reported usage for this turn (context use and window, or token counts); `estimated`:
+   * nothing was reported and the token counts are this client's estimate. Absent on runtimes that always report.
+   */
+  usageSource?: 'reported' | 'estimated';
+}
+
+/**
+ * One tool call of a turn starting or ending. `name`, `args` and `result` are what every runtime sends; the rest is
+ * detail a runtime adds where it has it. Every call that starts also ends, on every way a turn can finish (completion,
+ * stop, error, the agent exiting); one ended by the turn finishing carries the status that says so.
+ */
+export interface RuntimeToolEvent {
+  phase: 'start' | 'end';
+  name: string;
+  args?: Record<string, unknown>;
+  result?: string;
+  /** The call's id, the same on its start and end. */
+  id?: string;
+  /** The agent's tool kind (ACP `ToolKind`: read, edit, execute, …). */
+  kind?: string;
+  /** What the call was given, bounded and scrubbed. */
+  input?: Record<string, unknown>;
+  /** End only: what the call returned, bounded and scrubbed. */
+  output?: string;
+  /**
+   * End only: `completed` or `failed` as the agent reported it; `cancelled` when the turn was stopped; `interrupted`
+   * when the turn failed or its agent exited first; `unfinished` when the turn completed without the agent ending it.
+   */
+  status?: string;
 }
 
 export interface RuntimeTurnRequest {
@@ -69,7 +106,9 @@ export interface RuntimeTurnRequest {
   maxToolRounds?: number;
   signal?: AbortSignal;
   onTextDelta?: (delta: string) => void;
-  onToolEvent?: (ev: { phase: 'start' | 'end'; name: string; args?: Record<string, unknown>; result?: string }) => void;
+  /** The model's reasoning as it is written, where the runtime receives it (not every provider or model sends it). */
+  onThoughtDelta?: (delta: string) => void;
+  onToolEvent?: (ev: RuntimeToolEvent) => void;
 }
 
 export interface RuntimeTurnResult {

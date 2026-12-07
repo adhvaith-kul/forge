@@ -131,7 +131,7 @@ export class FakeRuntime implements AgentRuntime {
       model: req.model || 'fake-studio-v2',
       tier: 'owned',
       family: 'fake',
-      usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+      usage: { inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, usageSource: 'estimated' },
       toolCalls,
       durationMs: Date.now() - start,
     };
@@ -145,11 +145,16 @@ async function playLive(req: RuntimeTurnRequest, text: string): Promise<RuntimeT
     if (req.signal?.aborted) throw new Error('aborted');
     const tool = req.tools?.find((t) => t.name === name);
     if (!tool) continue;
-    req.onToolEvent?.({ phase: 'start', name, args });
+    const detail = { id: `fake-${toolCalls.length + 1}`, input: args };
+    req.onToolEvent?.({ phase: 'start', name, args, ...detail });
     await pause(LIVE_TOOL_MS);
-    if (req.signal?.aborted) throw new Error('aborted');
+    if (req.signal?.aborted) {
+      // Every call that starts also ends, on a stop too.
+      req.onToolEvent?.({ phase: 'end', name, args, ...detail, status: 'cancelled' });
+      throw new Error('aborted');
+    }
     const result = await tool.execute(args);
-    req.onToolEvent?.({ phase: 'end', name, args, result });
+    req.onToolEvent?.({ phase: 'end', name, args, result, ...detail, output: result, status: 'completed' });
     toolCalls.push({ name, args, result });
   }
   const size = Math.ceil(text.length / LIVE_STEPS);
@@ -205,9 +210,10 @@ async function writeDemoWorkerNote(req: RuntimeTurnRequest, brief: string): Prom
     ? `${previous.replace(/\n*$/, '\n')}- Revision ${revision}\n`
     : [`# ${title ?? 'Demo task'}`, '', 'Written by the offline simulator in demo mode so this run has a real change.', '', `- Revision ${revision}`, ''].join('\n');
   const args = { path: notePath, content };
-  req.onToolEvent?.({ phase: 'start', name: write.name, args });
+  const detail = { id: 'fake-demo-note', kind: 'edit', input: { path: notePath } };
+  req.onToolEvent?.({ phase: 'start', name: write.name, args, ...detail });
   const result = await write.execute(args);
-  req.onToolEvent?.({ phase: 'end', name: write.name, args, result });
+  req.onToolEvent?.({ phase: 'end', name: write.name, args, result, ...detail, output: result, status: 'completed' });
   return { name: write.name, args, result };
 }
 
