@@ -601,7 +601,7 @@ export class BuildOrchestrator {
     } finally {
       if (this.activeRuns.get(task.id) === active) this.activeRuns.delete(task.id);
       try {
-        log.endAgent();
+        log.close();
       } catch {
         // the run's own outcome, above, is what counts
       }

@@ -28,7 +28,9 @@ function inputJson(input: Record<string, unknown> | undefined): string | undefin
 /**
  * Writes one run's events. The worker's text (and its reasoning) arrives as many small deltas; it is kept in a bounded
  * buffer and written as one `agent_text` (`agent_thought`) event per second or per 2,000 characters, and before any
- * other event, so the log stays in the order things happened. After `endAgent()` nothing more is accepted from the agent.
+ * other event, so the log stays in the order things happened. After `endAgent()` nothing more is accepted from the agent
+ * but the end of a call a stop cut short (`phase: 'end'`, `status: 'cancelled'`): a runtime may report it only once the
+ * stop reaches it. After `close()` (the run is over) not even that.
  */
 export class RunLog {
   readonly run: number;
@@ -39,6 +41,9 @@ export class RunLog {
   /** What `buffer` holds. */
   private stream: Stream = 'agent_text';
   private timer: NodeJS.Timeout | null = null;
+  /** The worker's turn is over (`endAgent`): only cancelled tool ends are still written. */
+  private agentEnded = false;
+  /** The run is over (`close`): nothing more from the agent is written. */
   private closed = false;
 
   constructor(deps: { store: Store; taskId: string; run: number; emit: (event: TaskEvent) => void }) {
@@ -60,6 +65,7 @@ export class RunLog {
   /** `onToolEvent` of the worker's turn: the call, with its detail (bounded) where the runtime gave it. */
   tool(ev: RunLogToolEvent): void {
     if (this.closed) return;
+    if (this.agentEnded && !(ev.phase === 'end' && ev.status === 'cancelled')) return;
     const name = clipText(ev.name, TASK_EVENT_LIMITS.maxToolName);
     const field = (v: string | undefined) => (v === undefined || v.length === 0 ? undefined : clipText(v, TASK_EVENT_LIMITS.maxToolField));
     const id = field(ev.id);
@@ -97,12 +103,18 @@ export class RunLog {
 
   /** The worker's turn is over: writes the remaining text and ignores anything that still arrives from it. */
   endAgent(): void {
-    this.closed = true;
+    this.agentEnded = true;
     this.flush();
   }
 
+  /** The run is over: as {@link endAgent}, and the ends of cancelled calls are no longer accepted either. */
+  close(): void {
+    this.closed = true;
+    this.endAgent();
+  }
+
   private add(stream: Stream, delta: string): void {
-    if (this.closed || delta.length === 0) return;
+    if (this.agentEnded || delta.length === 0) return;
     // Text and reasoning that take turns are written in the order they came.
     if (stream !== this.stream) {
       this.flush();

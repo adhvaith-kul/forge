@@ -427,6 +427,59 @@ test('ACP stop: an aborted turn settles only after the agent process has exited'
   }
 });
 
+test('ACP stop: open tool calls end as cancelled within abort(), and nothing the agent sends after it is reported', async () => {
+  const dir = tmpDir('al-acp-abort-');
+  try {
+    // A raw ndjson ACP agent: opens a tool call and holds the turn; on SIGTERM it still streams text and an end.
+    const script = [
+      `const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');`,
+      `const update = (u) => send({ method: 'session/update', params: { sessionId: 's1', update: u } });`,
+      `require('readline').createInterface({ input: process.stdin }).on('line', (line) => {`,
+      `  const m = JSON.parse(line);`,
+      `  if (m.method === 'initialize') send({ id: m.id, result: { protocolVersion: ${PROTOCOL_VERSION}, agentCapabilities: {} } });`,
+      `  else if (m.method === 'session/new') send({ id: m.id, result: { sessionId: 's1' } });`,
+      `  else if (m.method === 'session/prompt') {`,
+      `    update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Edit', kind: 'edit', status: 'in_progress' });`,
+      `    process.on('SIGTERM', () => {`,
+      `      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } });`,
+      `      update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' });`,
+      `      setTimeout(() => process.exit(0), 200);`,
+      `    });`,
+      `  }`,
+      `});`,
+    ].join('\n');
+    const runtime = new AcpRuntime([testDriver(async () => ({ bin: process.execPath, args: ['-e', script] }))]);
+    const ac = new AbortController();
+    const events: string[] = [];
+    const deltas: string[] = [];
+    const turn = runtime.runTurn(
+      req({ signal: ac.signal, cwd: dir, onToolEvent: (e) => events.push(`${e.phase}:${e.id}:${e.status ?? ''}`), onTextDelta: (d) => deltas.push(d) }),
+    );
+    const started = Date.now();
+    while (events.length === 0 && Date.now() - started < 5_000) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(events, ['start:t1:']);
+    ac.abort();
+    // Synchronously: a caller that closes its log right after abort() still sees the end.
+    assert.deepEqual(events, ['start:t1:', 'end:t1:cancelled']);
+    await assert.rejects(turn, /aborted/);
+    assert.deepEqual(events, ['start:t1:', 'end:t1:cancelled'], 'the late end is not reported');
+    assert.deepEqual(deltas, [], 'the late text is not reported');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Fake runtime: a live tool call that throws still ends (failed), and the error reaches the caller', async () => {
+  const events: string[] = [];
+  const fake = new FakeRuntime(undefined, true);
+  const failing = { name: 'context_query', description: 'q', parameters: {}, execute: async () => { throw new Error('db gone'); } };
+  await assert.rejects(
+    fake.runTurn(req({ provider: 'fake' as never, tools: [failing] as never, onToolEvent: (e) => events.push(`${e.phase}:${e.status ?? ''}`) })),
+    /db gone/,
+  );
+  assert.deepEqual(events, ['start:', 'end:failed']);
+});
+
 test('ACP resume: output streamed by a resume that then fails is dropped before the fresh session runs', async () => {
   const fake = modelAgent({ report: 'none', resume: 'throws', resumeNoise: true });
   const deltas: string[] = [];

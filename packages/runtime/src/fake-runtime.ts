@@ -153,8 +153,7 @@ async function playLive(req: RuntimeTurnRequest, text: string): Promise<RuntimeT
       req.onToolEvent?.({ phase: 'end', name, args, ...detail, status: 'cancelled' });
       throw new Error('aborted');
     }
-    const result = await tool.execute(args);
-    req.onToolEvent?.({ phase: 'end', name, args, result, ...detail, output: result, status: 'completed' });
+    const result = await executeReported(req, tool, args, { name, ...detail });
     toolCalls.push({ name, args, result });
   }
   const size = Math.ceil(text.length / LIVE_STEPS);
@@ -163,6 +162,26 @@ async function playLive(req: RuntimeTurnRequest, text: string): Promise<RuntimeT
     req.onTextDelta?.(text.slice(at, at + size));
   }
   return toolCalls;
+}
+
+/**
+ * Runs a started call and reports its end however it ends: `completed`, else `cancelled` on a stop, else `failed` (the
+ * error is rethrown). Every call that starts also ends.
+ */
+async function executeReported(
+  req: RuntimeTurnRequest,
+  tool: { execute: (args: Record<string, unknown>) => Promise<string> | string },
+  args: Record<string, unknown>,
+  detail: { name: string; id: string; kind?: string; input: Record<string, unknown> },
+): Promise<string> {
+  let result: string | undefined;
+  try {
+    result = await tool.execute(args);
+    return result;
+  } finally {
+    if (result !== undefined) req.onToolEvent?.({ phase: 'end', args, result, ...detail, output: result, status: 'completed' });
+    else req.onToolEvent?.({ phase: 'end', args, ...detail, status: req.signal?.aborted ? 'cancelled' : 'failed' });
+  }
 }
 
 /** Where a demo worker writes: one note per task, so tasks built in parallel never touch the same file. */
@@ -212,8 +231,7 @@ async function writeDemoWorkerNote(req: RuntimeTurnRequest, brief: string): Prom
   const args = { path: notePath, content };
   const detail = { id: 'fake-demo-note', kind: 'edit', input: { path: notePath } };
   req.onToolEvent?.({ phase: 'start', name: write.name, args, ...detail });
-  const result = await write.execute(args);
-  req.onToolEvent?.({ phase: 'end', name: write.name, args, result, ...detail, output: result, status: 'completed' });
+  const result = await executeReported(req, write, args, { name: write.name, ...detail });
   return { name: write.name, args, result };
 }
 

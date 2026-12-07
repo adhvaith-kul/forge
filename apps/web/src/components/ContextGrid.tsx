@@ -199,17 +199,21 @@ export function ContextGrid({
   const reported = snapshot.usageSource === 'reported';
   // 100 cells (10×10), each 1% of the model window: the ledger's categories, then (when the agent reported its use) the
   // rest of what it reported, which is its own context.
+  // When reported, the CLI's figure is the fill: the ledger's categories never show more of it than that.
+  const windowTokens = Math.max(1, snapshot.modelWindow);
+  const usedCells = reported ? Math.max(0, Math.min(100, Math.round(snapshot.fillRatio * 100))) : 100;
   const cells: Cell[] = [];
   for (const cat of snapshot.categories) {
     if (cat.category === 'free') continue;
-    const count = cat.tokens > 0 ? Math.max(1, Math.round((cat.tokens / snapshot.modelWindow) * 100)) : 0;
-    for (let i = 0; i < count && cells.length < 100; i++) cells.push(cat.category);
+    const count = cat.tokens > 0 ? Math.max(1, Math.round((cat.tokens / windowTokens) * 100)) : 0;
+    for (let i = 0; i < count && cells.length < usedCells; i++) cells.push(cat.category);
   }
-  if (reported) {
-    const usedCells = Math.min(100, Math.round(snapshot.fillRatio * 100));
-    while (cells.length < usedCells) cells.push('agent');
-  }
+  const agentCells = reported ? Math.max(0, usedCells - cells.length) : 0;
+  for (let i = 0; i < agentCells; i++) cells.push('agent');
   while (cells.length < 100) cells.push('free');
+  // The tokens of the CLI's own context: what it reported in use beyond what the ledger recorded.
+  const ledgerTokens = snapshot.categories.reduce((sum, c) => (c.category === 'free' ? sum : sum + c.tokens), 0);
+  const agentTokens = Math.max(0, snapshot.usedTokens - ledgerTokens);
   const thresholdCell = Math.round(snapshot.handoffThreshold * 100);
 
   async function guarded(action: () => Promise<void>) {
@@ -459,6 +463,16 @@ export function ContextGrid({
                 </li>
               );
             })}
+            {agentCells > 0 && (
+              <li className="grid grid-cols-[16px_minmax(0,1fr)_64px_44px] items-center gap-x-2.5 py-2">
+                <AGENT_CELL.Icon className="size-3.5" style={{ color: AGENT_CELL.color }} aria-hidden />
+                <span className="truncate text-[var(--ink)]">{AGENT_CELL.label}</span>
+                <span className="text-right font-mono tabular-nums text-[var(--ink-2)]">{fmtTokens(agentTokens)}</span>
+                <span className="text-right font-mono tabular-nums text-[var(--ink-3)]">
+                  {Number(((agentTokens / windowTokens) * 100).toFixed(2))}%
+                </span>
+              </li>
+            )}
           </ul>
         </section>
 

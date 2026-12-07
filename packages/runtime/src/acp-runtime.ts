@@ -36,6 +36,8 @@ const ERROR_MESSAGE_MAX_CHARS = 600;
 const ERROR_STDERR_MAX_CHARS = 600;
 /** Concurrent tool calls whose names are remembered; beyond it an update is named by its own title or id. */
 const MAX_RUNNING_TOOLS = 200;
+/** Ended tool call ids remembered, so a repeated end of one is ignored (oldest forgotten first). */
+const MAX_ENDED_TOOLS = 2_000;
 /** What of a tool call's input and output reaches callbacks (scrubbed): characters in all, and per string. */
 const TOOL_INPUT_MAX_CHARS = 2_000;
 const TOOL_OUTPUT_MAX_CHARS = 4_000;
@@ -67,7 +69,17 @@ export const READ_ONLY_TOOL_KINDS: ReadonlySet<ToolKind> = new Set<ToolKind>(['r
 export const FILE_MUTATION_TOOL_KINDS: ReadonlySet<ToolKind> = new Set<ToolKind>(['edit', 'delete', 'move']);
 
 /** The keys of a tool call's raw input that name a file it changes. */
-export const RAW_INPUT_PATH_KEYS = ['path', 'filePath', 'file_path', 'targetPath', 'oldPath', 'newPath'] as const;
+export const RAW_INPUT_PATH_KEYS = [
+  'path',
+  'filePath',
+  'file_path',
+  'targetPath',
+  'target_path',
+  'oldPath',
+  'old_path',
+  'newPath',
+  'new_path',
+] as const;
 
 /** What a permission request shows of its tool call: what it is, and where it says it acts. */
 export type PermissionToolCall = Pick<ToolCallUpdate, 'kind' | 'locations' | 'content' | 'rawInput'>;
@@ -109,17 +121,21 @@ export function permissionDecision(
 }
 
 /**
- * Why `workspace_write` refuses a tool call, or null when it does not. Only file mutations (`edit`, `delete`, `move`)
- * are checked: every path the call names ({@link changedPathsOfToolCall}) must resolve, symlinks included, inside
- * `cwd`. A call whose paths cannot all be read, or that names none, is refused (fail closed). This constrains what the
- * agent asks to do; it is no sandbox (`execute` is still allowed).
+ * Why `workspace_write` refuses a tool call, or null when it does not. File mutations are checked: a call of kind
+ * `edit`, `delete` or `move`, and a call of any kind (none, `other`, …) that carries a `diff` content block. Every path
+ * the call names ({@link changedPathsOfToolCall}) must resolve, symlinks included, inside `cwd`. A call whose paths
+ * cannot all be read, or that names none, is refused (fail closed). This constrains what the agent asks to do; it is no
+ * sandbox (`execute` is still allowed).
  */
 export function workspaceWriteViolation(toolCall: PermissionToolCall | null | undefined, cwd: string): string | null {
-  const kind = toolCall?.kind;
-  if (!toolCall || !kind || !FILE_MUTATION_TOOL_KINDS.has(kind)) return null;
+  if (!toolCall) return null;
+  const kind = toolCall.kind;
+  const mutation = (kind && FILE_MUTATION_TOOL_KINDS.has(kind)) || hasDiffContent(toolCall.content);
+  if (!mutation) return null;
+  const what = kind && kind !== 'other' ? kind : 'file change';
   const paths = changedPathsOfToolCall(toolCall);
-  if (paths === 'unknown') return `the ${kind} names a path that cannot be checked`;
-  if (paths.length === 0) return `the ${kind} names no path`;
+  if (paths === 'unknown') return `the ${what} names a path that cannot be checked`;
+  if (paths.length === 0) return `the ${what} names no path`;
   const root = cwd.trim() ? canonicalPathForContainment(path.resolve(cwd)) : undefined;
   if (root === undefined) return `the worktree "${cwd}" cannot be resolved`;
   for (const changed of paths) {
@@ -132,6 +148,11 @@ export function workspaceWriteViolation(toolCall: PermissionToolCall | null | un
   return null;
 }
 
+/** True when `content` carries a `diff` block: the call changes files, whatever kind it declares. */
+function hasDiffContent(content: unknown): boolean {
+  return Array.isArray(content) && content.some((value) => recordOf(value)?.type === 'diff');
+}
+
 /** Every path a file change names, each as the agent sent it, or `unknown` when any part of it cannot be read. */
 export type ChangedPaths = string[] | 'unknown';
 
@@ -139,16 +160,19 @@ const recordOf = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 /**
- * A path policy can resolve the way the agent will. Blank strings, non-strings and NUL bytes name no file; a relative
- * path starting with `~`, with a URL scheme or drive prefix, or with backslashes on POSIX may mean another file to the
- * agent than it does joined to the worktree.
+ * A path policy can resolve the way the agent will, trimmed (an agent may trim it too: ` /etc/passwd` is checked as
+ * `/etc/passwd`). Blank strings, non-strings and NUL bytes name no file; backslashes on POSIX, or a relative path
+ * starting with `~`, with a URL scheme or drive prefix, may mean another file to the agent than it does joined to the
+ * worktree.
  */
 function checkablePath(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.trim().length === 0 || value.includes('\0')) return undefined;
-  if (path.isAbsolute(value)) return value;
-  if (value.startsWith('~') || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)) return undefined;
-  if (path.sep === '/' && value.includes('\\')) return undefined;
-  return value;
+  if (typeof value !== 'string' || value.includes('\0')) return undefined;
+  const p = value.trim();
+  if (p.length === 0) return undefined;
+  if (path.sep === '/' && p.includes('\\')) return undefined;
+  if (path.isAbsolute(p)) return p;
+  if (p.startsWith('~') || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(p)) return undefined;
+  return p;
 }
 
 /**
@@ -225,7 +249,10 @@ export function changedPathsOfToolCall(toolCall: { locations?: unknown; content?
  * dangling symlink). Adapted from T3 Code's `acpCanonicalPathForContainment` (MIT).
  */
 export function canonicalPathForContainment(p: string): string | undefined {
+  // `dangling/` would make lstat follow the link (ENOENT), hiding it: trailing separators go, a root's own stays.
+  const { root } = path.parse(p);
   let candidate = p;
+  while (candidate.length > root.length && (candidate.endsWith('/') || candidate.endsWith(path.sep))) candidate = candidate.slice(0, -1);
   const missing: string[] = [];
   for (;;) {
     try {
@@ -366,6 +393,15 @@ export function readPromptUsage(usage: unknown): AcpReportedUsage['tokens'] {
   };
 }
 
+/** Keys a tool call's value never passes on: they change an object's prototype wherever it is copied with `=`. */
+const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** `text` scrubbed and cut to `max` characters. */
+function boundedText(text: string, max: number, systemPrompt: string | undefined): string {
+  const clean = scrubAgentText(text, systemPrompt);
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
+}
+
 /** A tool call's value as callbacks may see it: strings scrubbed, everything bounded in depth, entries and characters. */
 function boundedValue(value: unknown, budget: { left: number }, depth: number, systemPrompt: string | undefined): unknown {
   if (budget.left <= 0) return '…';
@@ -379,7 +415,11 @@ function boundedValue(value: unknown, budget: { left: number }, depth: number, s
     budget.left -= 8;
     return value;
   }
-  if (depth >= TOOL_VALUE_MAX_DEPTH || typeof value !== 'object') return '…';
+  if (depth >= TOOL_VALUE_MAX_DEPTH || typeof value !== 'object') {
+    budget.left -= 3; // what is cut short still costs its mark ("…")
+    return '…';
+  }
+  budget.left -= 2; // every container costs its brackets: empty ones nested deep still use up the budget
   if (Array.isArray(value)) {
     const out: unknown[] = [];
     for (const item of value.slice(0, TOOL_VALUE_MAX_ENTRIES)) {
@@ -388,11 +428,14 @@ function boundedValue(value: unknown, budget: { left: number }, depth: number, s
     }
     return out;
   }
+  // `__proto__`, `constructor` and `prototype` are left out: copied with `=` they would change the prototype.
   const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value).slice(0, TOOL_VALUE_MAX_ENTRIES)) {
     if (budget.left <= 0) break;
-    budget.left -= key.length;
-    out[scrubAgentText(key, systemPrompt).slice(0, 100)] = boundedValue(item, budget, depth + 1, systemPrompt);
+    const safeKey = scrubAgentText(key, systemPrompt).slice(0, 100);
+    if (UNSAFE_KEYS.has(safeKey)) continue;
+    budget.left -= safeKey.length;
+    out[safeKey] = boundedValue(item, budget, depth + 1, systemPrompt);
   }
   return out;
 }
@@ -431,8 +474,7 @@ export function toolOutputOf(update: { rawOutput?: unknown; content?: unknown },
     if (parts.length > 0) text = parts.join('\n');
   }
   if (text === undefined) return undefined;
-  const clean = scrubAgentText(text, systemPrompt);
-  return clean.length <= TOOL_OUTPUT_MAX_CHARS ? clean : `${clean.slice(0, TOOL_OUTPUT_MAX_CHARS - 1)}…`;
+  return boundedText(text, TOOL_OUTPUT_MAX_CHARS, systemPrompt);
 }
 
 /** How a call still open when its turn ended is reported ({@link RuntimeToolEvent.status}). */
@@ -441,10 +483,34 @@ export type UnsettledToolStatus = 'cancelled' | 'interrupted' | 'unfinished';
 /** Tool updates as they come from `session/update`. */
 type ToolUpdate = (ToolCallUpdate & { sessionUpdate: 'tool_call_update' }) | (ToolCallUpdate & { title: string; sessionUpdate: 'tool_call' });
 
+/** What is known of a tool call as the agent sent it (unscrubbed: permission rules read it, callbacks never see it). */
+type KnownToolCall = PermissionToolCall & { title?: string };
+
+/** The fields of a tool update that say what a call is and where it acts. */
+const KNOWN_FIELDS = ['kind', 'locations', 'content', 'rawInput', 'title'] as const;
+
+/** `next` over `prior`: each field `next` gives (not undefined or null) replaces the one before. */
+function mergeKnown(prior: KnownToolCall | undefined, next: Partial<Record<(typeof KNOWN_FIELDS)[number], unknown>>): KnownToolCall {
+  const out: Record<string, unknown> = { ...prior };
+  for (const key of KNOWN_FIELDS) {
+    const value = next[key];
+    if (value !== undefined && value !== null) out[key] = value;
+  }
+  return out as KnownToolCall;
+}
+
+/** Sets `key` in a map bounded at `max` entries: the oldest goes first. */
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  map.delete(key);
+  if (map.size >= max) map.delete(map.keys().next().value as K);
+  map.set(key, value);
+}
+
 /**
  * The tool calls of one ACP turn: each reported once as it starts and once as it ends, with its id, kind, input and
  * output. {@link settle} ends every call still open when the turn ends, whichever way it ends (completion, stop, error,
- * the agent exiting); after it nothing more is reported.
+ * the agent exiting); after it nothing more is reported. A call that ended is never reported again, however many
+ * updates the agent still sends for it.
  */
 export class AcpToolCalls {
   /** Every call that ended, in order (the turn's `toolCalls`). */
@@ -452,6 +518,10 @@ export class AcpToolCalls {
   private readonly open = new Map<string, { name: string; kind?: string; input?: Record<string, unknown>; output?: string }>();
   /** Why a call was refused permission, by id, until the call ends. */
   private readonly denied = new Map<string, string>();
+  /** The ids of calls that ended (bounded): a late or repeated end of one reports nothing. */
+  private readonly ended = new Set<string>();
+  /** What each call said it is and where it acts, over all its updates (bounded), for its permission request. */
+  private readonly known = new Map<string, KnownToolCall>();
   private settled = false;
   private readonly emit: (ev: RuntimeToolEvent) => void;
   private readonly systemPrompt: string | undefined;
@@ -461,33 +531,54 @@ export class AcpToolCalls {
     this.systemPrompt = systemPrompt;
   }
 
+  /** True once {@link settle} ran: the turn is over (or given up on) and nothing more of it is reported. */
+  get closed(): boolean {
+    return this.settled;
+  }
+
   update(update: ToolUpdate): void {
     if (this.settled) return;
     const id = update.toolCallId;
+    if (this.ended.has(id)) return;
+    setBounded(this.known, id, mergeKnown(this.known.get(id), update), MAX_RUNNING_TOOLS);
     let call = this.open.get(id);
     const input = update.rawInput !== undefined ? toolInputOf(update.rawInput, this.systemPrompt) : undefined;
     const output = toolOutputOf(update, this.systemPrompt);
     const kind = update.kind ?? undefined;
+    const name = () => (update.title ? boundedText(update.title, TOOL_OUTPUT_MAX_CHARS, this.systemPrompt) : '') || id;
     if (call) {
       // Later updates may leave out the title, or add the input and output: the name stays, the rest is the latest.
       if (kind) call.kind = kind;
       if (input) call.input = input;
       if (output !== undefined) call.output = output;
     } else if (update.sessionUpdate === 'tool_call') {
-      call = { name: update.title || id, ...(kind ? { kind } : {}), ...(input ? { input } : {}), ...(output !== undefined ? { output } : {}) };
+      call = { name: name(), ...(kind ? { kind } : {}), ...(input ? { input } : {}), ...(output !== undefined ? { output } : {}) };
       if (this.open.size < MAX_RUNNING_TOOLS) this.open.set(id, call);
       this.emit({ phase: 'start', name: call.name, id, ...(call.kind ? { kind: call.kind } : {}), ...(call.input ? { input: call.input } : {}) });
     }
     // A call may also be reported already finished.
     if (update.status === 'completed' || update.status === 'failed') {
-      const ended = call ?? { name: update.title || id, ...(kind ? { kind } : {}), ...(input ? { input } : {}), ...(output !== undefined ? { output } : {}) };
+      const ended = call ?? { name: name(), ...(kind ? { kind } : {}), ...(input ? { input } : {}), ...(output !== undefined ? { output } : {}) };
       this.end(id, ended, update.status);
     }
   }
 
+  /**
+   * The call a permission request is about: what its earlier `tool_call` / `tool_call_update` said, with what the
+   * request itself says over it (a request may send only some fields). Recorded as one more update of the call.
+   */
+  permissionView(request: ToolCallUpdate): PermissionToolCall {
+    const id = request.toolCallId;
+    const merged = mergeKnown(this.known.get(id), request);
+    if (!this.settled && !this.ended.has(id)) setBounded(this.known, id, merged, MAX_RUNNING_TOOLS);
+    const view: KnownToolCall = { ...merged };
+    delete view.title;
+    return view;
+  }
+
   /** The agent asked to run a call and was refused by rule: its end says why. */
   refused(toolCallId: string, reason: string): void {
-    if (this.settled) return;
+    if (this.settled || this.ended.has(toolCallId)) return;
     if (this.denied.size < MAX_RUNNING_TOOLS || this.denied.has(toolCallId)) this.denied.set(toolCallId, reason);
   }
 
@@ -500,9 +591,15 @@ export class AcpToolCalls {
 
   private end(id: string, call: { name: string; kind?: string; input?: Record<string, unknown>; output?: string }, status: string): void {
     this.open.delete(id);
+    this.known.delete(id);
+    if (this.ended.size >= MAX_ENDED_TOOLS) this.ended.delete(this.ended.values().next().value as string);
+    this.ended.add(id);
     const refusal = this.denied.get(id);
     this.denied.delete(id);
-    const output = refusal ? `Permission denied: ${refusal}${call.output ? `\n${call.output}` : ''}` : call.output;
+    const output =
+      refusal !== undefined
+        ? boundedText(`Permission denied: ${refusal}${call.output ? `\n${call.output}` : ''}`, TOOL_OUTPUT_MAX_CHARS, this.systemPrompt)
+        : call.output;
     this.emit({
       phase: 'end',
       name: call.name,
@@ -625,7 +722,7 @@ function buildPrompt(req: RuntimeTurnRequest, resumed: boolean, opts: PromptOpti
   // A resumed session already holds the instructions and prior turns: it gets only what it has not seen.
   const messages = sentMessages(req, resumed);
   return [
-    !resumed && !opts.nativeSystemPrompt && req.systemPrompt ? `<instructions>\n${req.systemPrompt}\n</instructions>` : '',
+    !resumed && !opts.nativeSystemPrompt && req.systemPrompt?.trim() ? `<instructions>\n${req.systemPrompt}\n</instructions>` : '',
     ...messages.map((m) => `[${m.role.toUpperCase()}]:\n${m.content}`),
   ]
     .filter(Boolean)
@@ -728,11 +825,16 @@ export async function runAcpClientTurn(
     }
     if (update.sessionUpdate === 'usage_update') {
       const usage = readUsageUpdate(update);
-      if (usage && phase === 'prompting') usageAfter = usage;
-      else if (usage) usageBefore = usage;
+      if (!usage) return;
+      // `cost` is optional per update: one that leaves it out keeps the cost reported before it (in the same phase).
+      const prior = phase === 'prompting' ? usageAfter : usageBefore;
+      const next = usage.costUsd === undefined && prior?.costUsd !== undefined ? { ...usage, costUsd: prior.costUsd } : usage;
+      if (phase === 'prompting') usageAfter = next;
+      else usageBefore = next;
       return;
     }
     if (phase !== 'prompting') return; // not this turn's output (see the output rule above)
+    if (tools.closed) return; // the turn was given up on (abort, timeout): nothing it still sends is reported
     if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
       fullText += update.content.text;
       req.onTextDelta?.(update.content.text);
@@ -746,7 +848,9 @@ export async function runAcpClientTurn(
   const policy: PermissionPolicy = req.permissionPolicy ?? 'read_only';
   const acpClient = client({ name: 'assembly-line' })
     .onRequest('session/request_permission', async (ctx) => {
-      const { choice, deniedBecause } = permissionDecision(ctx.params.options, ctx.params.toolCall, policy, cwd);
+      // A request may send only part of the call (no kind, no locations): what earlier updates said fills the rest.
+      const toolCall = ctx.params.toolCall ? tools.permissionView(ctx.params.toolCall) : ctx.params.toolCall;
+      const { choice, deniedBecause } = permissionDecision(ctx.params.options, toolCall, policy, cwd);
       if (deniedBecause && ctx.params.toolCall?.toolCallId) tools.refused(ctx.params.toolCall.toolCallId, deniedBecause);
       return choice ? { outcome: { outcome: 'selected', optionId: choice.optionId } } : { outcome: { outcome: 'cancelled' } };
     })
@@ -848,9 +952,10 @@ export async function runAcpClientTurn(
 }
 
 /**
- * What a turn reported of its usage. Context use and window are the last `usage_update` (of the turn, else of the
- * session before it). Cost is cumulative per session: the turn's share is its change over the turn, or all of it on a
- * new session; on a resumed session with no earlier report it is unknown (absent).
+ * What a turn reported of its usage. Context use, window and the session's cost are the last `usage_update` of the
+ * turn: one sent only before it is the session as it was, not after the turn, and is not reported as such. Cost is
+ * cumulative per session: the turn's share is its change over the turn, or all of it on a new session; on a resumed
+ * session with no earlier report it is unknown (absent).
  */
 function reportedUsage(
   before: ReturnType<typeof readUsageUpdate>,
@@ -858,12 +963,11 @@ function reportedUsage(
   resumed: boolean,
   tokens: AcpReportedUsage['tokens'],
 ): AcpReportedUsage {
-  const last = after ?? before;
   const out: AcpReportedUsage = {};
-  if (last) {
-    out.contextUsed = last.used;
-    if (last.size > 0) out.contextWindow = last.size;
-    if (last.costUsd !== undefined) out.sessionCostUsd = last.costUsd;
+  if (after) {
+    out.contextUsed = after.used;
+    if (after.size > 0) out.contextWindow = after.size;
+    if (after.costUsd !== undefined) out.sessionCostUsd = after.costUsd;
   }
   if (after?.costUsd !== undefined) {
     if (before?.costUsd !== undefined) out.turnCostUsd = Math.max(0, after.costUsd - before.costUsd);
@@ -1012,7 +1116,11 @@ export class AcpRuntime implements AgentRuntime {
     });
     failure.catch(() => {}); // never an unhandled rejection when the turn wins the race
     // Abort and timeout fail the turn now and start ending the child; `finally` waits for it to exit.
+    const tools = new AcpToolCalls(req.onToolEvent, req.systemPrompt);
+    // A stop ends the open calls at once (while the caller still records them), and nothing the agent sends after it,
+    // nor after a timeout, is reported.
     const onAbort = () => {
+      tools.settle('cancelled');
       failTurn(new Error('aborted'));
       void killChildReliably(child);
     };
@@ -1020,11 +1128,11 @@ export class AcpRuntime implements AgentRuntime {
     child.once('error', (err) => failTurn(err));
     child.once('exit', (code, sig) => failTurn(new Error(`agent process exited early (code ${code}, signal ${sig})`)));
     const timer = setTimeout(() => {
+      tools.settle('interrupted');
       failTurn(new Error(`timed out after ${timeoutMs}ms`));
       void killChildReliably(child);
     }, timeoutMs);
 
-    const tools = new AcpToolCalls(req.onToolEvent, req.systemPrompt);
     let outcome: (AcpTurnOutcome & { prompt: string; inputTokens: number }) | undefined;
     let failed: { err: unknown } | null = null;
     try {

@@ -255,6 +255,9 @@ test('ContextEngine: usage the agent reported drives the snapshot, fill meter an
   assert.equal(engine.snapshot(ses.id).usageSource, 'estimated');
   engine.recordReportedUsage(ses.id, {});
   assert.equal(engine.snapshot(ses.id).usageSource, 'estimated');
+  // A window that rounds to 0 tokens is no window.
+  engine.recordReportedUsage(ses.id, { contextUsed: 0, contextWindow: 0.4 });
+  assert.equal(engine.snapshot(ses.id).usageSource, 'estimated');
 
   // A report holds only for the session as it was: a lost CLI session, a rotation, another model each drop it.
   engine.recordReportedUsage(ses.id, { contextUsed: 10_000, contextWindow: 200_000 });
