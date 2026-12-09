@@ -53,7 +53,7 @@ export type ChapterState = 'open' | 'closing' | 'proposed' | 'closed';
 export interface Discussion {
   id: string; groupId: string; topic: string; status: DiscussionStatus; mode: Mode; autoLimit: number;
   settleCeiling: number; approveEach: boolean; epoch: number; lastAddressedId: string | null;
-  overrides: Record<string, { model?: string; effort?: Effort | null }>;
+  overrides: Record<string, { provider?: ProviderId; model?: string; effort?: Effort | null }>;
   synthesisMessageId: string | null; createdAt: string; endedAt: string | null;
   /** Why the most recent wrap-up did not produce a synthesis (null when none failed since the last request). */
   wrapError: string | null;
@@ -378,13 +378,13 @@ export class Store {
     const ph = statuses.map(() => '?').join(',');
     return this.db.prepare(`SELECT * FROM runs WHERE status IN (${ph}) ORDER BY created_at, id`).all(...statuses).map(mapRun);
   }
-  updateRun(id: string, patch: Partial<Pick<Run, 'status' | 'modelReported' | 'providerSessionId' | 'messageId' | 'partialText' |
+  updateRun(id: string, patch: Partial<Pick<Run, 'status' | 'provider' | 'modelRequested' | 'effort' | 'modelReported' | 'providerSessionId' | 'messageId' | 'partialText' |
     'usage' | 'limits' | 'errorCode' | 'errorMessage' | 'startedAt' | 'endedAt'>>) {
     const cur = this.run(id); if (!cur) throw new Error('run not found');
     const n = merge(cur, patch);
-    this.db.prepare(`UPDATE runs SET status=?, model_reported=?, provider_session_id=?, message_id=?, partial_text=?, usage=?, limits=?,
+    this.db.prepare(`UPDATE runs SET status=?, provider=?, model_requested=?, effort=?, model_reported=?, provider_session_id=?, message_id=?, partial_text=?, usage=?, limits=?,
       error_code=?, error_message=?, started_at=?, ended_at=? WHERE id=?`)
-      .run(n.status, n.modelReported, n.providerSessionId, n.messageId, n.partialText, n.usage ? JSON.stringify(n.usage) : null,
+      .run(n.status, n.provider, n.modelRequested, n.effort, n.modelReported, n.providerSessionId, n.messageId, n.partialText, n.usage ? JSON.stringify(n.usage) : null,
         n.limits ? JSON.stringify(n.limits) : null, n.errorCode, n.errorMessage, n.startedAt, n.endedAt, id);
     return this.run(id)!;
   }

@@ -61,14 +61,17 @@ test('discussion defaults fill new groups only; explicit values win; existing gr
   assert.deepEqual([before.defaultMode, before.autoLimit, before.settleCeiling], ['manual', 4, 12]);
 
   for (const bad of [{ autoLimit: 51 }, { settleCeiling: 0 }, { mode: 'debate' }, { template: 'team' }, { models: { bedrock: { model: 'x' } } },
-    { models: { chatgpt: { model: 'gpt x' } } }, { models: { chatgpt: { model: 'gpt-6', effort: 'huge' } } }]) {
+    { models: { chatgpt: { model: 'gpt x' } } }, { models: { chatgpt: { model: 'gpt-6', effort: 'huge' } } },
+    { fallbackPriority: 'chatgpt' }, { fallbackPriority: ['bedrock'] }, { fallbackPriority: ['chatgpt', 'chatgpt'] }]) {
     assert.equal((await api('/settings/defaults/discussions', { method: 'PATCH', body: bad })).status, 400, JSON.stringify(bad));
   }
   const d = await api('/settings/defaults/discussions', { method: 'PATCH', body: {
     mode: 'auto', autoLimit: 7, settleCeiling: 20, template: 'critical', models: { 'claude-cli': { model: 'claude-opus-5-5', effort: 'high' } },
+    fallbackPriority: ['chatgpt', 'openrouter', 'gemini'],
   } });
   assert.equal(d.status, 200, JSON.stringify(d.body));
   assert.deepEqual(d.body.models, { 'claude-cli': { model: 'claude-opus-5-5', effort: 'high' } });
+  assert.deepEqual(d.body.fallbackPriority, ['chatgpt', 'openrouter', 'gemini']);
 
   const g = (await api(`/projects/${p.id}/groups`, { method: 'POST', body: { name: 'After', participants } })).body.group;
   assert.deepEqual([g.defaultMode, g.autoLimit, g.settleCeiling], ['auto', 7, 20]);

@@ -246,6 +246,7 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
       for (const p of PROVIDERS) models[p] = d.models[p] ?? null;
       await api.updateDiscussionDefaults({ template: d.template, mode: d.mode, autoLimit: d.autoLimit, settleCeiling: d.settleCeiling, maxToolRounds: d.maxToolRounds, models,
         responseStyle: d.responseStyle ?? 'balanced',
+        fallbackPriority: d.fallbackPriority ?? [],
         ...(d.roleProviders ? { roleProviders: d.roleProviders } : {}) });
       await loadSettings();
       toast('Discussion defaults saved', 'info');
@@ -324,6 +325,50 @@ function DiscussionDefaultsCard({ value }: { value: DiscussionDefaults }) {
             </div>
           );
         })}
+      </fieldset>
+      <fieldset className="settings-section">
+        <legend className="subhead">Automatic provider fallback priority</legend>
+        <p className="hint">When a chosen provider runs out of usage or hits a rate limit (in rooms, CTO, workers, QA, or reviewers),
+          automatically switch to the first ready, non-limited provider in this order. Leave empty to pause on limits instead.</p>
+        {(() => {
+          const priority = d.fallbackPriority ?? [];
+          const move = (idx: number, delta: -1 | 1) => {
+            const next = [...priority];
+            const [item] = next.splice(idx, 1);
+            next.splice(idx + delta, 0, item);
+            setD({ ...d, fallbackPriority: next });
+          };
+          const remove = (idx: number) => setD({ ...d, fallbackPriority: priority.filter((_, i) => i !== idx) });
+          const add = (p: DefaultsProvider) => setD({ ...d, fallbackPriority: [...priority, p] });
+          const unused = available.filter(p => !priority.includes(p));
+          return (
+            <>
+              {priority.length === 0 ? (
+                <p className="field-hint">No fallback configured (agents stop or pause when limits are hit).</p>
+              ) : (
+                <div className="settings-rows">
+                  {priority.map((p, idx) => (
+                    <div key={p} className="settings-row">
+                      <span className="field-label">{idx + 1}. {providerLabel(p)}</span>
+                      <div className="settings-actions">
+                        <Button size="sm" aria-label={`Move ${providerLabel(p)} up`} disabled={idx === 0} onClick={() => move(idx, -1)}>↑</Button>
+                        <Button size="sm" aria-label={`Move ${providerLabel(p)} down`} disabled={idx === priority.length - 1} onClick={() => move(idx, 1)}>↓</Button>
+                        <Button size="sm" aria-label={`Remove ${providerLabel(p)} from fallback`} onClick={() => remove(idx)}>Remove</Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {unused.length > 0 && (
+                <div className="settings-actions start">
+                  {unused.map(p => (
+                    <Button key={p} size="sm" onClick={() => add(p)}>+ Add {providerLabel(p)}</Button>
+                  ))}
+                </div>
+              )}
+            </>
+          );
+        })()}
       </fieldset>
     </Card>
   );

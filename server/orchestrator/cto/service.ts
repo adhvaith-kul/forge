@@ -90,6 +90,8 @@ export interface CtoServiceOptions {
   projectSettings?: (projectId: string) => OrchSettings;
   /** The specialists (S4), late-bound: the QA gate before workers, the writer for docs tickets. */
   specialists?: () => Specialists | undefined;
+  /** Optional fallback resolver when Claude Code or Codex hits a usage/rate limit. */
+  fallback?: (failed: 'claude_code' | 'codex', tried: ReadonlySet<'claude_code' | 'codex'>) => Promise<{ harness: 'claude_code' | 'codex'; model: string; effort: string | null } | null>;
 }
 
 interface Turn { id: string; rootId?: string; eventSeqs: number[] }
@@ -321,6 +323,18 @@ export class CtoService {
     }
 
     // No live process: start one (resume the session, or fresh with the brief).
+    if (!this.o.gate(st.harness).allowed && this.o.fallback) {
+      const fb = await this.o.fallback(st.harness, new Set([st.harness])).catch(() => null);
+      if (fb) {
+        const prev = st.harness;
+        st = mem.patchState(projectId, {
+          harness: fb.harness, model: fb.model, effort: fb.effort ?? st.effort,
+          sessionId: null, compactions: 0, rotateReason: null, generation: st.generation + 1,
+        });
+        mem.addMessage(projectId, 'app', `CTO hit a usage limit on ${prev} — switched to ${fb.harness} (${fb.model}).`);
+        this.changed(projectId, 'state');
+      }
+    }
     if (fresh) st = mem.patchState(projectId, { sessionId: null, compactions: 0, rotateReason: null, generation: st.generation + 1 });
     const events = mem.claim(projectId, turn.id);
     if (!events.length) return;
@@ -423,12 +437,22 @@ export class CtoService {
       const text = (this.lastMessage.get(key) ?? '').trim();
       this.lastMessage.delete(key);
       const ok = t.status === 'completed';
+      const usageHit = !ok && (t.error?.codexErrorInfo === 'usageLimitExceeded' || t.error?.codexErrorInfo === 'rateLimitExceeded');
+      if (usageHit && this.o.fallback) {
+        void this.failoverCtoTurn(projectId, turn, 'codex');
+        return;
+      }
       if (text) this.o.memory.addMessage(projectId, 'cto', text, turn.id);
       if (!ok) this.o.memory.addMessage(projectId, 'app', `The CTO's turn ended with an error (${String(t.error?.message ?? t.status ?? 'unknown')}).`, turn.id);
       this.endTurn(projectId, turn, ok ? 'done' : 'failed');
     } else if (ev.type === 'result' && turn?.rootId === ev.rootId) {
       const text = typeof ev.payload.result === 'string' ? ev.payload.result.trim() : '';
       const ok = ev.payload.is_error !== true && ev.subtype === 'success';
+      const usageHit = !ok && (ev.payload.api_error_status === 429 || /rate_limit|usage limit/i.test(String(ev.subtype ?? '')));
+      if (usageHit && this.o.fallback) {
+        void this.failoverCtoTurn(projectId, turn, 'claude_code');
+        return;
+      }
       if (text) this.o.memory.addMessage(projectId, 'cto', text, turn.id);
       if (!ok) this.o.memory.addMessage(projectId, 'app', `The CTO's turn ended with an error (${ev.subtype ?? 'unknown'}).`, turn.id);
       this.endTurn(projectId, turn, ok ? 'done' : 'failed');
@@ -446,6 +470,27 @@ export class CtoService {
       if (ev.subtype === 'exit') this.dropProc(projectId);
       this.changed(projectId, 'state');
     }
+  }
+
+  private async failoverCtoTurn(projectId: string, turn: Turn, failed: 'claude_code' | 'codex') {
+    const fb = await this.o.fallback?.(failed, new Set([failed])).catch(() => null);
+    if (!fb) {
+      this.o.memory.addMessage(projectId, 'app', `The CTO hit a usage limit on ${failed}.`, turn.id);
+      this.endTurn(projectId, turn, 'failed');
+      return;
+    }
+    this.unclaim(turn);
+    this.o.memory.endTurn(turn.id, 'failed');
+    this.busy.delete(projectId);
+    const cur = this.o.memory.state(projectId);
+    this.o.memory.patchState(projectId, {
+      harness: fb.harness, model: fb.model, effort: fb.effort ?? cur.effort,
+      sessionId: null, compactions: 0, rotateReason: 'provider usage limit',
+    });
+    this.o.memory.addMessage(projectId, 'app', `CTO hit a usage limit on ${failed} — switched to ${fb.harness} (${fb.model}) and retrying.`, turn.id);
+    await this.stopIfIdle(projectId);
+    this.changed(projectId, 'state');
+    this.kickLater(projectId);
   }
 
   private endTurn(projectId: string, turn: Turn, status: 'done' | 'failed') {
@@ -607,13 +652,24 @@ export class CtoService {
     if (event.type === 'start' && item?.status !== 'ready') return refuse('ticket_locked', `The roadmap item is ${item?.status ?? 'missing'}, not Ready.`);
     if (a.budget?.maxTurns !== undefined && !(Number.isInteger(a.budget.maxTurns) && a.budget.maxTurns > 0)) return refuse('invalid', 'max_turns must be a positive integer.');
     if (a.budget?.tokenCap !== undefined && !(Number.isInteger(a.budget.tokenCap) && a.budget.tokenCap > 0)) return refuse('invalid', 'token_cap must be a positive number of tokens.');
-    const g = this.o.gate(a.harness);
-    if (!g.allowed) return refuse('rate_limited', g.reason ?? 'The provider reports a usage limit.');
+    let workerHarness = a.harness;
+    let workerModel = a.model;
+    let workerEffort = a.effort;
+    let fallbackNote: string | undefined;
+    const g = this.o.gate(workerHarness);
+    if (!g.allowed) {
+      const fb = this.o.fallback ? await this.o.fallback(workerHarness, new Set([workerHarness])).catch(() => null) : null;
+      if (!fb) return refuse('rate_limited', g.reason ?? 'The provider reports a usage limit.');
+      fallbackNote = `Switched worker from ${workerHarness} to ${fb.harness} (${fb.model}) due to usage limit.`;
+      workerHarness = fb.harness;
+      workerModel = fb.model;
+      workerEffort = fb.effort ?? undefined;
+    }
     const st = this.o.memory.state(projectId);
     const repo = st.repoId ? this.o.repos.get(st.repoId) : undefined;
     if (!repo || !repo.syncedSha || !fs.existsSync(repo.clonePath)) return refuse('no_repository', 'No project repository is set for the CTO (CTO settings → repository), or it was never cloned.');
     const controller = this.o.controller?.();
-    const pre = controller?.precheckWorker(projectId, { harness: a.harness, model: a.model });
+    const pre = controller?.precheckWorker(projectId, { harness: workerHarness, model: workerModel });
     if (pre) return refuse(pre.code, pre.message);
     // With QA on, the worker starts from the ticket's acceptance tests (or, with a recorded reason, without them).
     const qa = specialists?.workerGate(t, a.withoutQaReason);
@@ -640,13 +696,13 @@ export class CtoService {
       `You are on branch ${wt.branch}, based on ${wt.baseSha.slice(0, 12)}.`,
     ].filter(Boolean).join('\n\n');
 
-    const { cleanup, ...fields } = controller?.workerSpawnFields(projectId, t.id, attempt, wt, a.harness, a.budget?.maxTurns) ?? { cleanup: () => {}, maxTurns: a.budget?.maxTurns };
+    const { cleanup, ...fields } = controller?.workerSpawnFields(projectId, t.id, attempt, wt, workerHarness, a.budget?.maxTurns) ?? { cleanup: () => {}, maxTurns: a.budget?.maxTurns };
     let node: AgentNode;
     try {
       node = await this.o.supervisor.spawn({
-        projectId, kind: 'worker', harness: a.harness, name: `Worker ${t.id}-${attempt}`, role: 'worker', model: a.model, effort: a.effort, ticketAttempt: attempt,
+        projectId, kind: 'worker', harness: workerHarness, name: `Worker ${t.id}-${attempt}`, role: 'worker', model: workerModel, effort: workerEffort, ticketAttempt: attempt,
         taskLabel: t.title, ticketId: t.id, worktreePath: wt.path, branch: wt.branch, cwd: wt.path, prompt, profile: 'worktree_write',
-        systemPrompt: WORKER_PROMPT_FOR(a.harness, this.o.projectSettings?.(projectId).checkCommands ?? []), ...fields, deferPrompt: true,
+        systemPrompt: WORKER_PROMPT_FOR(workerHarness, this.o.projectSettings?.(projectId).checkCommands ?? []), ...fields, deferPrompt: true,
       });
     } catch (e) {
       cleanup();
@@ -661,7 +717,7 @@ export class CtoService {
     try {
       this.o.tickets.apply(t.id, event, `cto:${ctx.turnId ?? 'chat'}`);
       this.o.tickets.recordAttempt(t.id, attempt, { workerNodeId: node.id, worktreePath: wt.path, branch: wt.branch, baseSha: wt.baseSha });
-      controller?.workerStarted(t.id, attempt, node, wt, { harness: a.harness, model: a.model, effort: a.effort, prompt }, fields);
+      controller?.workerStarted(t.id, attempt, node, wt, { harness: workerHarness, model: workerModel, effort: workerEffort, prompt }, fields);
       // Only now, with the attempt recorded, does the worker get its first message.
       if (!this.o.supervisor.send(node.id, prompt)) throw new Error('The worker process ended before its first message.');
     } catch (e) {
@@ -670,8 +726,8 @@ export class CtoService {
       return refuse('ticket_locked', (e as Error).message);
     }
     if (a.budget?.tokenCap) this.tokenCaps.set(node.id, a.budget.tokenCap);
-    const same = a.model ? (this.o.reviewers?.(projectId) ?? []).filter(r => sameModel(r.model, a.model!)) : [];
-    const notes = [qa?.ok ? qa.note : undefined, same.length ? `${a.model} is also a selected reviewer (${same.map(r => r.kind).join(', ')}). ${SAME_MODEL_NOTE}` : undefined].filter(Boolean);
+    const same = workerModel ? (this.o.reviewers?.(projectId) ?? []).filter(r => sameModel(r.model, workerModel!)) : [];
+    const notes = [fallbackNote, qa?.ok ? qa.note : undefined, same.length ? `${workerModel} is also a selected reviewer (${same.map(r => r.kind).join(', ')}). ${SAME_MODEL_NOTE}` : undefined].filter(Boolean);
     return { ok: true, nodeId: node.id, attempt, branch: wt.branch, worktree: wt.path, ...(notes.length ? { note: notes.join(' ') } : {}) };
   }
 

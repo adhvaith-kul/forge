@@ -70,7 +70,7 @@ function roleContract(role: ReviewRole | null): { systemPrompt: string; tool: To
 export interface SpecialistHooks {
   guardOutput(t: Ticket, a: Attempt): Promise<{ action: 'ok' } | { action: 'resend'; message: string } | { action: 'fail'; reason: string }>;
   /** How a docs ticket's technical writer is (re)started; undefined for step tickets (ordinary workers). */
-  workerProfile(t: Ticket, attempt: number, wt: { path: string }): { name: string; role: string; systemPrompt: string; fields: Partial<SpawnRequest> & { cleanup: () => void } } | undefined;
+  workerProfile(t: Ticket, attempt: number, wt: { path: string }, harnessOverride?: Harness): { name: string; role: string; systemPrompt: string; fields: Partial<SpawnRequest> & { cleanup: () => void } } | undefined;
   outputRecorded(t: Ticket, out: OutputRow): void;
 }
 
@@ -139,6 +139,10 @@ export interface ControllerOptions {
   designContext?: (item: RoadmapItem) => string;
   /** The specialists (S4), late-bound. */
   specialists?: () => SpecialistHooks | undefined;
+  /** Optional fallback when a worker harness hits a usage or rate limit. */
+  fallbackHarness?: (failed: Harness, tried: ReadonlySet<Harness>) => Promise<{ harness: Harness; model: string; effort: string | null } | null>;
+  /** Optional fallback when a reviewer hits a usage or rate limit. */
+  fallbackReviewer?: (failed: ReviewerKind, tried: ReadonlySet<ReviewerKind>) => Promise<{ kind: ReviewerKind; model: string; effort: string | null } | null>;
 }
 
 /** Typed refusal codes the controller adds to worker_spawn. */
@@ -156,6 +160,10 @@ export class TicketController {
   private readonly tokens = new Map<string, { token: string; file: string }>();
   /** Last Codex agentMessage text per root (the schema-constrained final message of a turn). */
   private readonly lastMessage = new Map<string, string>();
+  /** Harnesses already tried per `${ticketId}:${attempt}` worker failover. */
+  private readonly workerTried = new Map<string, Set<Harness>>();
+  /** Reviewer kinds already tried per review row id (transferred on failover). */
+  private readonly reviewTried = new Map<string, Set<ReviewerKind>>();
   private closed = false;
 
   constructor(o: ControllerOptions) {
@@ -338,7 +346,22 @@ export class TicketController {
       if (t.state.phase !== 'working' || t.state.paused) return;
       const outcome = this.turnOutcome(ev);
       if (outcome.kind === 'output') return this.recordOutput(t, a, outcome.report);
-      if (outcome.kind === 'usage') return this.pause(ticketId, 'usage_limit', { type: 'resume_worker', message: `Continue working on output ${t.state.output}; the usage limit that stopped you has reset.` }, outcome.detail);
+      if (outcome.kind === 'usage') {
+        if (this.o.fallbackHarness) {
+          const key = `${ticketId}:${attempt}`;
+          const tried = this.workerTried.get(key) ?? new Set<Harness>();
+          const failedHarness = a.harness ?? this.o.agents.node(a.workerNodeId)?.harness ?? 'claude_code';
+          tried.add(failedHarness);
+          this.workerTried.set(key, tried);
+          const fb = await this.o.fallbackHarness(failedHarness, tried).catch(() => null);
+          if (fb) {
+            await this.stopAgent(a.workerNodeId);
+            const msg = `The previous provider (${failedHarness}) hit a usage limit. Continue working on output ${t.state.output} from the current worktree state and submit worker_report when done.`;
+            return this.wakeWorker(ticketId, msg, fb, tried);
+          }
+        }
+        return this.pause(ticketId, 'usage_limit', { type: 'resume_worker', message: `Continue working on output ${t.state.output}; the usage limit that stopped you has reset.` }, outcome.detail);
+      }
       if (outcome.kind === 'stopped') return;
       return this.apply(ticketId, { type: 'worker_failed', reason: outcome.detail });
     }
@@ -563,7 +586,10 @@ export class TicketController {
       if (!this.o.supervisor.send(node.id, prompt(harness === 'codex'))) return this.finishReview(row.id, { status: 'failed', error: 'The reviewer process ended before its first message.' });
     } catch (e) {
       if (mcp) this.unregister(mcp);
-      if (e instanceof SpawnRefused && e.code === 'usage_gate') return this.finishReview(row.id, { status: 'cancelled', error: `usage limit: ${e.message}` });
+      if (e instanceof SpawnRefused && e.code === 'usage_gate') {
+        if (await this.failoverReview(row, e.message)) return;
+        return this.finishReview(row.id, { status: 'cancelled', error: `usage limit: ${e.message}` });
+      }
       return this.finishReview(row.id, { status: 'failed', error: (e as Error).message });
     }
   }
@@ -574,6 +600,7 @@ export class TicketController {
     const provider = this.o.providers.find(p => p.id === providerId);
     if (!provider || !(await provider.status()).ready) return this.finishReview(row.id, { status: 'failed', error: `${providerLabel} is not set up (no key).` });
     let error: string | null = null;
+    let errorCode: string | null = null;
     let usage: UsageMeasured | undefined;
     let reported: string | undefined;
     try {
@@ -582,7 +609,7 @@ export class TicketController {
         instructions: contract.systemPrompt, input: [{ role: 'user', text: prompt }],
         tools: [contract.tool], executeTool: call => this.submitVerdict(row.id, call), maxToolRounds: 3,
       })) {
-        if (ev.type === 'error') error = `${ev.code}: ${ev.message}`;
+        if (ev.type === 'error') { errorCode = ev.code; error = `${ev.code}: ${ev.message}`; }
         if (ev.type === 'cancelled') error = 'cancelled';
         if (ev.type === 'usage') usage = ev.usage; // the adapter's running totals for this turn; the last one is complete
         if (ev.type === 'model') reported = ev.reported;
@@ -594,6 +621,7 @@ export class TicketController {
     const cur = this.review(row.id)!;
     if (cur.status !== 'running') return; // closed meanwhile (cancelled)
     if (cur.verdict) return this.finishReview(row.id, { status: cur.verdict.verdict === 'approve' ? 'approved' : 'changes' });
+    if ((errorCode === 'usage_limit' || errorCode === 'rate_limit') && await this.failoverReview(cur, error ?? errorCode)) return;
     return this.finishReview(row.id, { status: 'failed', error: error ?? 'The reviewer ended without calling review_submit.' });
   }
 
@@ -620,12 +648,18 @@ export class TicketController {
         catch (e) { return this.finishReview(reviewId, { status: 'failed', error: (e as ContractError).message }); }
       } else {
         const info = turn.error?.codexErrorInfo;
-        if (info === 'usageLimitExceeded' || info === 'rateLimitExceeded') return this.finishReview(reviewId, { status: 'cancelled', error: `usage limit: Codex reported ${info}` });
+        if (info === 'usageLimitExceeded' || info === 'rateLimitExceeded') {
+          if (await this.failoverReview(row, `Codex reported ${info}`)) return;
+          return this.finishReview(reviewId, { status: 'cancelled', error: `usage limit: Codex reported ${info}` });
+        }
         return this.finishReview(reviewId, { status: 'failed', error: `The reviewer's turn ended ${turn.status ?? 'without a verdict'}.` });
       }
     } else if (ev.type === 'result') {
       const p = ev.payload as J;
-      if (p.api_error_status === 429 || this.lastRateLimit(ev.rootId) === 'rejected') return this.finishReview(reviewId, { status: 'cancelled', error: 'usage limit: Claude reported a usage limit during the review.' });
+      if (p.api_error_status === 429 || this.lastRateLimit(ev.rootId) === 'rejected') {
+        if (await this.failoverReview(row, 'Claude reported a usage limit during the review.')) return;
+        return this.finishReview(reviewId, { status: 'cancelled', error: 'usage limit: Claude reported a usage limit during the review.' });
+      }
     } else if (ev.type === 'al') {
       const stopBy = this.stopBy(ev.rootId);
       const cur = this.review(reviewId)!;
@@ -645,7 +679,31 @@ export class TicketController {
     return this.finishReview(reviewId, { status: 'failed', error: 'no_verdict: the reviewer ended its turn without submitting a verdict.' });
   }
 
+  private async failoverReview(row: ReviewRow, reason: string): Promise<boolean> {
+    if (!this.o.fallbackReviewer) return false;
+    const t = this.o.tickets.get(row.ticketId);
+    const out = t ? this.outputs(t.id).find(o => o.attempt === row.attempt && o.output === row.output) : undefined;
+    if (!t || !out) return false;
+    const tried = this.reviewTried.get(row.id) ?? new Set<ReviewerKind>();
+    tried.add(row.reviewer);
+    const fb = await this.o.fallbackReviewer(row.reviewer, tried).catch(() => null);
+    if (!fb) return false;
+    this.reviewTried.delete(row.id);
+    this.o.db.prepare("UPDATE ticket_reviews SET status='skipped', error=?, ended_at=? WHERE id=? AND status='running'")
+      .run(`Switched to ${fb.kind} (${fb.model}): ${reason}`, nowIso(), row.id);
+    if (row.nodeId && this.o.supervisor.isRunning(row.nodeId)) await this.o.supervisor.stop(row.nodeId);
+    await this.removeReviewTree(row);
+    const nextReviewer: ReviewerSetting | RuleReviewer = row.role
+      ? { kind: fb.kind, model: fb.model, effort: fb.effort ?? undefined, role: row.role }
+      : { kind: fb.kind, model: fb.model, effort: fb.effort ?? undefined };
+    const newRow = this.insertReview(t, out, row.round, nextReviewer, 'running', null);
+    this.reviewTried.set(newRow.id, tried);
+    await this.launchReview(t, out, newRow, nextReviewer);
+    return true;
+  }
+
   private async finishReview(reviewId: string, r: { status: ReviewRow['status']; error?: string }) {
+    this.reviewTried.delete(reviewId);
     const row = this.review(reviewId);
     if (!row || row.status !== 'running') return;
     this.o.db.prepare('UPDATE ticket_reviews SET status=?, error=?, ended_at=? WHERE id=?').run(r.status, r.error ?? null, nowIso(), reviewId);
@@ -740,34 +798,52 @@ export class TicketController {
   }
 
   /** Sends to the attempt's worker, restarting it in the same worktree if its process is gone. */
-  private async wakeWorker(ticketId: string, message: string) {
+  private async wakeWorker(
+    ticketId: string,
+    message: string,
+    override?: { harness: Harness; model: string; effort: string | null },
+    triedOverride?: Set<Harness>,
+  ): Promise<void> {
     const t = this.o.tickets.get(ticketId);
     if (!t || t.state.phase !== 'working' || t.state.paused) return;
     const a = this.o.tickets.attempt(t.id, t.state.attempt);
     if (!a?.workerNodeId || !a.worktreePath) throw new Error(`Attempt ${t.state.attempt} of ${t.id} has no worker.`);
-    if (this.o.supervisor.isRunning(a.workerNodeId) && this.o.supervisor.send(a.workerNodeId, message)) return;
+    if (!override && this.o.supervisor.isRunning(a.workerNodeId) && this.o.supervisor.send(a.workerNodeId, message)) return;
     const prev = this.o.agents.node(a.workerNodeId);
-    const harness = a.harness ?? prev?.harness ?? 'claude_code';
-    const profile = this.o.specialists?.()?.workerProfile(t, a.number, { path: a.worktreePath });
+    const harness = override?.harness ?? a.harness ?? prev?.harness ?? 'claude_code';
+    const workerModel = override ? override.model : (a.model ?? undefined);
+    const workerEffort = override ? (override.effort ?? undefined) : (a.effort ?? undefined);
+    const sameHarness = harness === (a.harness ?? prev?.harness);
+    const profile = this.o.specialists?.()?.workerProfile(t, a.number, { path: a.worktreePath }, harness);
     const fields = profile?.fields ?? this.workerSpawnFields(t.projectId, t.id, a.number, { path: a.worktreePath }, harness);
     const { cleanup, ...extra } = fields;
     try {
       const node = await this.o.supervisor.spawn({
-        projectId: t.projectId, kind: 'worker', harness, name: profile?.name ?? `Worker ${t.id}-${a.number}`, role: profile?.role ?? 'worker', model: a.model ?? undefined, effort: a.effort ?? undefined, ticketAttempt: a.number,
+        projectId: t.projectId, kind: 'worker', harness, name: profile?.name ?? `Worker ${t.id}-${a.number}`, role: profile?.role ?? 'worker', model: workerModel, effort: workerEffort, ticketAttempt: a.number,
         taskLabel: t.title, ticketId: t.id, worktreePath: a.worktreePath, branch: a.branch ?? undefined, cwd: a.worktreePath,
-        // Claude continues its own conversation; a Codex worker gets a fresh thread with the ticket again.
-        prompt: harness === 'claude_code' ? message : `${a.prompt ?? `# Ticket ${t.id}: ${t.title}`}\n\n---\n\n${message}`,
-        resumeSessionId: harness === 'claude_code' ? prev?.sessionId ?? undefined : undefined,
+        // Claude continues its own conversation; a Codex or switched worker gets a fresh thread with the ticket again.
+        prompt: harness === 'claude_code' && sameHarness ? message : `${a.prompt ?? `# Ticket ${t.id}: ${t.title}`}\n\n---\n\n${message}`,
+        resumeSessionId: harness === 'claude_code' && sameHarness ? prev?.sessionId ?? undefined : undefined,
         profile: 'worktree_write', systemPrompt: profile?.systemPrompt ?? WORKER_PROMPT_FOR(harness, this.o.settings.get(t.projectId).checkCommands), ...extra, deferPrompt: true,
       });
-      if (node.state === 'failed') { cleanup(); return this.apply(t.id, { type: 'worker_failed', reason: `The worker could not be restarted: ${node.error ?? 'unknown error'}` }); }
+      if (node.state === 'failed') { cleanup(); this.apply(t.id, { type: 'worker_failed', reason: `The worker could not be restarted: ${node.error ?? 'unknown error'}` }); return; }
       if (extra.mcp) this.tokens.set(node.id, { token: this.tokenOf(extra.mcp.configFile), file: extra.mcp.configFile });
-      this.o.tickets.recordAttempt(t.id, a.number, { workerNodeId: node.id });
-      const first = harness === 'claude_code' ? message : `${a.prompt ?? `# Ticket ${t.id}: ${t.title}`}\n\n---\n\n${message}`;
-      if (!this.o.supervisor.send(node.id, first)) return this.apply(t.id, { type: 'worker_failed', reason: 'The restarted worker ended before its first message.' });
+      this.o.tickets.recordAttempt(t.id, a.number, { workerNodeId: node.id, ...(override ? { harness, model: override.model, effort: override.effort } : {}) });
+      const first = harness === 'claude_code' && sameHarness ? message : `${a.prompt ?? `# Ticket ${t.id}: ${t.title}`}\n\n---\n\n${message}`;
+      if (!this.o.supervisor.send(node.id, first)) { this.apply(t.id, { type: 'worker_failed', reason: 'The restarted worker ended before its first message.' }); return; }
     } catch (e) {
       cleanup();
-      if (e instanceof SpawnRefused && e.code === 'usage_gate') return this.pause(t.id, 'usage_limit', { type: 'resume_worker', message }, e.message);
+      if (e instanceof SpawnRefused && e.code === 'usage_gate') {
+        if (this.o.fallbackHarness) {
+          const key = `${t.id}:${a.number}`;
+          const tried = triedOverride ?? this.workerTried.get(key) ?? new Set<Harness>();
+          tried.add(harness);
+          this.workerTried.set(key, tried);
+          const fb = await this.o.fallbackHarness(harness, tried).catch(() => null);
+          if (fb) return this.wakeWorker(ticketId, message, fb, tried);
+        }
+        return this.pause(t.id, 'usage_limit', { type: 'resume_worker', message }, e.message);
+      }
       if (e instanceof SpawnRefused) return this.pause(t.id, 'waiting_for_owner', { type: 'resume_worker', message }, e.message);
       throw e;
     }

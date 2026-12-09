@@ -38,7 +38,7 @@ import { registerOpenRouterRoutes } from './http/api-openrouter.ts';
 import { GeminiAccount } from './providers/gemini/account.ts';
 import { GeminiAdapter } from './providers/gemini/adapter.ts';
 import { registerGeminiRoutes } from './http/api-gemini.ts';
-import type { ProviderAdapter } from './providers/types.ts';
+import type { Effort, ProviderAdapter, ProviderId } from './providers/types.ts';
 import { loadSkills, skillTools, explicitSkills, skillContent, type Skill } from './skills/loader.ts';
 import { registerSourceRoutes, discussionRepoHooks } from './http/api-sources.ts';
 import { Sources, type Source } from './sources/sources.ts';
@@ -159,6 +159,59 @@ export async function createApp(opts: AppOptions = {}) {
   };
   reloadSkills();
 
+  const appSettings = new AppSettings(db);
+  const PROVIDER_TO_HARNESS: Partial<Record<ProviderId, 'claude_code' | 'codex'>> = { 'claude-cli': 'claude_code', chatgpt: 'codex' };
+  const PROVIDER_TO_REVIEWER: Partial<Record<ProviderId, 'claude' | 'gpt' | 'openrouter' | 'gemini'>> = {
+    'claude-cli': 'claude', chatgpt: 'gpt', openrouter: 'openrouter', gemini: 'gemini',
+  };
+  let gateCheck: ((h: 'claude_code' | 'codex') => { allowed: boolean }) | undefined;
+  const modelForProvider = async (provider: ProviderId): Promise<{ model: string; effort: Effort | null } | null> => {
+    const set = (appSettings.discussions().models as Record<string, { model: string; effort: string | null } | undefined>)[provider];
+    if (set?.model) return { model: set.model, effort: (set.effort ?? null) as Effort | null };
+    const last = db.prepare('SELECT model, effort FROM participants WHERE provider=? ORDER BY created_at DESC LIMIT 1').get(provider) as { model: string; effort: string | null } | undefined;
+    if (last) return { model: last.model, effort: (last.effort ?? null) as Effort | null };
+    const p = providers.find(x => x.id === provider);
+    const first = p ? (await p.listModels().catch(() => null))?.models?.[0] : undefined;
+    return first ? { model: first.id, effort: null } : null;
+  };
+  const isProviderAvailable = async (id: ProviderId): Promise<boolean> => {
+    const p = providers.find(x => x.id === id);
+    if (!p) return false;
+    if (!(await p.status().catch(() => ({ ready: false }))).ready) return false;
+    const h = PROVIDER_TO_HARNESS[id];
+    if (h && gateCheck && !gateCheck(h).allowed) return false;
+    return true;
+  };
+  const fallbackFor = async (failed: ProviderId, tried: ReadonlySet<ProviderId>) => {
+    for (const cand of appSettings.discussions().fallbackPriority) {
+      if (cand === failed || tried.has(cand)) continue;
+      if (!(await isProviderAvailable(cand))) continue;
+      const picked = await modelForProvider(cand);
+      if (picked) return { provider: cand, ...picked };
+    }
+    return null;
+  };
+  const fallbackHarness = async (failed: 'claude_code' | 'codex', tried: ReadonlySet<'claude_code' | 'codex'>) => {
+    for (const cand of appSettings.discussions().fallbackPriority) {
+      const h = PROVIDER_TO_HARNESS[cand];
+      if (!h || h === failed || tried.has(h)) continue;
+      if (!(await isProviderAvailable(cand))) continue;
+      const picked = await modelForProvider(cand);
+      if (picked) return { harness: h, model: picked.model, effort: picked.effort };
+    }
+    return null;
+  };
+  const fallbackReviewer = async (failed: 'claude' | 'gpt' | 'openrouter' | 'gemini', tried: ReadonlySet<'claude' | 'gpt' | 'openrouter' | 'gemini'>) => {
+    for (const cand of appSettings.discussions().fallbackPriority) {
+      const kind = PROVIDER_TO_REVIEWER[cand];
+      if (!kind || kind === failed || tried.has(kind)) continue;
+      if (!(await isProviderAvailable(cand))) continue;
+      const picked = await modelForProvider(cand);
+      if (picked) return { kind, model: picked.model, effort: picked.effort };
+    }
+    return null;
+  };
+
   // The CTO is created after the engine (it posts discussion replies through it); the engine reaches it late-bound.
   let cto: CtoService | undefined;
   // Rooms (one per discussion stage) are created after the settings they read; the engine reaches them late-bound.
@@ -166,6 +219,7 @@ export async function createApp(opts: AppOptions = {}) {
   const tools = buildTools({ store, artifacts, kb,
     extra: [...roadmapTools({ roadmap, artifacts, kb, store }), ...designTools({ store, artifacts, mockups }), chapterSummaryTool(store), ...skillTools(() => skills), ...sourceTools(sources), ...(opts.extraTools?.({ store, artifacts, kb }) ?? [])] });
   const engine = new Engine(store, bus, providers, {
+    fallbackFor,
     cto: { available: projectId => cto?.available(projectId) ?? false, mention: (d, projectId, m) => cto?.mention(d, projectId, m) },
     // Guests: the project's other rooms' participants, reachable by @mention in a room (docs/ARCHITECTURE.md §6.7).
     guests: d => { const g = store.group(d.groupId); return g && rooms?.isRoom(g) ? rooms.guests(d) : []; },
@@ -271,6 +325,7 @@ export async function createApp(opts: AppOptions = {}) {
   const streamLimits: StreamLimitState = {};
   const gateFor = (h: 'claude_code' | 'codex') =>
     gate(h, { claude: usage.snapshot('claude') as LimitsSnapshot | undefined, chatgpt: usage.snapshot('chatgpt') as LimitsSnapshot | undefined }, streamLimits);
+  gateCheck = gateFor;
   const supervisor = new AgentSupervisor({
     store: agents, dataDir: config.dataDir,
     claudeBin: opts.orchestrator?.claudeBin ?? config.claudeBin, claudeBinArgs: opts.orchestrator?.claudeBinArgs,
@@ -309,6 +364,7 @@ export async function createApp(opts: AppOptions = {}) {
     projectSettings: projectId => orchSettings.get(projectId),
     wakeBatchMs: opts.orchestrator?.ctoWakeBatchMs,
     specialists: () => specialists,
+    fallback: fallbackHarness,
   });
 
   // Workers and reviewers (docs/ORCHESTRATOR.md §8 O3): the attempt procedure's checks, reviews and merge readiness.
@@ -321,6 +377,8 @@ export async function createApp(opts: AppOptions = {}) {
     recordReviewUsage: u => workUsage.recordReview(u),
     designContext: item => renderDesignContext(item, { artifacts, mockups }),
     specialists: () => specialists,
+    fallbackHarness,
+    fallbackReviewer,
   });
   const ticketController = controller;
   const repoFor = (projectId: string) => { const id = ctoMemory.state(projectId).repoId; const r = id ? repos.get(id) : undefined; return r ? { clonePath: r.clonePath, syncedSha: r.syncedSha, branch: r.branch } : undefined; };
@@ -335,6 +393,7 @@ export async function createApp(opts: AppOptions = {}) {
     }),
     designContext: item => renderDesignContext(item, { artifacts, mockups }),
     writerBatchMs: opts.orchestrator?.writerBatchMs,
+    fallback: fallbackHarness,
   });
   const specialistsService = specialists;
   const nodeViewDeps = {
@@ -359,20 +418,11 @@ export async function createApp(opts: AppOptions = {}) {
   });
 
   const kdeps = { store, artifacts, kb, bus };
-  const appSettings = new AppSettings(db);
   const roomService = rooms = new Rooms({
     store, artifacts, kb,
     // A new room's participants: Settings → Defaults → Discussions models, else the newest participant on that provider,
     // else the provider's first listed model (fixed order, explicit data only).
-    modelFor: async provider => {
-      const set = (appSettings.discussions().models as Record<string, { model: string; effort: string | null } | undefined>)[provider];
-      if (set?.model) return { model: set.model, effort: (set.effort ?? null) as never };
-      const last = db.prepare('SELECT model, effort FROM participants WHERE provider=? ORDER BY created_at DESC LIMIT 1').get(provider) as { model: string; effort: string | null } | undefined;
-      if (last) return { model: last.model, effort: (last.effort ?? null) as never };
-      const p = providers.find(x => x.id === provider);
-      const first = p ? (await p.listModels().catch(() => null))?.models?.[0] : undefined;
-      return first ? { model: first.id, effort: null } : null;
-    },
+    modelFor: modelForProvider,
     designer: projectId => {
       const s = orchSettings.get(projectId).designer;
       const map: Record<string, 'chatgpt' | 'claude-cli' | 'openrouter' | 'gemini'> = { gpt: 'chatgpt', claude: 'claude-cli', openrouter: 'openrouter', gemini: 'gemini' };

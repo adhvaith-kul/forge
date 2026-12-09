@@ -455,6 +455,7 @@ export interface DiscussionDefaults {
   responseStyle?: ResponseStyle;
   models: Partial<Record<DefaultsProvider, { model: string; effort: Effort | null }>>;
   roleProviders?: { pm: DefaultsProvider; techLead: DefaultsProvider };
+  fallbackPriority?: DefaultsProvider[];
 }
 export interface WorkDefaults extends Omit<OrchSettings, 'notes'> { ctoHarness?: 'claude_code' | 'codex'; ctoModel: string; ctoEffort: string }
 export interface AppSettingsView { appearance: import('./appearance.ts').Appearance; defaults: { discussions: DiscussionDefaults; work: WorkDefaults } }

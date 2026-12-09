@@ -357,3 +357,43 @@ test('messages record whether they were automatic and which effort ran (never in
   await u.say('@GPT start');
   assert.equal(u.transcript().find(m => m.participantId === u.claude.id)!.meta.automatic, true);
 });
+
+test('automatic provider fallback switches provider on usage_limit and persists override for subsequent turns', async () => {
+  const t = setup({
+    mode: 'manual',
+    gptProvider: 'chatgpt',
+    claudeProvider: 'claude-cli',
+    engine: {
+      fallbackFor: async (failed, tried) => failed === 'chatgpt' && !tried.has('claude-cli')
+        ? { provider: 'claude-cli', model: 'claude-sonnet-5-5', effort: 'medium' }
+        : null,
+    },
+  });
+  let firstCall = true;
+  t.scripts.set(t.gpt.id, req => {
+    if (firstCall) {
+      firstCall = false;
+      assert.equal(req.model, 'fake-large');
+      return { error: { code: 'usage_limit', message: 'Quota exceeded' } };
+    }
+    return { text: `Recovered on ${req.model}` };
+  });
+
+  await t.say('@GPT first turn');
+  const reply = t.transcript().find(m => m.participantId === t.gpt.id);
+  assert.equal(reply?.text, 'Recovered on claude-sonnet-5-5');
+  const run = reply?.runId ? t.store.run(reply.runId) : undefined;
+  assert.equal(run?.provider, 'claude-cli');
+  assert.equal(run?.modelRequested, 'claude-sonnet-5-5');
+  const notice = t.transcript().find(m => m.kind === 'notice');
+  assert.match(notice?.text ?? '', /hit a usage limit on ChatGPT — switched to Claude \(claude-sonnet-5-5\)/);
+  assert.deepEqual(t.store.discussion(t.discussion.id)?.overrides[t.gpt.id], {
+    provider: 'claude-cli',
+    model: 'claude-sonnet-5-5',
+    effort: 'medium',
+  });
+
+  await t.say('@GPT second turn');
+  assert.equal(t.calls(t.gpt).length, 3);
+  assert.equal(t.calls(t.gpt)[2].model, 'claude-sonnet-5-5');
+});

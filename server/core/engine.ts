@@ -53,6 +53,8 @@ export interface EngineOptions {
   repoDir?: (projectId: string, discussionId: string) => string | undefined;
   /** Revision (commit SHA) of that repo dir; a change starts a fresh, caught-up native session so citations stay current. */
   repoRevision?: (projectId: string, discussionId: string) => string | undefined;
+  /** Optional provider fallback resolver when a provider fails with a usage/rate limit. */
+  fallbackFor?: (failedProvider: ProviderId, tried: ReadonlySet<ProviderId>) => Promise<{ provider: ProviderId; model: string; effort: Effort | null } | null>;
 }
 
 interface Active { controller: AbortController; run: Run; partial: string; timer?: NodeJS.Timeout }
@@ -357,12 +359,12 @@ export class Engine {
     kind: Run['kind'] = 'reply'): Run {
     const p = this.store.participant(participantId);
     if (!p) throw new EngineError('Unknown participant');
-    const { model, effort } = effectiveSettings(d, p);
+    const { provider, model, effort } = effectiveSettings(d, p);
     const fresh = this.store.discussion(d.id)!;
     return this.store.createRun({
       discussionId: d.id, participantId, triggerMessageId: trigger.id, rootId, kind, automatic,
       status: automatic && fresh.approveEach ? 'awaiting_approval' : 'queued',
-      epoch: fresh.epoch, provider: p.provider, model, effort,
+      epoch: fresh.epoch, provider, model, effort,
     });
   }
 
@@ -398,134 +400,169 @@ export class Engine {
   }
 
   private async execute(queuedRun: Run) {
-    const run = this.store.updateRun(queuedRun.id, { status: 'running', startedAt: nowIso() });
+    let run = this.store.updateRun(queuedRun.id, { status: 'running', startedAt: nowIso() });
     const active: Active = { controller: new AbortController(), run, partial: '' };
     this.active.set(run.id, active);
     this.emitRun(run);
+    const tried = new Set<ProviderId>();
     let finalText = '';
     let outcome: 'done' | 'cancelled' | 'error' = 'error';
-    let recorder: ActivityRecorder | undefined;
     let errorInfo: { code: string; message: string } | undefined;
     let reported: string | null = null;
     let packetSeq = 0;
     let sess: { key: string; fingerprint: string } | undefined;
-    try {
-      const d = this.mustDiscussion(run.discussionId);
-      const p = this.store.participant(run.participantId)!;
-      const adapter = this.providers.get(p.provider);
-      if (!adapter) throw Object.assign(new Error(`Provider "${p.provider}" is not available`), { code: 'provider_unavailable' });
-      const group = this.store.group(d.groupId)!;
-      const project = this.store.project(group.projectId)!;
-      // Members plus the guests taking part in this discussion (a guest's own run makes it one).
-      const people = this.store.discussionParticipants(d.id);
-      const stateful = STATEFUL.has(p.provider);
-      const existing = this.store.session(d.id, p.id);
-      const deps: ContextDeps = {
-        project, group, discussion: d, participants: people, self: p, briefing: this.opts.briefing?.(project.id, d.id),
-      };
-      const trigger = this.store.message(run.triggerMessageId)!;
-      const budget = this.store.budget(run.rootId);
-      const budgetLeft = budget && !budget.closed && budget.mode !== 'manual' ? Math.max(0, budget.maxAuto - budget.launches) : undefined;
-      const repoDir = this.opts.repoDir?.(project.id, d.id);
-      const messages = this.store.messages(d.id);
-      const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) } });
-      const repoKey = repoDir ? `${repoDir}@${this.opts.repoRevision?.(project.id, d.id) ?? ''}` : undefined;
-      const fp = sessionFingerprint(probe.fingerprint, run.modelRequested, run.effort, repoKey);
-      const freshSession = !existing || existing.fingerprint !== fp;
-      if (existing && existing.fingerprint !== fp) {
-        await adapter.closeSession(sessionKey(d.id, p.id, existing.fingerprint)).catch(() => {});
-        if (stateful) this.notice(d.id, `${p.name}'s settings changed, so a new ${providerLabel(p.provider)} session was started with a catch-up of this discussion.`);
-      }
-      const packet = buildTurn(deps, {
-        messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
-        note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) }, maxChars: this.opts.transcriptChars,
-      });
-      if (trigger.authorKind === 'owner' && this.opts.expandSkills) {
-        const extra = this.opts.expandSkills(trigger.text);
-        const last = packet.input[packet.input.length - 1];
-        if (extra && last) last.text += `\n\nThe owner explicitly invoked these skills for this turn:\n${extra}`;
-      }
-      packetSeq = packet.deliveredSeq;
-      sess = { key: sessionKey(d.id, p.id, fp), fingerprint: fp };
-      if (freshSession) {
-        this.store.upsertSession({ discussionId: d.id, participantId: p.id, provider: p.provider, providerSessionId: null,
-          model: run.modelRequested, effort: run.effort, cursorSeq: 0, fingerprint: fp });
-      }
-      const tools = this.opts.tools?.forRun({ run, discussion: d, participant: p, projectId: project.id });
-      active.timer = setTimeout(() => {
-        errorInfo = { code: 'timeout', message: `No result after ${Math.round(this.opts.runTimeoutMs / 60000)} min` };
-        active.controller.abort();
-      }, this.opts.runTimeoutMs);
-      let lastCheckpoint = Date.now();
-      recorder = new ActivityRecorder({ store: this.activity, runId: run.id, flushMs: this.opts.checkpointMs,
-        emit: update => { if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.activity', discussionId: d.id, runId: run.id, update }); } });
+    let d = this.mustDiscussion(run.discussionId);
+    let p = this.store.participant(run.participantId)!;
 
-      const events: AsyncIterable<TurnEvent> = adapter.runTurn({
-        sessionKey: sess.key, model: run.modelRequested, effort: run.effort ?? undefined, instructions: packet.instructions,
-        input: packet.input, tools: tools?.tools, executeTool: tools?.execute, maxToolRounds: group.maxToolRounds ?? this.opts.maxToolRounds,
-        repoDir, signal: active.controller.signal,
-      });
-      for await (const ev of events) {
-        if (this.store.discussion(d.id)!.epoch !== run.epoch && !active.controller.signal.aborted) active.controller.abort();
-        switch (ev.type) {
-          case 'session':
-            this.store.updateRun(run.id, { providerSessionId: ev.providerSessionId });
-            break;
-          case 'model':
-            reported = ev.reported;
-            break;
-          case 'text':
-            active.partial += ev.delta;
-            if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.delta', discussionId: d.id, runId: run.id, delta: ev.delta });
-            if (Date.now() - lastCheckpoint > this.opts.checkpointMs) {
-              this.store.updateRun(run.id, { partialText: active.partial });
-              lastCheckpoint = Date.now();
-            }
-            break;
-          case 'reasoning':
-            recorder.reasoning(ev.delta);
-            break;
-          case 'tool_call':
-            recorder.toolCall(ev.call);
-            break;
-          case 'tool_result':
-            recorder.toolResult(ev.result);
-            break;
-          case 'usage':
-            this.store.updateRun(run.id, { usage: mergeUsage(this.store.run(run.id)!.usage, ev.usage) });
-            break;
-          case 'limits':
-            this.store.updateRun(run.id, { limits: ev.limits });
-            break;
-          case 'notice':
-            if (ev.code === 'reasoning_summary_unavailable') recorder.notice(ev.message);
-            else if (ev.level === 'warn') this.notice(d.id, `${p.name}: ${ev.message}`);
-            break;
-          case 'done':
-            finalText = ev.text || active.partial;
-            outcome = 'done';
-            break;
-          case 'cancelled':
-            finalText = ev.partialText || active.partial;
-            outcome = errorInfo ? 'error' : 'cancelled';
-            break;
-          case 'error':
-            finalText = active.partial;
-            errorInfo = { code: ev.code, message: ev.message };
-            outcome = 'error';
-            break;
+    for (;;) {
+      let recorder: ActivityRecorder | undefined;
+      finalText = '';
+      outcome = 'error';
+      errorInfo = undefined;
+      reported = null;
+      packetSeq = 0;
+      sess = undefined;
+      try {
+        d = this.mustDiscussion(run.discussionId);
+        p = this.store.participant(run.participantId)!;
+        const eff = effectiveSettings(d, p);
+        const effParticipant = eff.provider === p.provider ? p : { ...p, provider: eff.provider, model: eff.model, effort: eff.effort };
+        const adapter = this.providers.get(eff.provider);
+        if (!adapter) throw Object.assign(new Error(`Provider "${eff.provider}" is not available`), { code: 'provider_unavailable' });
+        const group = this.store.group(d.groupId)!;
+        const project = this.store.project(group.projectId)!;
+        // Members plus the guests taking part in this discussion (a guest's own run makes it one).
+        const people = this.store.discussionParticipants(d.id);
+        const stateful = STATEFUL.has(eff.provider);
+        const existing = this.store.session(d.id, p.id);
+        const deps: ContextDeps = {
+          project, group, discussion: d, participants: people, self: effParticipant, briefing: this.opts.briefing?.(project.id, d.id),
+        };
+        const trigger = this.store.message(run.triggerMessageId)!;
+        const budget = this.store.budget(run.rootId);
+        const budgetLeft = budget && !budget.closed && budget.mode !== 'manual' ? Math.max(0, budget.maxAuto - budget.launches) : undefined;
+        const repoDir = this.opts.repoDir?.(project.id, d.id);
+        const messages = this.store.messages(d.id);
+        const probe = buildTurn(deps, { messages, cursorSeq: 0, stateful, freshSession: true, note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) } });
+        const repoKey = repoDir ? `${repoDir}@${this.opts.repoRevision?.(project.id, d.id) ?? ''}` : undefined;
+        const fp = sessionFingerprint(probe.fingerprint, run.modelRequested, run.effort, repoKey);
+        const freshSession = !existing || existing.fingerprint !== fp;
+        if (existing && existing.fingerprint !== fp) {
+          const prevAdapter = this.providers.get(existing.provider);
+          await prevAdapter?.closeSession(sessionKey(d.id, p.id, existing.fingerprint)).catch(() => {});
+          if (stateful) this.notice(d.id, `${p.name}'s settings changed, so a new ${providerLabel(eff.provider)} session was started with a catch-up of this discussion.`);
+        }
+        const packet = buildTurn(deps, {
+          messages, cursorSeq: freshSession ? 0 : existing!.cursorSeq, stateful, freshSession,
+          note: { run, trigger, budgetLeft, documentLine: this.opts.documentLine?.(d.id) }, maxChars: this.opts.transcriptChars,
+        });
+        if (trigger.authorKind === 'owner' && this.opts.expandSkills) {
+          const extra = this.opts.expandSkills(trigger.text);
+          const last = packet.input[packet.input.length - 1];
+          if (extra && last) last.text += `\n\nThe owner explicitly invoked these skills for this turn:\n${extra}`;
+        }
+        packetSeq = packet.deliveredSeq;
+        sess = { key: sessionKey(d.id, p.id, fp), fingerprint: fp };
+        if (freshSession) {
+          this.store.upsertSession({ discussionId: d.id, participantId: p.id, provider: eff.provider, providerSessionId: null,
+            model: run.modelRequested, effort: run.effort, cursorSeq: 0, fingerprint: fp });
+        }
+        const tools = this.opts.tools?.forRun({ run, discussion: d, participant: effParticipant, projectId: project.id });
+        active.timer = setTimeout(() => {
+          errorInfo = { code: 'timeout', message: `No result after ${Math.round(this.opts.runTimeoutMs / 60000)} min` };
+          active.controller.abort();
+        }, this.opts.runTimeoutMs);
+        let lastCheckpoint = Date.now();
+        recorder = new ActivityRecorder({ store: this.activity, runId: run.id, flushMs: this.opts.checkpointMs,
+          emit: update => { if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.activity', discussionId: d.id, runId: run.id, update }); } });
+
+        const events: AsyncIterable<TurnEvent> = adapter.runTurn({
+          sessionKey: sess.key, model: run.modelRequested, effort: run.effort ?? undefined, instructions: packet.instructions,
+          input: packet.input, tools: tools?.tools, executeTool: tools?.execute, maxToolRounds: group.maxToolRounds ?? this.opts.maxToolRounds,
+          repoDir, signal: active.controller.signal,
+        });
+        for await (const ev of events) {
+          if (this.store.discussion(d.id)!.epoch !== run.epoch && !active.controller.signal.aborted) active.controller.abort();
+          switch (ev.type) {
+            case 'session':
+              this.store.updateRun(run.id, { providerSessionId: ev.providerSessionId });
+              break;
+            case 'model':
+              reported = ev.reported;
+              break;
+            case 'text':
+              active.partial += ev.delta;
+              if (this.store.discussion(d.id)!.epoch === run.epoch) this.bus.emit({ type: 'run.delta', discussionId: d.id, runId: run.id, delta: ev.delta });
+              if (Date.now() - lastCheckpoint > this.opts.checkpointMs) {
+                this.store.updateRun(run.id, { partialText: active.partial });
+                lastCheckpoint = Date.now();
+              }
+              break;
+            case 'reasoning':
+              recorder.reasoning(ev.delta);
+              break;
+            case 'tool_call':
+              recorder.toolCall(ev.call);
+              break;
+            case 'tool_result':
+              recorder.toolResult(ev.result);
+              break;
+            case 'usage':
+              this.store.updateRun(run.id, { usage: mergeUsage(this.store.run(run.id)!.usage, ev.usage) });
+              break;
+            case 'limits':
+              this.store.updateRun(run.id, { limits: ev.limits });
+              break;
+            case 'notice':
+              if (ev.code === 'reasoning_summary_unavailable') recorder.notice(ev.message);
+              else if (ev.level === 'warn') this.notice(d.id, `${p.name}: ${ev.message}`);
+              break;
+            case 'done':
+              finalText = ev.text || active.partial;
+              outcome = 'done';
+              break;
+            case 'cancelled':
+              finalText = ev.partialText || active.partial;
+              outcome = errorInfo ? 'error' : 'cancelled';
+              break;
+            case 'error':
+              finalText = active.partial;
+              errorInfo = { code: ev.code, message: ev.message };
+              outcome = 'error';
+              break;
+          }
+        }
+        if (outcome === 'error' && !errorInfo) {
+          errorInfo = { code: 'no_result', message: 'The provider ended the turn without a result' };
+        }
+      } catch (e) {
+        outcome = 'error';
+        errorInfo = { code: (e as { code?: string }).code ?? 'internal', message: (e as Error).message };
+        finalText = active.partial;
+      } finally {
+        if (active.timer) { clearTimeout(active.timer); active.timer = undefined; }
+        recorder?.close();
+      }
+
+      if (outcome === 'error' && (errorInfo?.code === 'usage_limit' || errorInfo?.code === 'rate_limit')
+        && !active.controller.signal.aborted && this.store.discussion(d.id)?.epoch === run.epoch && this.opts.fallbackFor) {
+        const failedProvider = effectiveSettings(d, p).provider;
+        tried.add(failedProvider);
+        const fb = await this.opts.fallbackFor(failedProvider, tried).catch(() => null);
+        if (fb && !active.controller.signal.aborted && this.store.discussion(d.id)?.epoch === run.epoch) {
+          const curDisc = this.mustDiscussion(d.id);
+          const nextOverrides = { ...curDisc.overrides, [p.id]: { provider: fb.provider, model: fb.model, effort: fb.effort } };
+          this.store.updateDiscussion(d.id, { overrides: nextOverrides });
+          this.emitDiscussion(d.id);
+          run = this.store.updateRun(run.id, { provider: fb.provider, modelRequested: fb.model, effort: fb.effort, partialText: null, errorCode: null, errorMessage: null });
+          active.run = run;
+          active.partial = '';
+          this.emitRun(run);
+          this.notice(d.id, `${p.name} hit a usage limit on ${providerLabel(failedProvider)} — switched to ${providerLabel(fb.provider)} (${fb.model}).`, run.rootId);
+          continue;
         }
       }
-      if (outcome === 'error' && !errorInfo) {
-        errorInfo = { code: 'no_result', message: 'The provider ended the turn without a result' };
-      }
-    } catch (e) {
-      outcome = 'error';
-      errorInfo = { code: (e as { code?: string }).code ?? 'internal', message: (e as Error).message };
-      finalText = active.partial;
-    } finally {
-      if (active.timer) clearTimeout(active.timer);
-      recorder?.close();
+      break;
     }
 
     // Deliveries count as seen when the provider processed the turn (done or interrupted mid-stream).
@@ -762,9 +799,9 @@ export function defaultTargets(route: string, lastAddressed: string | null, peop
   return lastAddressed && people.some(p => p.id === lastAddressed) ? [lastAddressed] : [people[0].id];
 }
 
-export function effectiveSettings(d: Discussion, p: Participant): { model: string; effort: Effort | null } {
+export function effectiveSettings(d: Discussion, p: Participant): { provider: ProviderId; model: string; effort: Effort | null } {
   const o = d.overrides[p.id];
-  return { model: o?.model ?? p.model, effort: o && 'effort' in o ? o.effort ?? null : p.effort };
+  return { provider: o?.provider ?? p.provider, model: o?.model ?? p.model, effort: o && 'effort' in o ? o.effort ?? null : p.effort };
 }
 
 function sessionFingerprint(instructionsFp: string, model: string, effort: Effort | null, repoDir?: string) {

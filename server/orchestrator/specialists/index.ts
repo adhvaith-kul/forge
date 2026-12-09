@@ -73,6 +73,8 @@ export interface SpecialistsOptions {
   designContext: (item: RoadmapItem) => string;
   /** The writer's batching window (tests use a short one). */
   writerBatchMs?: number;
+  /** Optional provider fallback when a specialist hits a usage or rate limit. */
+  fallback?: (failed: Harness, tried: ReadonlySet<Harness>) => Promise<{ harness: Harness; model: string; effort: string | null } | null>;
 }
 
 export class Specialists implements SpecialistHooks {
@@ -87,6 +89,8 @@ export class Specialists implements SpecialistHooks {
   private readonly resends = new Map<string, number>();
   /** projectId → merges waiting for the writer (one run per batch). */
   private readonly pendingMerges = new Map<string, { sources: { ticketId: string; mergeCommit: string }[]; timer: NodeJS.Timeout }>();
+  /** ticketId → harnesses already tried in the current QA cycle (for failover). */
+  private readonly qaTried = new Map<string, Set<Harness>>();
   private closed = false;
 
   constructor(o: SpecialistsOptions) {
@@ -163,11 +167,16 @@ export class Specialists implements SpecialistHooks {
     return this.chain(t.id, () => this.startQa(t, 'cto')) as Promise<{ ok: true; runId: string } | { ok: false; message: string }>;
   }
 
-  private async startQa(t0: Ticket, _by: 'auto' | 'cto'): Promise<{ ok: true; runId: string } | { ok: false; message: string }> {
+  private async startQa(
+    t0: Ticket,
+    _by: 'auto' | 'cto',
+    override?: { harness: Harness; model: string; effort: string | null; tried: Set<Harness> },
+  ): Promise<{ ok: true; runId: string } | { ok: false; message: string }> {
     const t = this.o.tickets.get(t0.id)!;
     if (t.kind !== 'step') return { ok: false, message: 'QA writes acceptance tests for roadmap steps, not docs tickets.' };
     if (!['open', 'cto_revision'].includes(t.state.phase)) return { ok: false, message: `Ticket ${t.id} is ${t.state.phase.replace('_', ' ')}; QA runs before a worker starts (open, or after a failed attempt).` };
     if (this.latestRun(t.id)?.status === 'running') return { ok: false, message: 'A QA run is already in progress for this ticket.' };
+    if (!override) this.qaTried.delete(t.id);
     const s = this.o.settings.get(t.projectId);
     const item = this.o.roadmap.item(t.roadmapItemId);
     if (!item?.acceptance.length) return { ok: false, message: `The roadmap step "${item?.title ?? t.title}" has no acceptance criteria, so there is nothing to test.` };
@@ -176,9 +185,20 @@ export class Specialists implements SpecialistHooks {
     if (!repo?.syncedSha) return { ok: false, message: 'No project repository is set, or it was never cloned.' };
     const sb = sandboxAvailable();
     if (!sb.ok) return { ok: false, message: sb.reason };
-    const harness: Harness = s.specialists.qa.kind === 'gpt' ? 'codex' : 'claude_code';
+    const tried = override?.tried ?? new Set<Harness>();
+    let harness: Harness = override?.harness ?? (s.specialists.qa.kind === 'gpt' ? 'codex' : 'claude_code');
+    let qaModel = override?.model ?? s.specialists.qa.model;
+    let qaEffort = override ? (override.effort ?? undefined) : (s.specialists.qa.effort ?? undefined);
     const g = this.o.gate(harness);
-    if (!g.allowed) return { ok: false, message: `${harness === 'codex' ? 'ChatGPT' : 'Claude'} reports a usage limit: ${g.reason ?? ''}`.trim() };
+    if (!g.allowed) {
+      tried.add(harness);
+      const fb = this.o.fallback ? await this.o.fallback(harness, tried).catch(() => null) : null;
+      if (!fb) return { ok: false, message: `${harness === 'codex' ? 'ChatGPT' : 'Claude'} reports a usage limit: ${g.reason ?? ''}`.trim() };
+      harness = fb.harness;
+      qaModel = fb.model;
+      qaEffort = fb.effort ?? undefined;
+    }
+    this.qaTried.set(t.id, tried);
     const controller = this.o.controller();
     if (!controller) return { ok: false, message: 'The ticket procedure is not available.' };
     let base = repo.syncedSha;
@@ -216,7 +236,7 @@ export class Specialists implements SpecialistHooks {
     let node: AgentNode;
     try {
       node = await this.o.supervisor.spawn({
-        projectId: t.projectId, kind: 'worker', harness, name: `QA · ${t.id}`, role: 'qa', model: s.specialists.qa.model, effort: s.specialists.qa.effort ?? undefined,
+        projectId: t.projectId, kind: 'worker', harness, name: `QA · ${t.id}`, role: 'qa', model: qaModel, effort: qaEffort,
         taskLabel: `Acceptance tests: ${t.title}`, ticketId: t.id, worktreePath: wt.path, branch: wt.branch, cwd: wt.path, prompt, profile: 'worktree_write',
         ...(harness === 'claude_code'
           ? {
@@ -294,8 +314,9 @@ export class Specialists implements SpecialistHooks {
       if (turn.status === 'interrupted') return;
       if (turn.status === 'failed') {
         const msg = String(turn.error?.message ?? 'The QA engineer turn failed.');
-        const why = turn.error?.codexErrorInfo === 'usageLimitExceeded' ? 'ChatGPT reported a usage limit during the QA run.' : msg;
-        this.chain(r.ticket_id, () => this.failRun(r.id, why));
+        const isUsage = turn.error?.codexErrorInfo === 'usageLimitExceeded' || /usage limit|rate limit|429/i.test(msg);
+        const why = isUsage ? 'ChatGPT reported a usage limit during the QA run.' : msg;
+        this.chain(r.ticket_id, () => isUsage ? this.failoverOrFailQa(r.id, r.ticket_id, node.harness, why) : this.failRun(r.id, why));
         return;
       }
       const key = `${ev.rootId}:${ev.payload.threadId}`;
@@ -317,8 +338,12 @@ export class Specialists implements SpecialistHooks {
     }
     const p = ev.payload as J;
     if (p.subtype !== 'success' && p.subtype !== 'error_max_turns') {
-      const why = p.api_error_status === 429 ? 'Claude reported a usage limit during the QA run.' : `The QA engineer's turn ended with an error (${String(p.subtype ?? 'error')}).`;
-      this.chain(r.ticket_id, () => this.failRun(r.id, why));
+      const isUsage = p.api_error_status === 429;
+      const why = isUsage ? 'Claude reported a usage limit during the QA run.' : `The QA engineer's turn ended with an error (${String(p.subtype ?? 'error')}).`;
+      const node = this.o.agents.node(ev.rootId);
+      this.chain(r.ticket_id, () => isUsage && node
+        ? this.failoverOrFailQa(r.id, r.ticket_id, node.harness, why)
+        : this.failRun(r.id, why));
       return;
     }
     this.chain(r.ticket_id, () => this.qaTurnEnded(r.id));
@@ -373,6 +398,30 @@ export class Specialists implements SpecialistHooks {
       notCovered: report.notCovered, alreadySatisfied: report.alreadySatisfied,
       redCheck: red.map(r => ({ command: r.command, exitCode: r.exitCode })),
     }, `qa_ready:${runId}`);
+  }
+
+  private async failoverOrFailQa(runId: string, ticketId: string, failedHarness: Harness, reason: string) {
+    const run = this.run(runId);
+    if (!run || run.status !== 'running') return;
+    if (this.o.fallback) {
+      const tried = this.qaTried.get(ticketId) ?? new Set<Harness>();
+      tried.add(failedHarness);
+      this.qaTried.set(ticketId, tried);
+      const fb = await this.o.fallback(failedHarness, tried).catch(() => null);
+      if (fb) {
+        this.endRun(runId, 'cancelled', { error: reason });
+        this.qaReports.delete(runId);
+        if (run.nodeId && this.o.supervisor.isRunning(run.nodeId)) await this.o.supervisor.stop(run.nodeId);
+        const repo = this.o.repoFor(run.projectId);
+        if (repo && run.worktreePath && run.branch) await this.o.worktrees.discard(repo.clonePath, { path: run.worktreePath, branch: run.branch, baseSha: run.baseSha ?? '' }).catch(() => {});
+        const t = this.o.tickets.get(ticketId);
+        if (t) {
+          const restarted = await this.startQa(t, 'auto', { harness: fb.harness, model: fb.model, effort: fb.effort, tried });
+          if (restarted.ok) return;
+        }
+      }
+    }
+    await this.failRun(runId, reason);
   }
 
   private async failRun(runId: string, reason: string) {
@@ -523,9 +572,17 @@ export class Specialists implements SpecialistHooks {
     if (!repo?.syncedSha || !controller) return { ok: false, code: 'no_repository', message: 'No project repository is set, or it was never cloned.' };
     const sb = sandboxAvailable();
     if (!sb.ok) return { ok: false, code: 'sandbox_unavailable', message: sb.reason };
-    const harness: Harness = s.specialists.writer.kind === 'gpt' ? 'codex' : 'claude_code';
+    let harness: Harness = s.specialists.writer.kind === 'gpt' ? 'codex' : 'claude_code';
+    let writerModel = s.specialists.writer.model;
+    let writerEffort = s.specialists.writer.effort ?? undefined;
     const g = this.o.gate(harness);
-    if (!g.allowed) return { ok: false, code: 'rate_limited', message: g.reason ?? `${harness === 'codex' ? 'ChatGPT' : 'Claude'} reports a usage limit.` };
+    if (!g.allowed) {
+      const fb = this.o.fallback ? await this.o.fallback(harness, new Set([harness])).catch(() => null) : null;
+      if (!fb) return { ok: false, code: 'rate_limited', message: g.reason ?? `${harness === 'codex' ? 'ChatGPT' : 'Claude'} reports a usage limit.` };
+      harness = fb.harness;
+      writerModel = fb.model;
+      writerEffort = fb.effort ?? undefined;
+    }
     const attempt = event.type === 'start' ? 1 : t.state.attempt + 1;
     let base = repo.syncedSha;
     try { base = (await controller.base(t.projectId))?.tip ?? repo.syncedSha; } catch { /* the synced commit */ }
@@ -534,13 +591,13 @@ export class Specialists implements SpecialistHooks {
     catch (e) { return { ok: false, code: 'invalid', message: `Could not create the worktree: ${(e as Error).message}` }; }
     const discard = () => this.o.worktrees.discard(repo.clonePath, wt).catch(() => {});
     const prompt = await this.writerPrompt(t, repo.clonePath, s.specialists.writer.docsGlobs, harness);
-    const profile = this.workerProfile(t, attempt, wt)!;
+    const profile = this.workerProfile(t, attempt, wt, harness)!;
     const { cleanup, ...fields } = profile.fields;
     let node: AgentNode;
     try {
       node = await this.o.supervisor.spawn({
-        projectId: t.projectId, kind: 'worker', harness, name: profile.name, role: profile.role, model: s.specialists.writer.model,
-        effort: s.specialists.writer.effort ?? undefined, ticketAttempt: attempt, taskLabel: t.title, ticketId: t.id, worktreePath: wt.path, branch: wt.branch, cwd: wt.path,
+        projectId: t.projectId, kind: 'worker', harness, name: profile.name, role: profile.role, model: writerModel,
+        effort: writerEffort, ticketAttempt: attempt, taskLabel: t.title, ticketId: t.id, worktreePath: wt.path, branch: wt.branch, cwd: wt.path,
         prompt, profile: 'worktree_write', systemPrompt: profile.systemPrompt, ...fields, deferPrompt: true,
       });
     } catch (e) { cleanup(); await discard(); return { ok: false, code: e instanceof SpawnRefused ? e.code : 'invalid', message: (e as Error).message }; }
@@ -548,7 +605,7 @@ export class Specialists implements SpecialistHooks {
     try {
       this.o.tickets.apply(t.id, event, by);
       this.o.tickets.recordAttempt(t.id, attempt, { workerNodeId: node.id, worktreePath: wt.path, branch: wt.branch, baseSha: wt.baseSha });
-      controller.workerStarted(t.id, attempt, node, wt, { harness, model: s.specialists.writer.model, effort: s.specialists.writer.effort ?? undefined, prompt }, fields);
+      controller.workerStarted(t.id, attempt, node, wt, { harness, model: writerModel, effort: writerEffort, prompt }, fields);
       if (!this.o.supervisor.send(node.id, prompt)) throw new Error('The writer ended before its first message.');
     } catch (e) {
       await this.o.supervisor.stop(node.id);
@@ -558,13 +615,13 @@ export class Specialists implements SpecialistHooks {
     return { ok: true, nodeId: node.id, attempt, branch: wt.branch, worktree: wt.path };
   }
 
-  workerProfile(t: Ticket, attempt: number, wt: { path: string }) {
+  workerProfile(t: Ticket, attempt: number, wt: { path: string }, harnessOverride?: Harness) {
     if (t.kind !== 'docs') return undefined;
     const s = this.o.settings.get(t.projectId);
     const controller = this.o.controller()!;
     const merges = t.docsSources.map(x => x.mergeCommit);
     const isDocs = (p: string) => matchesAny(p, s.specialists.writer.docsGlobs) !== undefined;
-    const harness: Harness = s.specialists.writer.kind === 'gpt' ? 'codex' : 'claude_code';
+    const harness: Harness = harnessOverride ?? (s.specialists.writer.kind === 'gpt' ? 'codex' : 'claude_code');
     const key = `${t.id}:${attempt}`;
     if (harness === 'codex') {
       return {

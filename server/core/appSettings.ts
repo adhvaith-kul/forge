@@ -65,10 +65,13 @@ export interface DiscussionDefaults {
   models: Partial<Record<typeof MODEL_PROVIDERS[number], ModelChoice>>;
   /** Which provider each default room role (PM, Tech Lead) uses when a new room is created. */
   roleProviders: RoomRoleProviders;
+  /** Ordered provider fallback priority when an agent hits a usage/rate limit (empty = pause instead of switching). */
+  fallbackPriority: (typeof MODEL_PROVIDERS)[number][];
 }
 export const DEFAULT_DISCUSSIONS: DiscussionDefaults = {
   template: 'product', mode: 'manual', autoLimit: 4, settleCeiling: 12, maxToolRounds: DEFAULT_MAX_TOOL_ROUNDS, responseStyle: DEFAULT_RESPONSE_STYLE, models: {},
   roleProviders: { ...DEFAULT_ROOM_PROVIDERS },
+  fallbackPriority: [],
 };
 
 export interface WorkDefaults extends OrchSettings { ctoHarness: 'claude_code' | 'codex'; ctoModel: string; ctoEffort: string }
@@ -150,6 +153,16 @@ export function applyDiscussionPatch(before: DiscussionDefaults, patch: Record<s
     if (patch.roleProviders.pm !== undefined) d.roleProviders.pm = oneOf(patch.roleProviders.pm, MODEL_PROVIDERS, 'roleProviders.pm');
     if (patch.roleProviders.techLead !== undefined) d.roleProviders.techLead = oneOf(patch.roleProviders.techLead, MODEL_PROVIDERS, 'roleProviders.techLead');
   }
+  if (patch.fallbackPriority !== undefined) {
+    if (!Array.isArray(patch.fallbackPriority)) throw new AppSettingsError('fallbackPriority must be a list of providers.');
+    const seen = new Set<typeof MODEL_PROVIDERS[number]>();
+    for (const raw of patch.fallbackPriority) {
+      const p = oneOf(raw, MODEL_PROVIDERS, 'fallbackPriority entry');
+      if (seen.has(p)) throw new AppSettingsError(`Duplicate provider "${p}" in fallbackPriority.`);
+      seen.add(p);
+    }
+    d.fallbackPriority = [...seen];
+  }
   return d;
 }
 
@@ -194,7 +207,11 @@ export class AppSettings {
   }
   discussions(): DiscussionDefaults {
     const d = this.read('defaults.discussions', DEFAULT_DISCUSSIONS);
-    return { ...d, roleProviders: { ...DEFAULT_ROOM_PROVIDERS, ...(d.roleProviders ?? {}) } };
+    return {
+      ...d,
+      roleProviders: { ...DEFAULT_ROOM_PROVIDERS, ...(d.roleProviders ?? {}) },
+      fallbackPriority: Array.isArray(d.fallbackPriority) ? d.fallbackPriority : [],
+    };
   }
   work(): WorkDefaults { return this.read('defaults.work', DEFAULT_WORK); }
   all(): AllSettings { return { appearance: this.appearance(), defaults: { discussions: this.discussions(), work: this.work() } }; }
