@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,21 +9,13 @@ import { z } from 'zod';
 import { BlueprintWriter } from '#blueprint';
 import { BuildOrchestrator, playwrightBrowserCheck, PreviewManager, PrWatcher, PR_WATCH_INTERVAL_MS, type MergeLimits, type PreviewTimeLimits } from '#build';
 import { ContextEngine } from '#context';
-import { GitHubClient, inspectRepo, type RepoInspection } from '#git';
+import { GitHubClient } from '#git';
 import { DefaultRuntimeRegistry, createProviderSetup, type ProviderSetup, type RuntimeRegistry } from '#runtime';
 import {
-  BlueprintKindSchema,
-  InitiativePatchInputSchema,
   AttachmentInvariantError,
   InvariantError,
   assert,
-  MOCKUP_FRAME_CSP,
   MockupValidationError,
-  PIPELINE_LIMITS,
-  PlanRevisionSchema,
-  StudioMessageInputSchema,
-  TaskTrackSchema,
-  type ProjectSettings,
   type ProviderAuthState,
   type ProviderInstallState,
   type ProviderKind,
@@ -33,94 +24,26 @@ import {
 } from '#shared';
 import { ATTACHMENT_DRAIN_MS, defaultSecretsDir, isSecretName, openDatabase, SecretStore, Store } from '#store';
 import { StudioService } from '#studio';
-import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, sendClaiming, trackMessageArrival, type AttachmentLimits } from './attachment-routes.ts';
+import { DEFAULT_ATTACHMENT_LIMITS, mountAttachmentRoutes, trackMessageArrival, type AttachmentLimits } from './attachment-routes.ts';
+import { mountBlueprintRoutes } from './blueprint-routes.ts';
 import { seedDemoData } from './demo.ts';
+import { mountInitiativeRoutes } from './initiative-routes.ts';
 import { createMcpSessionFactory, McpSessionRegistry, mountMcp } from './mcp.ts';
 import { mountPrRoutes } from './pr-routes.ts';
+import { mountProjectRoutes } from './project-routes.ts';
 import { mountProviderRoutes } from './provider-routes.ts';
+import { mountSessionRoutes } from './session-routes.ts';
+import { mountSettingsRoutes } from './settings-routes.ts';
 import { mountSideChatRoutes } from './side-chat-routes.ts';
-import { readTaskDiff } from './task-diff.ts';
-import { assertProjectSettings, mountTaskRoutes, optionalJson, statusOfInvariant, type TaskRoutesDeps } from './task-routes.ts';
+import { mountTaskCrudRoutes } from './task-crud-routes.ts';
+import { mountTaskRoutes, statusOfInvariant, type TaskRoutesDeps } from './task-routes.ts';
 import { createTrustPolicy, isJsonContentType, refuseRequest } from './trust.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIST_DIR = path.resolve(__dirname, '../../web/dist');
 
-/** Bounded, short-lived mockup preview tickets (TigerStyle: nothing unbounded). */
-export const MOCKUP_TICKET_TTL_MS = 10 * 60_000;
-export const MAX_MOCKUP_TICKETS = 64;
+export { MAX_MOCKUP_TICKETS, MOCKUP_TICKET_TTL_MS } from './blueprint-routes.ts';
 
-/**
- * The ONLY task fields a human may PATCH. Build-owned fields (prNumber, prUrl, worktreePath, branch,
- * ciStatus, reviews, diffmap, verifications, headSha, …) are rejected, and status may only move
- * between backlog ↔ ready.
- */
-const TaskPatchSchema = z
-  .object({
-    title: z.string().trim().min(1).max(300),
-    description: z.string().max(20_000),
-    track: TaskTrackSchema,
-    acceptanceCriteria: z.array(z.string().max(2_000)).max(50),
-    verificationOracle: z.string().max(4_000).nullable(),
-    dependsOn: z.array(z.string().min(1)).max(50),
-    status: z.enum(['backlog', 'ready']),
-  })
-  .partial()
-  .strict();
-
-const SaveDocSchema = z.object({
-  initiativeId: z.string().nullish(),
-  kind: BlueprintKindSchema,
-  slug: z.string().min(1),
-  title: z.string().min(1),
-  content: z.string(),
-  summary: z.string().optional(),
-  approve: z.boolean().optional(),
-  /** The version the content was made from; absent = a new document. */
-  baseVersion: z.number().int().positive().optional(),
-});
-
-const VaultQuerySchema = z.object({
-  handle: z.string().optional(),
-  query: z.string().optional(),
-  startLine: z.number().optional(),
-  endLine: z.number().optional(),
-  /** The session whose context is being inspected: it decides which entries are there. */
-  sessionId: z.string().optional(),
-});
-
-const ApproveDocSchema = z.object({ version: z.number().int().positive().optional() }).strict();
-
-const ApprovePlanSchema = z
-  .object({
-    /** The plan that was reviewed. */
-    planRevision: PlanRevisionSchema,
-    tasks: z
-      .array(
-        z.object({
-          title: z.string().trim().min(1).max(300),
-          description: z.string().max(20_000).optional(),
-          track: TaskTrackSchema.optional(),
-          acceptanceCriteria: z.array(z.string().max(2_000)).max(50).optional(),
-        }),
-      )
-      .max(PIPELINE_LIMITS.maxProposedTasks)
-      .optional(),
-  })
-  .strict();
-
-/** `patches=0`: only what changed and how much. */
-const DiffQuerySchema = z.object({ patches: z.enum(['0', '1']).default('1') });
-
-const ArchitectureRunSchema = z.object({ secondOpinion: z.boolean().optional() }).strict();
-
-/** A project's base branch is one of the repo's; nothing is taken for it when the repo does not say which. */
-function assertBaseBranch(repo: RepoInspection, branch: unknown): void {
-  assert(repo.isGitRepo, 'REPO_UNAVAILABLE', 'The repository cannot be read, so its branches are not known');
-  assert(typeof branch === 'string' && branch !== '', 'BASE_BRANCH_REQUIRED', 'Choose the branch tasks start from and merge into');
-  const there = repo.branches.length === 0 ? branch === repo.currentBranch : repo.branches.includes(branch);
-  assert(there, 'BASE_BRANCH_MISSING', `There is no branch "${branch}" in this repository`);
-}
 
 export interface CreateAppOptions {
   dbPath?: string;
@@ -294,9 +217,7 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   migrateLegacyApiKeys(store, secrets);
 
   const getApiKeys = (): Partial<Record<string, string>> => secrets.getAll();
-  /** Which keys are set (not empty); the one answer both routes give. */
-  const configuredKeys = (): Record<string, boolean> =>
-    Object.fromEntries(Object.entries(getApiKeys()).map(([k, v]) => [k, Boolean(v && v.trim().length > 0)]));
+
 
   // Provider sign-in and confirmed installs, into the same tools folder the runtime reads.
   const providerCallbacks = {
@@ -415,20 +336,6 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   const demoSeed = opts.demo && store.listProjects().length === 0 ? seedDemoData(store, context, { dbPath: opts.dbPath ?? ':memory:' }) : null;
   if (demoSeed !== null) undo.push(() => demoSeed.dispose());
 
-  // Short-lived opaque tickets for sandboxed HTML mockup iframes (swept on every creation, capped).
-  const mockupTickets = new Map<string, { html: string; expiresAt: number }>();
-  const issueMockupTicket = (html: string): string => {
-    const now = Date.now();
-    for (const [t, entry] of mockupTickets) if (entry.expiresAt <= now) mockupTickets.delete(t);
-    while (mockupTickets.size >= MAX_MOCKUP_TICKETS) {
-      const oldest = mockupTickets.keys().next().value; // Map iterates in insertion order
-      if (oldest === undefined) break;
-      mockupTickets.delete(oldest);
-    }
-    const ticket = crypto.randomBytes(16).toString('hex');
-    mockupTickets.set(ticket, { html, expiresAt: now + MOCKUP_TICKET_TTL_MS });
-    return ticket;
-  };
 
   const trust = createTrustPolicy(opts.allowedHosts, opts.allowedOrigins);
   const app = new Hono();
@@ -494,434 +401,12 @@ function assembleApp(opts: CreateAppOptions, undo: Array<() => void>) {
   mountAttachmentRoutes(app, { store, limits: attachmentLimits });
   mountProviderRoutes(app, { setup: providerSetup });
 
-  // -------------------------------------------------------------------------
-  // Health, Providers & Settings
-  // -------------------------------------------------------------------------
-  app.get('/api/health', (c) => c.json({ ok: true, version: '2.0.0-alpha.1' }));
-
-  app.get('/api/providers', async (c) => {
-    const providers = await runtime.detectProviders(getApiKeys());
-    const gh = await github.isAuthenticated();
-    return c.json({ providers, github: gh });
-  });
-
-  app.get('/api/settings/api-keys', (c) => {
-    return c.json({ configured: configuredKeys() });
-  });
-
-  app.put('/api/settings/api-keys', async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      // A parser's message quotes part of the text it could not read, which may hold a key.
-      return c.json({ error: 'Invalid JSON body.', code: 'INVALID_INPUT' }, 400);
-    }
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-      return c.json({ error: 'Send an object of key names to values.', code: 'INVALID_INPUT' }, 400);
-    }
-    const changes = Object.entries(body as Record<string, unknown>);
-    // Everything is checked before anything is written.
-    for (const [k, v] of changes) {
-      if (!isSecretName(k)) return c.json({ error: `${JSON.stringify(k)} is not a valid key name.`, code: 'INVALID_INPUT' }, 400);
-      if (v !== null && typeof v !== 'string') return c.json({ error: `The value of ${JSON.stringify(k)} must be a string or null.`, code: 'INVALID_INPUT' }, 400);
-      if (typeof v === 'string' && v.includes('\0')) return c.json({ error: `The value of ${JSON.stringify(k)} is not valid.`, code: 'INVALID_INPUT' }, 400);
-    }
-    for (const [k, v] of changes) {
-      const value = typeof v === 'string' ? v.trim() : '';
-      if (value === '') secrets.delete(k);
-      else secrets.set(k, value);
-    }
-    return c.json({ configured: configuredKeys() });
-  });
-
-  // -------------------------------------------------------------------------
-  // Projects & Repo Inspection
-  // -------------------------------------------------------------------------
-  app.post('/api/projects/inspect-repo', async (c) => {
-    const { repoPath } = (await c.req.json()) as { repoPath: string };
-    return c.json(await inspectRepo(repoPath));
-  });
-
-  app.get('/api/projects', (c) => c.json({ projects: store.listProjects() }));
-
-  app.post('/api/projects', async (c) => {
-    const body = (await c.req.json()) as {
-      name: string;
-      description?: string;
-      repoPath: string;
-      githubRepo?: string | null;
-      icon?: string;
-      color?: string;
-      settings?: Partial<ProjectSettings>;
-    };
-    assertProjectSettings(body.settings);
-    const inspection = await inspectRepo(body.repoPath);
-    const defaultBranch = body.settings?.defaultBranch ?? inspection.defaultBranch;
-    if (inspection.isGitRepo) assertBaseBranch(inspection, defaultBranch);
-    const project = store.createProject({
-      ...body,
-      githubRepo: body.githubRepo ?? inspection.githubRepo,
-      settings: {
-        ...(body.settings ?? {}),
-        ...(defaultBranch === null ? {} : { defaultBranch }),
-      },
-    });
-    try {
-      // Auto-import existing .assembly-line/ Blueprint docs if present
-      studio.importRepoBlueprints(project.id);
-    } catch (err) {
-      // Refused: there is no half-made project, so it can be asked for again.
-      store.deleteProject(project.id);
-      throw err;
-    }
-    broadcast({ type: 'project.updated', projectId: project.id });
-    return c.json({ project, inspection }, 201);
-  });
-
-  app.get('/api/projects/:id', (c) => {
-    const project = store.getProject(c.req.param('id'));
-    if (!project) return c.json({ error: 'Project not found' }, 404);
-    return c.json({ project });
-  });
-
-  app.patch('/api/projects/:id', async (c) => {
-    const patch = await c.req.json();
-    assertProjectSettings(patch?.settings);
-    const now = store.getProject(c.req.param('id'));
-    const defaultBranch = patch?.settings?.defaultBranch;
-    if (now && defaultBranch !== undefined && defaultBranch !== now.settings.defaultBranch) {
-      assertBaseBranch(await inspectRepo(patch.repoPath ?? now.repoPath), defaultBranch);
-    }
-    const project = store.updateProject(c.req.param('id'), patch);
-    if (!project) return c.json({ error: 'Project not found' }, 404);
-    broadcast({ type: 'project.updated', projectId: project.id });
-    return c.json({ project });
-  });
-
-  app.delete('/api/projects/:id', async (c) => {
-    // Studio turns write replies and plans into the project: stop them (or let them end) first.
-    if (studio.hasActiveWork(c.req.param('id'))) {
-      return c.json({ error: 'An agent is still working in this project; stop it or wait for it to finish before deleting', code: 'STUDIO_BUSY' }, 409);
-    }
-    const tasks = store.listTasks(c.req.param('id'));
-    tasks.forEach(assertNotBusy);
-    const taskIds = tasks.map((t) => t.id);
-    const deleted = store.deleteProject(c.req.param('id'));
-    if (deleted) sweepAttachments();
-    if (deleted) await Promise.all(taskIds.map((id) => previews.forget(id)));
-    return deleted ? c.json({ ok: true }) : c.json({ error: 'Project not found' }, 404);
-  });
-
-  // -------------------------------------------------------------------------
-  // Studio: Initiatives, Messages, Scope → Architecture (+ Second Opinion) → Approve
-  // -------------------------------------------------------------------------
-  app.get('/api/projects/:id/initiatives', (c) => {
-    const projectId = c.req.param('id');
-    return c.json({
-      initiatives: store.listInitiatives(projectId),
-      turns: studio.listTurns(projectId),
-      sideChats: store.sideChats.listForProject(projectId),
-      sideTurns: studio.listSideTurns(projectId),
-    });
-  });
-
-  app.post('/api/projects/:id/initiatives', async (c) => {
-    const body = (await c.req.json()) as { title: string; intent: string };
-    const initiative = studio.createInitiative({
-      projectId: c.req.param('id'),
-      title: body.title,
-      intent: body.intent,
-    });
-    return c.json({ initiative }, 201);
-  });
-
-  app.get('/api/initiatives/:id', (c) => {
-    const initiative = store.getInitiative(c.req.param('id'));
-    if (!initiative) return c.json({ error: 'Initiative not found' }, 404);
-    const messages = store.listStudioMessages(initiative.id);
-    return c.json({ initiative, messages });
-  });
-
-  app.post('/api/initiatives/:id/messages', async (c) => {
-    const body = StudioMessageInputSchema.parse(await optionalJson(c));
-    return c.json(await sendClaiming(c, body.attachments, () => studio.sendMessage({ initiativeId: c.req.param('id'), ...body })));
-  });
-
-  app.patch('/api/initiatives/:id', async (c) => {
-    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
-    const { planRevision, ...patch } = InitiativePatchInputSchema.parse(await c.req.json());
-    return c.json({ initiative: studio.updateInitiativePlan(c.req.param('id'), patch, planRevision) });
-  });
-
-  // Stops what the initiative's agents are answering or drafting; nothing of it is stored.
-  app.post('/api/initiatives/:id/cancel', (c) => {
-    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
-    return c.json(studio.cancelInitiativeTurn(c.req.param('id')));
-  });
-
-  // Pipeline: each route is exactly one model call (Architecture: two only with secondOpinion: true).
-  app.post('/api/initiatives/:id/scope', async (c) => {
-    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
-    return c.json(await studio.draftScope(c.req.param('id')));
-  });
-
-  app.post('/api/initiatives/:id/architecture', async (c) => {
-    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
-    const body = ArchitectureRunSchema.parse(await optionalJson(c));
-    return c.json(await studio.draftArchitecture(c.req.param('id'), body));
-  });
-
-  app.post('/api/initiatives/:id/second-opinion', async (c) => {
-    if (!store.getInitiative(c.req.param('id'))) return c.json({ error: 'Initiative not found' }, 404);
-    return c.json(await studio.runSecondOpinion(c.req.param('id')));
-  });
-
-  // Legacy single passes (pre-pipeline clients).
-  app.post('/api/initiatives/:id/deepen', async (c) => {
-    return c.json(await studio.runDeepenPass(c.req.param('id')));
-  });
-
-  app.post('/api/initiatives/:id/challenge', async (c) => {
-    return c.json(await studio.runChallengePass(c.req.param('id')));
-  });
-
-  app.post('/api/initiatives/:id/approve', async (c) => {
-    const body = ApprovePlanSchema.parse(await optionalJson(c));
-    return c.json(studio.approveInitiative(c.req.param('id'), body.planRevision, body.tasks));
-  });
-
-  // -------------------------------------------------------------------------
-  // Blueprint Docs & Sandboxed Mockups
-  // -------------------------------------------------------------------------
-  /** Approved files that are not in the repo yet. */
-  const pendingFiles = (projectId: string) => store.listQueuedBlueprintFiles(projectId).length;
-
-  app.get('/api/projects/:id/blueprint', (c) => {
-    const kindParam = c.req.query('kind');
-    const kind = kindParam ? BlueprintKindSchema.parse(kindParam) : undefined;
-    return c.json({
-      docs: store.listBlueprintDocs(c.req.param('id'), kind),
-      mockups: store.listMockups(c.req.param('id')),
-      pendingFiles: pendingFiles(c.req.param('id')),
-    });
-  });
-
-  app.post('/api/projects/:id/blueprint', async (c) => {
-    const { baseVersion, ...input } = SaveDocSchema.parse(await optionalJson(c));
-    const doc = studio.saveBlueprintDoc({ projectId: c.req.param('id'), ...input, base: baseVersion ?? 'new' });
-    return c.json({ doc }, 201);
-  });
-
-  app.get('/api/blueprint/:docId/versions', (c) => {
-    return c.json({ versions: store.listBlueprintVersions(c.req.param('docId')) });
-  });
-
-  app.post('/api/blueprint/:docId/approve', async (c) => {
-    const docId = c.req.param('docId');
-    // Without a version (older clients) the current one is approved.
-    const { version } = ApproveDocSchema.parse(await optionalJson(c));
-    // `version` is the version the approver saw. Check and approve run in one synchronous step, so a newer
-    // version saved in the meantime is refused instead of being approved unseen.
-    const current = store.getBlueprintDoc(docId);
-    if (!current) return c.json({ error: 'Blueprint doc not found' }, 404);
-    if (version !== undefined && current.version !== version) {
-      return c.json({ error: `This document changed to v${current.version}. Review v${current.version} before approving.` }, 409);
-    }
-    return c.json({ doc: studio.approveBlueprintDoc(docId, version) });
-  });
-
-  app.post('/api/projects/:id/blueprint/import', (c) => {
-    return c.json({ docs: studio.importRepoBlueprints(c.req.param('id')) });
-  });
-
-  app.post('/api/projects/:id/blueprint/write-files', (c) => {
-    const projectId = c.req.param('id');
-    studio.writeBlueprintFiles(projectId);
-    return c.json({ pendingFiles: pendingFiles(projectId) });
-  });
-
-  app.get('/api/projects/:id/blueprint/search', (c) => {
-    const q = c.req.query('q') ?? '';
-    return c.json({ hits: store.searchBlueprint(c.req.param('id'), q) });
-  });
-
-  app.post('/api/projects/:id/mockups', async (c) => {
-    const body = (await c.req.json()) as {
-      docId: string;
-      slug: string;
-      title: string;
-      html: string;
-      summary?: string;
-      approved?: boolean;
-    };
-    const mockup = studio.saveMockup({ ...body, projectId: c.req.param('id') });
-    return c.json({ mockup }, 201);
-  });
-
-  app.post('/api/mockups/:id/approve', (c) => {
-    const mockup = store.approveMockup(c.req.param('id'));
-    if (!mockup) return c.json({ error: 'Mockup not found' }, 404);
-    return c.json({ mockup });
-  });
-
-  app.post('/api/mockups/:id/frame', (c) => {
-    const mockup = store.getMockup(c.req.param('id'));
-    if (!mockup) return c.json({ error: 'Mockup not found' }, 404);
-    const ticket = issueMockupTicket(mockup.html);
-    return c.json({ url: `/mockup-frame/${ticket}` });
-  });
-
-  app.get('/mockup-frame/:ticket', (c) => {
-    const entry = mockupTickets.get(c.req.param('ticket'));
-    if (!entry || entry.expiresAt < Date.now()) {
-      mockupTickets.delete(c.req.param('ticket'));
-      return c.text('Mockup preview expired.', 404);
-    }
-    c.header('Content-Security-Policy', MOCKUP_FRAME_CSP);
-    c.header('X-Content-Type-Options', 'nosniff');
-    return c.html(entry.html);
-  });
-
-  // -------------------------------------------------------------------------
-  // Plan & Build: Tasks, Orchestrator, Diffmap, PR Merge
-  // -------------------------------------------------------------------------
-  app.get('/api/projects/:id/tasks', (c) => {
-    return c.json({ tasks: store.listTasks(c.req.param('id')) });
-  });
-
-  app.post('/api/projects/:id/tasks', async (c) => {
-    const body = (await c.req.json()) as {
-      initiativeId?: string | null;
-      title: string;
-      description?: string;
-      track?: string;
-      acceptanceCriteria?: string[];
-      verificationOracle?: string | null;
-      dependsOn?: string[];
-    };
-    const task = store.createTask({
-      projectId: c.req.param('id'),
-      initiativeId: body.initiativeId,
-      title: body.title,
-      description: body.description,
-      track: body.track ? TaskTrackSchema.parse(body.track) : 'feature',
-      acceptanceCriteria: body.acceptanceCriteria,
-      verificationOracle: body.verificationOracle,
-      dependsOn: body.dependsOn,
-    });
-    broadcast({ type: 'task.updated', projectId: task.projectId, taskId: task.id });
-    return c.json({ task }, 201);
-  });
-
-  app.patch('/api/tasks/:id', async (c) => {
-    const current = store.getTask(c.req.param('id'));
-    if (!current) return c.json({ error: 'Task not found' }, 404);
-    const patch = TaskPatchSchema.parse(await c.req.json());
-    if (patch.status !== undefined) {
-      assert(
-        current.status === 'backlog' || current.status === 'ready',
-        'TASK_STATUS_LOCKED',
-        `Task is ${current.status}; only backlog ↔ ready can be changed by hand`,
-      );
-    }
-    if (patch.dependsOn !== undefined) {
-      const projectTaskIds = new Set(store.listTasks(current.projectId).map((t) => t.id));
-      for (const dep of patch.dependsOn) {
-        assert(dep !== current.id, 'TASK_DEP_SELF', 'A task cannot depend on itself');
-        assert(projectTaskIds.has(dep), 'TASK_DEP_UNKNOWN', `Unknown dependency ${dep}`);
-      }
-    }
-    const allowed: Partial<Task> = patch;
-    const task = store.updateTask(current.id, allowed)!;
-    broadcast({ type: 'task.updated', projectId: task.projectId, taskId: task.id });
-    return c.json({ task });
-  });
-
-  app.delete('/api/tasks/:id', async (c) => {
-    const task = store.getTask(c.req.param('id'));
-    if (task) assertNotBusy(task);
-    const deleted = store.deleteTask(c.req.param('id'));
-    if (deleted) await previews.forget(c.req.param('id'));
-    return deleted ? c.json({ ok: true }) : c.json({ error: 'Task not found' }, 404);
-  });
-
-  app.get('/api/tasks/:id/diff', async (c) => {
-    const task = store.getTask(c.req.param('id'));
-    if (!task) return c.json({ error: 'Task not found' }, 404);
-    const project = store.getProject(task.projectId);
-    if (!project) return c.json({ error: 'Project not found' }, 404);
-    const { patches } = DiffQuerySchema.parse({ patches: c.req.query('patches') });
-    return c.json(await readTaskDiff(store, project, task, patches === '1'));
-  });
-
-  app.get('/api/projects/:id/orchestrator', (c) => {
-    return c.json(build.getOverview(c.req.param('id')));
-  });
-
-  // -------------------------------------------------------------------------
-  // Sacred Inbox
-  // -------------------------------------------------------------------------
-  app.get('/api/projects/:id/inbox', (c) => {
-    const includeResolved = c.req.query('all') === '1';
-    return c.json({ items: store.listInbox(c.req.param('id'), includeResolved) });
-  });
-
-  // -------------------------------------------------------------------------
-  // Context Engine & /context Visual Grid API
-  // -------------------------------------------------------------------------
-  app.get('/api/projects/:id/sessions', (c) => {
-    const sessions = store.listSessions(c.req.param('id')).map((s) => context.snapshot(s.id));
-    return c.json({ sessions });
-  });
-
-  app.get('/api/sessions/:id/context', (c) => {
-    return c.json({ snapshot: context.snapshot(c.req.param('id')) });
-  });
-
-  app.post('/api/sessions/:id/context/pin', async (c) => {
-    const { itemId, pinned } = (await c.req.json()) as { itemId: string; pinned: boolean };
-    const snapshot = context.pinItem(c.req.param('id'), itemId, pinned);
-    broadcast({ type: 'context.updated', projectId: snapshot.projectId, sessionId: snapshot.sessionId, snapshot });
-    return c.json({ snapshot });
-  });
-
-  app.post('/api/sessions/:id/context/prune-item', async (c) => {
-    const { itemId } = (await c.req.json()) as { itemId: string };
-    const result = context.pruneItem(c.req.param('id'), itemId);
-    broadcast({ type: 'context.updated', projectId: result.snapshot.projectId, sessionId: result.sessionId, snapshot: result.snapshot });
-    return c.json(result);
-  });
-
-  app.post('/api/sessions/:id/context/epoch-prune', (c) => {
-    const result = context.runEpochPrune(c.req.param('id'));
-    broadcast({ type: 'context.updated', projectId: result.snapshot.projectId, sessionId: result.sessionId, snapshot: result.snapshot });
-    return c.json(result);
-  });
-
-  app.get('/api/sessions/:id/context/handoff-preview', (c) => {
-    return c.json({ preview: context.previewHandoff(c.req.param('id')) });
-  });
-
-  app.post('/api/sessions/:id/context/handoff', (c) => {
-    const result = context.rotateHandoff(c.req.param('id'));
-    broadcast({ type: 'context.updated', projectId: result.snapshot.projectId, sessionId: result.snapshot.sessionId, snapshot: result.snapshot });
-    return c.json(result);
-  });
-
-  app.post('/api/projects/:id/vault/query', async (c) => {
-    const { sessionId, ...params } = VaultQuerySchema.parse(await optionalJson(c));
-    const projectId = c.req.param('id');
-    assert(sessionId === undefined || store.getSession(sessionId)?.projectId === projectId, 'SESSION_NOT_FOUND', `Session ${sessionId} is not of this project`);
-    return c.json({ result: context.vault.query(projectId, params, sessionId === undefined ? null : store.sideChatOf(sessionId)) });
-  });
-
-  // -------------------------------------------------------------------------
-  // Local Zero-Telemetry Observability
-  // -------------------------------------------------------------------------
-  app.get('/api/projects/:id/observability', (c) => {
-    return c.json({ summary: store.getObservabilitySummary(c.req.param('id')) });
-  });
+  mountSettingsRoutes(app, { runtime, github, secrets, getApiKeys });
+  mountProjectRoutes(app, { store, studio, previews, broadcast, assertNotBusy, sweepAttachments });
+  mountInitiativeRoutes(app, { store, studio });
+  mountBlueprintRoutes(app, { store, studio });
+  mountTaskCrudRoutes(app, { store, build, previews, broadcast, assertNotBusy });
+  mountSessionRoutes(app, { store, context, broadcast });
 
   // -------------------------------------------------------------------------
   // Static Web App Serving (production build)
