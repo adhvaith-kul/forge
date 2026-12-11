@@ -428,6 +428,25 @@ test('a build stores the walkthrough with only the excerpts its diff shows, and 
   }
 });
 
+test('a simulated build’s own walkthrough names the file its worker changed, with an excerpt its diff shows', async () => {
+  const f = await fixture();
+  try {
+    f.state.worker = writes; // the offline simulator writes the Diffmap; nothing overrides it
+    const done = await f.build.runTask(f.taskId);
+    assert.equal(done.status, 'pr_open');
+    const map = done.diffmap!;
+    assert.equal(map.headSha, done.headSha);
+    assert.deepEqual(map.nodes.map((n) => n.files.map((x) => x.path)), [['index.js']]);
+    const stop = map.nodes[0]!;
+    // Kept by normalizeDiffmap, so every line is in the real diff: the hunk of the appended line.
+    assert.deepEqual(stop.excerpts?.map((e) => [e.path, e.side, e.start, e.end]), [['index.js', 'new', 1, 2]]);
+    assert.equal(stop.attention?.kind, 'tradeoff');
+    assert.equal(stop.questions?.length, 1);
+  } finally {
+    f.close();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Saving the setup command
 // ---------------------------------------------------------------------------
