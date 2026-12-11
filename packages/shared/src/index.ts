@@ -9,3 +9,5 @@ export * from './diffs.ts';
 export * from './merge.ts';
 export * from './attachments.ts';
 export * from './contextPrune.ts';
+export * from './json.ts';
+export * from './provider-family.ts';

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { InvariantError } from '#shared';
 import { execBin } from './exec.ts';
 import { isWithin } from './paths.ts';
-import { WORKTREES_DIRNAME, resolveWorktreesRoot } from './repo.ts';
+import { WORKTREES_DIRNAME, resolveWorktreesRoot } from './worktree-paths.ts';
 
 // Whether what is at a task's recorded path is the task's own worktree. Everything else there is somebody else's.
 

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { familyOfProvider } from '#shared';
 import type { ModelFamily, ProviderAuthStatus, ProviderKind, ProviderReadiness, ProviderSetupInfo, ProviderStatus, RuntimeTier } from '#shared';
 import {
   MANAGED_ADAPTERS,
@@ -271,23 +272,11 @@ export const PI_AI_PROVIDERS: Array<{
   },
 ];
 
+export { familyOfProvider };
+
 export function tierOfProvider(provider: ProviderKind): RuntimeTier {
   if (provider.endsWith('-acp')) return 'managed_cli';
   return 'owned';
-}
-
-export function familyOfProvider(provider: ProviderKind, model?: string): ModelFamily {
-  if (provider === 'claude-acp' || provider === 'pi-anthropic') return 'claude';
-  if (provider === 'codex-acp' || provider === 'pi-openai') return 'openai';
-  if (provider === 'antigravity-acp' || provider === 'pi-google') return 'gemini';
-  if (provider === 'fake') return 'fake';
-  if (provider === 'pi-openrouter' && model) {
-    const prefix = model.trim().toLowerCase().split('/')[0];
-    if (prefix === 'anthropic') return 'claude';
-    if (prefix === 'openai') return 'openai';
-    if (prefix === 'google') return 'gemini';
-  }
-  return 'open';
 }
 
 // ---------------------------------------------------------------------------

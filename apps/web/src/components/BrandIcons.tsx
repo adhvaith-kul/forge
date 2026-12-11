@@ -10,7 +10,7 @@ import {
   FlaskConical,
   Palette,
 } from 'lucide-react';
-import type { ModelFamily, ProjectSettings, ProviderKind } from '#shared';
+import { ProviderKindSchema, familyOfProvider as familyOfKnownProvider, type ModelFamily, type ProjectSettings, type ProviderKind } from '#shared';
 import { cn } from './ui/index.ts';
 
 // ---------------------------------------------------------------------------
@@ -115,18 +115,8 @@ export const FAMILY_LABEL: Record<ModelFamily, string> = {
   fake: 'Simulator',
 };
 
-/** Explicit provider → model-family map (mirrors the server's provider registry). */
-export const PROVIDER_FAMILY: Record<ProviderKind, ModelFamily> = {
-  'claude-acp': 'claude',
-  'codex-acp': 'openai',
-  'antigravity-acp': 'gemini',
-  'opencode-acp': 'open',
-  'pi-anthropic': 'claude',
-  'pi-openai': 'openai',
-  'pi-google': 'gemini',
-  'pi-openrouter': 'open',
-  fake: 'fake',
-};
+/** Provider → model-family map, one entry per provider kind, from the shared family rule. */
+export const PROVIDER_FAMILY = Object.fromEntries(ProviderKindSchema.options.map((p) => [p, familyOfKnownProvider(p)])) as Record<ProviderKind, ModelFamily>;
 
 const FAMILIES = new Set<string>(['claude', 'openai', 'gemini', 'open', 'fake']);
 const PROVIDERS = new Set<string>(Object.keys(PROVIDER_FAMILY));
@@ -137,7 +127,7 @@ export function isFamily(value: string | null | undefined): value is ModelFamily
 
 /** Family for a provider id; null when the id is not a known provider. */
 export function familyOfProvider(provider: string | null | undefined): ModelFamily | null {
-  return provider && PROVIDERS.has(provider) ? PROVIDER_FAMILY[provider as ProviderKind] : null;
+  return provider && PROVIDERS.has(provider) ? familyOfKnownProvider(provider as ProviderKind) : null;
 }
 
 export function FamilyIcon({ family, className, title }: { family: ModelFamily; className?: string; title?: string }) {
