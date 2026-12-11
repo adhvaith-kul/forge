@@ -1,6 +1,7 @@
 /**
  * Runs one app preview and is the leader of its process group. Started by `SupervisedApp` as a Node process of its
- * own (no shell) with an IPC channel; imports nothing of this project at run time, so it starts fast.
+ * own (no shell) with an IPC channel; imports nothing of this project at run time but the small
+ * `process-group.ts`, so it starts fast.
  *
  * The app runs in this group, with its output going straight to the server's pipes. The group is ended on a `stop`
  * message, when the channel closes (so also when the server is killed), on SIGTERM, SIGHUP or SIGINT, and when the
@@ -9,6 +10,7 @@
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import type { SupervisorCommand, SupervisorReport } from './supervised-app.ts';
+import { signalOwnGroup } from './process-group.ts';
 
 const POLL_MS = 100;
 const PGREP_TIMEOUT_MS = 2_000;
@@ -24,15 +26,6 @@ let ending = false;
 function report(message: SupervisorReport, then: () => void = () => {}): void {
   if (!process.connected) return then();
   process.send!(message, undefined, undefined, () => then());
-}
-
-/** SIGTERM, SIGKILL only to the group this process leads: if it led none, this would reach nothing. */
-function signalOwnGroup(signal: 'SIGTERM' | 'SIGKILL'): void {
-  try {
-    process.kill(-process.pid, signal);
-  } catch {
-    // ESRCH/EPERM: nobody left that could be signalled
-  }
 }
 
 /** Is anyone but this process left in the group? Null when that cannot be found out. */
