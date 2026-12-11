@@ -1,4 +1,4 @@
-import type { MessageAttachment, StudioMessage } from '#shared';
+import type { StudioMessage } from '#shared';
 import { attachmentKey, attachmentKeyParts, attachmentSendBlock, composerAttachments, parseTook, type ComposerAttachments, type TookRecord } from './composerAttachments.ts';
 import {
   composerDrafts,

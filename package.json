@@ -35,8 +35,7 @@
     "dev:web": "vite apps/web",
     "build:web": "vite build apps/web",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
-    "test": "node --test --test-concurrency=1 'test/**/*.test.ts'",
-    "palettes": "node apps/web/tools/palettes.mjs"
+    "test": "node --test --test-concurrency=1 'test/**/*.test.ts'"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.12.0",
