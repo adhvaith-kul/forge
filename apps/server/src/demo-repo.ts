@@ -383,28 +383,55 @@ export const BRANCH_FILES: Record<string, string> = {
   'test/funnel.test.js': FUNNEL_TEST_V2,
 };
 
+/** One side of the branch's diff: `new` is the branch head, `old` is `main`. */
+export type DemoSide = 'new' | 'old';
+
+function demoLines(file: string, side: DemoSide): string[] {
+  const text = (side === 'new' ? BRANCH_FILES : MAIN_FILES)[file];
+  if (text === undefined) throw new Error(`demo-repo: ${file} is not on the ${side} side`);
+  return text.split('\n');
+}
+
+function lineOf(lines: string[], file: string, needle: string, from = 0): number {
+  const at = lines.findIndex((l, i) => i >= from && l.includes(needle));
+  if (at < 0) throw new Error(`demo-repo: "${needle}" not found in ${file}`);
+  return at;
+}
+
 /** Inclusive line span of the first line containing `needle` through the end of that top-level block. */
-export function lineSpan(file: keyof typeof BRANCH_FILES, needle: string): { startLine: number; endLine: number } {
-  const lines = (BRANCH_FILES[file] ?? '').split('\n');
-  const start = lines.findIndex((l) => l.includes(needle));
-  if (start < 0) throw new Error(`demo-repo: "${needle}" not found in ${file}`);
+export function lineSpan(file: string, needle: string, side: DemoSide = 'new'): { startLine: number; endLine: number } {
+  const lines = demoLines(file, side);
+  const start = lineOf(lines, file, needle);
   let end = start;
   while (end + 1 < lines.length && lines[end] !== '}' && lines[end] !== '});') end += 1;
   return { startLine: start + 1, endLine: end + 1 };
 }
 
-export function lineCount(file: keyof typeof BRANCH_FILES): number {
-  return (BRANCH_FILES[file] ?? '').trimEnd().split('\n').length;
+/** Inclusive line span from the first line containing `from` to the next line (at or after it) containing `to`. */
+export function lineRange(file: string, from: string, to: string, side: DemoSide = 'new'): { startLine: number; endLine: number } {
+  const lines = demoLines(file, side);
+  const start = lineOf(lines, file, from);
+  return { startLine: start + 1, endLine: lineOf(lines, file, to, start) + 1 };
+}
+
+export function lineCount(file: string): number {
+  return demoLines(file, 'new').join('\n').trimEnd().split('\n').length;
 }
 
 // ---------------------------------------------------------------------------
 // Git plumbing (deterministic, isolated from the user's global git config)
 // ---------------------------------------------------------------------------
 
-const FOUNDER = { name: 'PulseMetrics Founder', email: 'founder@pulsemetrics.example' };
-const WORKER = { name: 'Assembly Line Worker', email: 'worker@assembly-line.local' };
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
 
-function git(cwd: string, args: string[], who = FOUNDER, date = '2026-11-20T09:00:00Z'): string {
+const FOUNDER: GitIdentity = { name: 'PulseMetrics Founder', email: 'founder@pulsemetrics.example' };
+const WORKER: GitIdentity = { name: 'Assembly Line Worker', email: 'worker@assembly-line.local' };
+const MAIN_DATE = '2026-11-20T09:00:00Z';
+
+function git(cwd: string, args: string[], who: GitIdentity = WORKER, date = MAIN_DATE): string {
   return execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
@@ -442,8 +469,9 @@ function writeFiles(root: string, files: Record<string, string>): void {
 }
 
 /**
- * Where the demo repo lives: `<db dir>/demo-repos/pulsemetrics`, or a fresh directory under
- * `os.tmpdir()` for in-memory databases (tests), which the caller removes via `dispose`.
+ * Where the demo repos live: `<db dir>/demo-repos/<name>`, or a fresh directory under `os.tmpdir()` for in-memory
+ * databases (tests), which the caller removes via `dispose`. Returns the PulseMetrics repo; the others are its siblings
+ * (see {@link siblingRepoPath}).
  */
 export function resolveDemoRepoPath(dbPath: string): { repoPath: string; ephemeralRoot: string | null } {
   if (dbPath === ':memory:') {
@@ -453,21 +481,105 @@ export function resolveDemoRepoPath(dbPath: string): { repoPath: string; ephemer
   return { repoPath: path.join(path.dirname(path.resolve(dbPath)), DEMO_REPOS_DIRNAME, DEMO_REPO_DIRNAME), ephemeralRoot: null };
 }
 
+/** Another demo repo beside `repoPath`, in the same (possibly temporary) folder. */
+export function siblingRepoPath(repoPath: string, dirname: string): string {
+  return path.join(path.dirname(repoPath), dirname);
+}
+
+/** How a demo repo is built: `main`, then one feature branch of worker commits. */
+export interface RepoRecipe {
+  /** The repo's folder name: an existing folder is only ever deleted and rebuilt under this name. */
+  dirname: string;
+  founder: GitIdentity;
+  mainFiles: Record<string, string>;
+  mainMessage: string;
+  branch: string;
+  /** The branch's commits, oldest first, each by the worker. */
+  commits: Array<{ files: Record<string, string>; message: string; date: string }>;
+  /** Paths on `main` that a repo built by an earlier version may lack; one that lacks any is rebuilt. */
+  requiredOnMain: string[];
+}
+
 /**
- * True when `repoPath` already holds a usable demo repo: on a clean `main`, with the feature
- * branch present and not yet merged. Anything else is rebuilt from scratch.
+ * True when `repoPath` already holds a usable repo for `recipe`: on a clean `main`, with the feature branch present,
+ * holding exactly the recipe's commits and not yet merged. Anything else is rebuilt from scratch.
  */
-function isReusable(repoPath: string): boolean {
+function isReusable(repoPath: string, recipe: RepoRecipe): boolean {
   if (!fs.existsSync(path.join(repoPath, '.git'))) return false;
   if (tryGit(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD']) !== 'main') return false;
-  if (tryGit(repoPath, ['rev-parse', '--verify', `${DEMO_BRANCH}^{commit}`]) === null) return false;
+  if (tryGit(repoPath, ['rev-parse', '--verify', `${recipe.branch}^{commit}`]) === null) return false;
   if (tryGit(repoPath, ['status', '--porcelain']) !== '') return false;
-  // Built by an earlier version: one commit on the branch, and no preview to run.
-  if (tryGit(repoPath, ['cat-file', '-e', `${DEMO_BRANCH}:scripts/serve.js`]) === null) return false;
-  if (tryGit(repoPath, ['rev-list', '--count', `main..${DEMO_BRANCH}`]) !== '2') return false;
+  if (recipe.requiredOnMain.some((rel) => tryGit(repoPath, ['cat-file', '-e', `main:${rel}`]) === null)) return false;
+  if (tryGit(repoPath, ['rev-list', '--count', `main..${recipe.branch}`]) !== String(recipe.commits.length)) return false;
   // `merge-base --is-ancestor` exits 0 when the branch is already in main.
-  return tryGit(repoPath, ['merge-base', '--is-ancestor', DEMO_BRANCH, 'main']) === null;
+  return tryGit(repoPath, ['merge-base', '--is-ancestor', recipe.branch, 'main']) === null;
 }
+
+/**
+ * Create (or reuse) a demo repo from `recipe`. `writeBlueprint` is called with the repo path after `main`'s files are
+ * written and before its commit, so the synced `.assembly-line/` docs land on `main`. Returns the branch's base and its
+ * commits, oldest first.
+ */
+export function ensureRepo(repoPath: string, recipe: RepoRecipe, writeBlueprint: (repoPath: string) => void): { baseSha: string; shas: string[] } {
+  if (!isReusable(repoPath, recipe)) {
+    // Only ever delete our own dedicated folder.
+    if (fs.existsSync(repoPath)) {
+      const parent = path.basename(path.dirname(repoPath));
+      if (path.basename(repoPath) !== recipe.dirname || !(parent === DEMO_REPOS_DIRNAME || parent.startsWith('al-demo-'))) {
+        throw new Error(`Refusing to rebuild unexpected demo repo path ${repoPath}`);
+      }
+      fs.rmSync(repoPath, { recursive: true, force: true });
+    }
+    fs.mkdirSync(repoPath, { recursive: true });
+    git(repoPath, ['init', '-q', '-b', 'main']);
+    writeFiles(repoPath, recipe.mainFiles);
+    writeBlueprint(repoPath);
+    git(repoPath, ['add', '-A']);
+    git(repoPath, ['commit', '-q', '-m', recipe.mainMessage], recipe.founder);
+    git(repoPath, ['switch', '-q', '-c', recipe.branch]);
+    for (const commit of recipe.commits) {
+      writeFiles(repoPath, commit.files);
+      git(repoPath, ['add', '-A']);
+      git(repoPath, ['commit', '-q', '-m', commit.message], WORKER, commit.date);
+    }
+    git(repoPath, ['switch', '-q', 'main']);
+  }
+  const shas = recipe.commits.map((_, i) => git(repoPath, ['rev-parse', `${recipe.branch}~${recipe.commits.length - 1 - i}`]));
+  return { baseSha: git(repoPath, ['merge-base', 'main', recipe.branch]), shas };
+}
+
+/** Synced Blueprint files every PulseMetrics repo must have on `main` (older builds lack the later ones). */
+const PULSE_BLUEPRINT_FILES = [
+  '.assembly-line/memory.md',
+  '.assembly-line/map.md',
+  '.assembly-line/spec/funnel-conversion.md',
+  '.assembly-line/design/funnel-ui.md',
+  '.assembly-line/tech/funnel-architecture.md',
+];
+
+const PULSE_RECIPE: RepoRecipe = {
+  dirname: DEMO_REPO_DIRNAME,
+  founder: FOUNDER,
+  mainFiles: MAIN_FILES,
+  mainMessage: 'PulseMetrics: collector drafts, funnel counts, Assembly Line Blueprint',
+  branch: DEMO_BRANCH,
+  commits: [
+    {
+      files: FIRST_RUN_FILES,
+      message: 'Ordered 2-5 step funnel query\n\n- funnel-query: strict step order, 2..5 distinct steps asserted, conversion and drop-off',
+      date: '2026-11-21T14:05:00Z',
+    },
+    {
+      files: BRANCH_FILES,
+      message:
+        'Daily-salted session hash and ground-truth tests\n\n' +
+        '- session-hash: HMAC keyed by a per-UTC-day salt; unlinkable across days\n' +
+        '- tests: rotation, bounds, deep-link ordering, empty window, 20k-event latency',
+      date: '2026-11-21T14:30:00Z',
+    },
+  ],
+  requiredOnMain: ['scripts/serve.js', ...PULSE_BLUEPRINT_FILES],
+};
 
 export interface DemoRepo {
   repoPath: string;
@@ -482,52 +594,11 @@ export interface DemoRepo {
 }
 
 /**
- * Create (or reuse) the demo repo. `writeBlueprint` is called with the repo path after the source
- * files are written and before the initial commit, so the synced `.assembly-line/` docs land on `main`.
+ * Create (or reuse) the PulseMetrics repo. `writeBlueprint` is called with the repo path after the source files are
+ * written and before the initial commit, so the synced `.assembly-line/` docs land on `main`.
  */
 export function ensureDemoRepo(repoPath: string, writeBlueprint: (repoPath: string) => void): DemoRepo {
-  if (!isReusable(repoPath)) {
-    // Only ever delete our own dedicated folder.
-    if (fs.existsSync(repoPath)) {
-      const parent = path.basename(path.dirname(repoPath));
-      if (path.basename(repoPath) !== DEMO_REPO_DIRNAME || !(parent === DEMO_REPOS_DIRNAME || parent.startsWith('al-demo-'))) {
-        throw new Error(`Refusing to rebuild unexpected demo repo path ${repoPath}`);
-      }
-      fs.rmSync(repoPath, { recursive: true, force: true });
-    }
-    fs.mkdirSync(repoPath, { recursive: true });
-    git(repoPath, ['init', '-q', '-b', 'main']);
-    writeFiles(repoPath, MAIN_FILES);
-    writeBlueprint(repoPath);
-    git(repoPath, ['add', '-A']);
-    git(repoPath, ['commit', '-q', '-m', 'PulseMetrics: collector drafts, funnel counts, Assembly Line Blueprint']);
-
-    git(repoPath, ['switch', '-q', '-c', DEMO_BRANCH]);
-    writeFiles(repoPath, FIRST_RUN_FILES);
-    git(repoPath, ['add', '-A']);
-    git(
-      repoPath,
-      ['commit', '-q', '-m', 'Ordered 2-5 step funnel query\n\n- funnel-query: strict step order, 2..5 distinct steps asserted, conversion and drop-off'],
-      WORKER,
-      '2026-11-21T14:05:00Z',
-    );
-    writeFiles(repoPath, BRANCH_FILES);
-    git(repoPath, ['add', '-A']);
-    git(
-      repoPath,
-      [
-        'commit',
-        '-q',
-        '-m',
-        'Daily-salted session hash and ground-truth tests\n\n' +
-          '- session-hash: HMAC keyed by a per-UTC-day salt; unlinkable across days\n' +
-          '- tests: rotation, bounds, deep-link ordering, empty window, 20k-event latency',
-      ],
-      WORKER,
-      '2026-11-21T14:30:00Z',
-    );
-    git(repoPath, ['switch', '-q', 'main']);
-  }
+  const { baseSha, shas } = ensureRepo(repoPath, PULSE_RECIPE, writeBlueprint);
   // Where the worker left its branch: "Open in editor" and the app preview work from it, Merge removes it.
   const worktreePath = path.join(repoPath, WORKTREES_DIRNAME, DEMO_WORKTREE);
   if (!fs.existsSync(worktreePath)) {
@@ -538,12 +609,6 @@ export function ensureDemoRepo(repoPath: string, writeBlueprint: (repoPath: stri
     git(repoPath, ['worktree', 'prune']);
     git(repoPath, ['worktree', 'add', '-q', worktreePath, DEMO_BRANCH]);
   }
-  return {
-    repoPath,
-    branch: DEMO_BRANCH,
-    baseSha: git(repoPath, ['merge-base', 'main', DEMO_BRANCH]),
-    firstSha: git(repoPath, ['rev-parse', `${DEMO_BRANCH}~1`]),
-    headSha: git(repoPath, ['rev-parse', DEMO_BRANCH]),
-    worktreePath,
-  };
+  return { repoPath, branch: DEMO_BRANCH, baseSha, firstSha: shas[0]!, headSha: shas[1]!, worktreePath };
 }
+

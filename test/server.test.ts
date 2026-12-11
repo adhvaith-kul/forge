@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { normalizeDiffmap } from '#build/diffmap-normalize';
 import { DefaultRuntimeRegistry, FakeRuntime, type RuntimeRegistry, type RuntimeTurnRequest, type RuntimeTurnResult } from '#runtime';
+import type { CommitDiff, ContextSnapshot, MessageAttachment } from '#shared';
 import { createApp } from '../apps/server/src/app.ts';
 
 test('HTTP API: demo seed, /context prune & handoff, mockup CSP isolation, and API-key masking', async (t) => {
@@ -19,7 +21,7 @@ test('HTTP API: demo seed, /context prune & handoff, mockup CSP isolation, and A
   // Demo project seeded
   const projRes = await app.request('/api/projects');
   const { projects } = (await projRes.json()) as { projects: Array<{ id: string; name: string }> };
-  assert.equal(projects.length, 1);
+  assert.deepEqual(projects.map((p) => p.name), ['PulseMetrics', 'RelayHooks'], 'the demo opens on PulseMetrics');
   const projectId = projects[0]!.id;
 
   // Sessions & /context grid
@@ -81,7 +83,7 @@ test('Demo: seeds a real git repo whose reviewed branch merges into main for rea
     for (const f of ['package.json', 'README.md', 'src/ingest/session-hash.js', 'src/db/funnel-query.js', 'test/funnel.test.js']) {
       assert.ok(fs.existsSync(path.join(repoPath, f)), `${f} is on main`);
     }
-    for (const f of ['memory.md', 'map.md', 'spec/funnel-conversion.md', 'design/funnel-ui.md']) {
+    for (const f of ['memory.md', 'map.md', 'spec/funnel-conversion.md', 'design/funnel-ui.md', 'tech/funnel-architecture.md']) {
       assert.ok(gitOut('ls-files', `.assembly-line/${f}`), `.assembly-line/${f} is committed on main`);
     }
 
@@ -106,6 +108,128 @@ test('Demo: seeds a real git repo whose reviewed branch merges into main for rea
     instance.dispose();
   }
   assert.ok(!fs.existsSync(path.dirname(repoPath!)), 'temp demo repo removed on dispose');
+});
+
+test('Demo PulseMetrics: a reading tour true to its diff, a stored attachment, a setup command and a tech doc', async () => {
+  const instance = createApp({ dbPath: ':memory:', demo: true });
+  const attachmentsDir = instance.store.attachments.dir!;
+  try {
+    const { store, app } = instance;
+    const project = store.listProjects()[0]!;
+    const task = store.listTasks(project.id).find((x) => x.status === 'pr_open')!;
+
+    // B5: every stop has attention, excerpts and questions; normalizing against the real diff keeps every excerpt.
+    const map = task.diffmap!;
+    assert.equal(map.headSha, task.headSha);
+    for (const stop of map.nodes) {
+      assert.ok(stop.attention?.note, `${stop.id} has attention`);
+      assert.ok((stop.excerpts ?? []).length > 0 && (stop.excerpts ?? []).every((e) => e.caption), `${stop.id} has captioned excerpts`);
+      assert.ok((stop.questions ?? []).length > 0, `${stop.id} has questions`);
+    }
+    assert.ok(map.nodes.some((n) => n.excerpts!.some((e) => e.side === 'old')), 'old-side excerpts too');
+    const diff = (await (await app.request(`/api/tasks/${task.id}/diff`)).json()) as CommitDiff & { headSha: string };
+    assert.equal(diff.headSha, map.headSha, 'the UI reads excerpts from this diff');
+    assert.deepEqual(normalizeDiffmap(map, diff, task.headSha).nodes.map((n) => n.excerpts), map.nodes.map((n) => n.excerpts));
+
+    // B11: the setup command passes in the task worktree.
+    assert.equal(project.settings.setupCommand, 'node --check scripts/serve.js');
+    execFileSync(process.execPath, ['--check', 'scripts/serve.js'], { cwd: task.worktreePath! });
+
+    const tech = store.listApprovedBlueprintDocs(project.id, 'tech');
+    assert.deepEqual(tech.map((d) => d.repoFilePath), ['.assembly-line/tech/funnel-architecture.md']);
+
+    // The founder's first Funnel message carries a real attachment, served from the attachments folder.
+    const funnel = store.listInitiatives(project.id).find((i) => i.title === 'Funnel Conversion Breakdown')!;
+    const [attachment] = store.listStudioMessages(funnel.id)[0]!.attachments as MessageAttachment[];
+    assert.equal(attachment?.name, 'funnel-events-sample.csv');
+    assert.ok(fs.existsSync(store.attachments.pathOf(attachment!.id)));
+    const served = await app.request(`/api/attachments/${attachment!.id}`);
+    assert.equal(served.status, 200);
+    assert.match(await served.text(), /^session,name,ts\n/);
+  } finally {
+    await instance.dispose();
+  }
+  assert.ok(!fs.existsSync(attachmentsDir), 'the in-memory demo leaves no attachments folder');
+});
+
+test('Demo RelayHooks: a blocked task with an open blocker and a Tier 2 session handed off by a compiled brief', async () => {
+  const instance = createApp({ dbPath: ':memory:', demo: true });
+  const repoPath = instance.store.listProjects()[1]!.repoPath;
+  try {
+    const { store, app } = instance;
+    const [pulse, relay] = store.listProjects();
+    assert.equal(relay!.name, 'RelayHooks');
+    assert.equal(path.dirname(repoPath), path.dirname(instance.demoRepoPath!), 'both demo repos share one folder');
+
+    // All three Sacred Inbox kinds are open across the demo.
+    const open = [...store.listInbox(pulse!.id, false), ...store.listInbox(relay!.id, false)];
+    assert.deepEqual([...new Set(open.map((i) => i.kind))].sort(), ['blocker', 'decision', 'signoff']);
+
+    const [task, ...more] = store.listTasks(relay!.id);
+    assert.equal(more.length, 0);
+    assert.equal(task!.status, 'blocked');
+    assert.equal(task!.verifications[0]!.passed, false);
+    const blocker = store.listInbox(relay!.id, false).find((i) => i.kind === 'blocker')!;
+    assert.equal(blocker.entityId, task!.id);
+    const gitOut = (...args: string[]) => execFileSync('git', args, { cwd: repoPath, encoding: 'utf8' }).trim();
+    assert.equal(gitOut('rev-parse', task!.branch!), task!.headSha);
+    assert.deepEqual(gitOut('diff', '--name-only', 'main', task!.headSha!).split('\n'), task!.changedFiles);
+    assert.deepEqual(gitOut('ls-files', '.assembly-line').split('\n'), ['.assembly-line/memory.md', '.assembly-line/tech/delivery-retries.md']);
+    assert.equal(store.listInitiatives(relay!.id).length, 1);
+
+    // Tier 2: no surgical pruning; one handoff, whose next epoch starts from the compiled brief.
+    const { sessions } = (await (await app.request(`/api/projects/${relay!.id}/sessions`)).json()) as { sessions: Array<{ sessionId: string }> };
+    assert.equal(sessions.length, 1);
+    const { snapshot } = (await (await app.request(`/api/sessions/${sessions[0]!.sessionId}/context`)).json()) as { snapshot: ContextSnapshot };
+    assert.equal(snapshot.tier, 'managed_cli');
+    assert.equal(snapshot.canSurgicalPrune, false);
+    assert.deepEqual([snapshot.epoch, snapshot.handoffCount], [2, 1]);
+    const brief = store.listContextItems(sessions[0]!.sessionId, 2).find((i) => i.label.startsWith('Compiled Handoff Brief'))!;
+    assert.match(brief.content, /BLOCKED: Verification failed \(npm test\)/);
+    assert.match(brief.content, /\[blocker\] \*\*Verification failed/);
+
+    const { summary } = (await (await app.request(`/api/projects/${relay!.id}/observability`)).json()) as {
+      summary: { handoffCount: number; byProvider: Array<{ provider: string }> };
+    };
+    assert.equal(summary.handoffCount, 1);
+    assert.deepEqual(summary.byProvider.map((p) => p.provider).sort(), ['antigravity-acp', 'codex-acp']);
+  } finally {
+    await instance.dispose();
+  }
+  assert.ok(!fs.existsSync(repoPath), 'temp RelayHooks repo removed on dispose');
+});
+
+test('Demo on a database file: repos beside it, the attachment survives a restart, and a reseed reuses the repos', async () => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'al-demo-disk-')));
+  const dbPath = path.join(dir, 'state.sqlite');
+  try {
+    const first = createApp({ dbPath, demo: true });
+    const repos = first.store.listProjects().map((p) => p.repoPath);
+    const attachmentOf = (inst: typeof first) => {
+      const funnel = inst.store.listInitiatives(inst.store.listProjects()[0]!.id).find((i) => i.title === 'Funnel Conversion Breakdown')!;
+      return inst.store.listStudioMessages(funnel.id)[0]!.attachments![0]!;
+    };
+    const { id } = attachmentOf(first);
+    const mains = () => repos.map((cwd) => execFileSync('git', ['rev-parse', 'main'], { cwd, encoding: 'utf8' }).trim());
+    const builtMains = mains();
+    await first.dispose();
+    assert.deepEqual(repos, ['pulsemetrics', 'relayhooks'].map((name) => path.join(dir, 'demo-repos', name)));
+
+    const restarted = createApp({ dbPath, demo: true });
+    assert.equal(restarted.store.listProjects().length, 2, 'a seeded database is not seeded again');
+    assert.equal((await restarted.app.request(`/api/attachments/${id}`)).status, 200);
+    await restarted.dispose();
+
+    // A fresh database over the same repos reseeds into them.
+    for (const f of fs.readdirSync(dir)) if (f.startsWith('state.sqlite')) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+    const reseeded = createApp({ dbPath, demo: true });
+    assert.deepEqual(reseeded.store.listProjects().map((p) => p.repoPath), repos);
+    assert.deepEqual(mains(), builtMains, 'neither repo was rebuilt');
+    assert.equal(attachmentOf(reseeded).name, 'funnel-events-sample.csv');
+    await reseeded.dispose();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('GET /api/tasks/:id/diff returns the real per-file unified diff of the demo branch', async () => {

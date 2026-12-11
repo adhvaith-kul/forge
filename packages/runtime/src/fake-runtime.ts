@@ -79,21 +79,7 @@ export class FakeRuntime implements AgentRuntime {
         summary: 'Core architecture is cleanly lower-triangular; cut speculative abstractions and lock the verification oracle before building.',
       });
     } else if (prompt.includes('DIFFMAP_JSON_SCHEMA')) {
-      text = JSON.stringify({
-        summary: 'Implemented the scoped task cleanly within its module boundary with passing verification checks.',
-        goals: ['Deliver the requested behavior with minimal surface area', 'Keep module dependencies strictly downward'],
-        nonGoals: ['No unrelated refactors or premature abstractions'],
-        mermaidDiagram: 'flowchart LR\n  User["User / Trigger"] --> Core["Scoped Module"]\n  Core --> Store["SQLite Store"]\n  Core --> Verify["Verification Oracle"]',
-        nodes: [
-          {
-            id: 'core',
-            title: 'Core Implementation',
-            kind: 'module',
-            summary: 'Primary scoped changes implementing the task acceptance criteria.',
-            files: [{ path: 'src/index.ts', startLine: 1, endLine: 40, reason: 'Implements the core task behavior' }],
-          },
-        ],
-      });
+      text = JSON.stringify(fakeDiffmap(lastUser));
     } else if (prompt.includes('REVIEW_VERDICT_SCHEMA')) {
       text = JSON.stringify({
         verdict: 'approve',
@@ -233,6 +219,53 @@ async function writeDemoWorkerNote(req: RuntimeTurnRequest, brief: string): Prom
   req.onToolEvent?.({ phase: 'start', name: write.name, args, ...detail });
   const result = await executeReported(req, write, args, { name: write.name, ...detail });
   return { name: write.name, args, result };
+}
+
+/** Stops (and excerpts) a simulated walkthrough has at most: one per changed file. */
+const FAKE_DIFFMAP_MAX_STOPS = 3;
+const FAKE_EXCERPT_MAX_LINES = 12;
+
+/**
+ * A walkthrough of the diff the Diffmap prompt carries (its `Changed files:` line and `Diff:` section): one stop per
+ * changed file, each excerpting the new lines of the file's first hunk, so a simulated build's walkthrough points at
+ * lines that are really in its diff. A file whose hunk is not in the (clipped) diff gets a stop without an excerpt.
+ */
+function fakeDiffmap(brief: string): Record<string, unknown> {
+  const listed = /^Changed files: (.*)$/m.exec(brief)?.[1] ?? '(none)';
+  const paths = listed === '(none)' ? [] : listed.split(', ').filter((p) => p !== '').slice(0, FAKE_DIFFMAP_MAX_STOPS);
+  const diff = brief.slice(brief.indexOf('Diff:\n') + 1);
+  const nodes = paths.map((path, i) => {
+    const span = firstHunkSpan(diff, path);
+    return {
+      id: `change-${i + 1}`,
+      title: path,
+      kind: 'module',
+      summary: `What the simulated worker changed in \`${path}\`.`,
+      files: [{ path, ...(span ? { startLine: span.start, endLine: span.end } : {}), reason: 'Changed by this run' }],
+      attention: i === 0 ? { kind: 'tradeoff', note: 'Written by the offline simulator, not a model: check that it is what the task asked for.' } : null,
+      excerpts: span ? [{ path, side: 'new', start: span.start, end: span.end, caption: 'The first lines this run changed.' }] : [],
+      questions: i === 0 ? ['Does this change meet every acceptance criterion of the task?'] : [],
+    };
+  });
+  const label = (path: string) => path.replace(/"/g, "'");
+  return {
+    summary: paths.length > 0 ? `Simulated run: changed ${listed}.` : 'Simulated run: no files changed.',
+    goals: ['Deliver the requested behavior with minimal surface area'],
+    nonGoals: ['No unrelated refactors or premature abstractions'],
+    mermaidDiagram: ['flowchart LR', '  Task["Task brief"]', ...paths.map((p, i) => `  Task --> F${i + 1}["${label(p)}"]`)].join('\n'),
+    nodes,
+  };
+}
+
+/** New-side lines of the first hunk of `path` in a unified diff (at most FAKE_EXCERPT_MAX_LINES), or null. */
+function firstHunkSpan(diff: string, path: string): { start: number; end: number } | null {
+  const section = diff.split(/^diff --git /m).find((s) => (s.split('\n')[0] ?? '').endsWith(` b/${path}`));
+  const hunk = section ? /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/m.exec(section) : null;
+  if (!hunk) return null;
+  const start = Number(hunk[1]);
+  const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
+  if (start < 1 || count < 1) return null;
+  return { start, end: start + Math.min(count, FAKE_EXCERPT_MAX_LINES) - 1 };
 }
 
 function firstLine(text: string): string {

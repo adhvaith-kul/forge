@@ -1,6 +1,7 @@
 /**
  * Runs one command that can merge, and is the leader of its process group. Started by `MergeProcess` as a Node process
- * of its own (no shell) with an IPC channel; imports nothing of this project at run time, so it starts fast.
+ * of its own (no shell) with an IPC channel; imports nothing of this project at run time but the small
+ * `process-group.ts`, so it starts fast.
  *
  * Nothing runs before the server says "go": until then it ends when the channel closes. From then on the command is
  * finished even when the server is gone, and this process lives until it is the only one left in its group. So as long
@@ -9,6 +10,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import type { MergeCheck, MergeCommand, MergeUnmet, RunnerCommand, RunnerReport } from './merge-process.ts';
+import { signalOwnGroup } from './process-group.ts';
 
 const POLL_MS = 50;
 const PS_TIMEOUT_MS = 5_000;
@@ -31,15 +33,6 @@ let killTimer: NodeJS.Timeout | null = null;
 function killAfter(graceMs: number): void {
   if (killTimer !== null) clearTimeout(killTimer);
   killTimer = setTimeout(() => signalOwnGroup('SIGKILL'), graceMs);
-}
-
-/** SIGTERM, SIGKILL only to the group this process leads: if it led none, this would reach nothing. */
-function signalOwnGroup(signal: 'SIGTERM' | 'SIGKILL'): void {
-  try {
-    process.kill(-process.pid, signal);
-  } catch {
-    // ESRCH/EPERM: nobody left that could be signalled
-  }
 }
 
 /** Is anyone but this process left in the group? Null when that cannot be found out. */

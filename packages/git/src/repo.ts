@@ -4,28 +4,13 @@ import { assert, assertNonEmpty } from '#shared';
 import { execBin, type ExecResult } from './exec.ts';
 import { assertRealPathInside, assertSafeRelativeDir, isWithin } from './paths.ts';
 import { worktreeIdentity } from './worktree-identity.ts';
+import { WORKTREES_DIRNAME, resolveWorktreesRoot } from './worktree-paths.ts';
+
+export { WORKTREES_DIRNAME, resolveWorktreesRoot };
 
 /** Trusted git invocations (worktree, commit, push) keep git credentials; untrusted commands never do. */
 function git(args: string[], opts: { cwd: string; timeoutMs?: number }) {
   return execBin('git', args, { ...opts, allowGitCredentials: true });
-}
-
-export const WORKTREES_DIRNAME = '.assembly-line-worktrees';
-
-/**
- * Real, symlink-free location of `<repo>/.assembly-line-worktrees`, proven strictly inside
- * `fs.realpathSync(repoPath)`. Optionally creates it.
- */
-export function resolveWorktreesRoot(repoPath: string, opts: { create: boolean }): { realRepo: string; root: string } {
-  const realRepo = fs.realpathSync(repoPath);
-  const candidate = path.join(realRepo, WORKTREES_DIRNAME);
-  if (fs.existsSync(candidate)) {
-    assert(!fs.lstatSync(candidate).isSymbolicLink(), 'WORKTREE_SAFETY', `${candidate} must be a real directory, not a symlink`);
-  } else if (opts.create) {
-    fs.mkdirSync(candidate);
-  }
-  const root = assertRealPathInside(realRepo, candidate, 'WORKTREE_SAFETY');
-  return { realRepo, root };
 }
 
 /**

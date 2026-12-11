@@ -104,7 +104,7 @@ export function seedBuildHistory(
     at(ago, run, {
       kind: 'review',
       text,
-      data: { reviewId, verdict: 'approve', provider: 'codex-acp', model: 'gpt-5.3-codex', family: 'openai', findings },
+      data: { reviewId, verdict: 'approve', provider: 'codex-acp', model: 'gpt-6.2-sol', family: 'openai', findings },
     });
 
   const r1 = RUN_1_AGO_MIN;
