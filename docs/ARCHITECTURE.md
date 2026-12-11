@@ -25,7 +25,7 @@ Every module owns **one** Functional Requirement (FR) and depends **only** on la
 | **L6** | `packages/studio` (`#studio`) | Initiative-scoped multi-role threads and side chats; the **Scope → Architecture → Cross-family Second Opinion** pipeline (one explicit model call per step, each of which can be stopped); living Blueprint docs & sandboxed HTML Mockups. | `#shared`, `#store`, `#git`, `#runtime`, `#context`, `#blueprint` |
 | **L7** | `packages/build` (`#build`) | Adaptive-rigor tracks (`quick` / `feature` / `full`), manual task execution with an Orchestrator overview that warns about file overlaps between active tasks (no autonomous queue yet), Verification Runner (shell and HTTP checks, plus an optional headless Playwright check), Cross-Model Simplicity & TigerStyle Safety Review, **Diffmap** visual PR walkthroughs, Sacred Inbox | `#shared`, `#store`, `#git`, `#runtime`, `#context`, `#blueprint` |
 | **L8** | `apps/server` | Thin Hono HTTP API, WebSocket event broadcaster, local MCP endpoint for ACP agents, sandboxed `/mockup-frame/:ticket` CSP route, CLI launcher | `#shared`, `#store`, `#git`, `#runtime`, `#context`, `#blueprint`, `#studio`, `#build` |
-| **L9** | `apps/web` | Responsive React 19 + Tailwind v4 + Base UI studio (`Inbox · Studio · Plan · Build · Blueprint`), `/context` Grid Inspector, Visual Diffmap PR Viewer, Mockup Board, Local Observability | `#shared` (types only) |
+| **L9** | `apps/web` | Responsive React 19 + Tailwind v4 + Base UI studio (`Inbox · Studio · Plan · Build · Blueprint`), `/context` Grid Inspector, Visual Diffmap PR Viewer, Mockup Board, Local Observability | `#shared` (types, schemas and pure helpers) |
 
 ---
 
