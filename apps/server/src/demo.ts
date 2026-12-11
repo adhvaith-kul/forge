@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import type { ContextEngine } from '#context';
 import { writeBlueprintToRepo } from '#git';
-import type { ArchitectureDraft, BlueprintDoc, RailUpdateMeta, ScopeBrief, TurnReceipt } from '#shared';
+import type { ArchitectureDraft, BlueprintDoc, DiffmapExcerpt, Project, RailUpdateMeta, ScopeBrief, TurnReceipt } from '#shared';
 import { composeSpecMarkdown, renderScopeBrief } from '#studio';
 import type { Store } from '#store';
 import { DEMO_REVIEW_TIMES, demoTestOutput, seedBuildHistory } from './demo-build.ts';
+import { RELAY_REPO_DIRNAME, seedRelayHooks } from './demo-relay.ts';
 import { seedSideChat } from './demo-side-chat.ts';
 import {
   BRANCH_FILES,
@@ -14,8 +15,10 @@ import {
   MAIN_FILES,
   ensureDemoRepo,
   lineCount,
+  lineRange,
   lineSpan,
   resolveDemoRepoPath,
+  siblingRepoPath,
 } from './demo-repo.ts';
 
 const BLUEPRINT_DIR = '.assembly-line';
@@ -44,9 +47,11 @@ export interface DemoSeed {
 }
 
 /**
- * Seeds a realistic solo-founder project for `npm run dev:demo` (zero API/subscription spend), backed
- * by a real local git repo (see `demo-repo.ts`) so Approve & Merge performs a genuine `git merge`.
- * The repo lives in `<db dir>/demo-repos/pulsemetrics`, or in `os.tmpdir()` for `:memory:` databases.
+ * Seeds two solo-founder projects for `npm run dev:demo` (zero API/subscription spend), each backed by a real local
+ * git repo so Approve & Merge performs a genuine `git merge`: PulseMetrics (the full tour, listed first) and the tiny
+ * RelayHooks (a blocked task and a Tier 2 session; see `demo-relay.ts`). The repos live in `<db dir>/demo-repos/`, or
+ * in one `os.tmpdir()` folder for `:memory:` databases. A seeded attachment is stored in the store's attachments
+ * folder, which the app owns (and removes with an in-memory database).
  */
 export function seedDemoData(store: Store, context: ContextEngine, opts: { dbPath: string }): DemoSeed {
   const { repoPath, ephemeralRoot } = resolveDemoRepoPath(opts.dbPath);
@@ -55,7 +60,11 @@ export function seedDemoData(store: Store, context: ContextEngine, opts: { dbPat
     if (ephemeralRoot) removeEphemeralRoot(ephemeralRoot);
   };
   try {
-    seed(store, context, repoPath);
+    const pulse = seed(store, context, repoPath);
+    const relay = seedRelayHooks(store, context, siblingRepoPath(repoPath, RELAY_REPO_DIRNAME));
+    // Projects are listed newest first: RelayHooks is dated a day earlier so the demo opens on PulseMetrics.
+    const earlier = new Date(Date.parse(pulse.createdAt) - 86_400_000).toISOString();
+    store.db.prepare('UPDATE projects SET created_at = ?, updated_at = ? WHERE id = ?').run(earlier, earlier, relay.id);
   } catch (err) {
     dispose();
     throw err;
@@ -63,7 +72,7 @@ export function seedDemoData(store: Store, context: ContextEngine, opts: { dbPat
   return { repoPath, dispose };
 }
 
-function seed(store: Store, context: ContextEngine, repoPath: string): void {
+function seed(store: Store, context: ContextEngine, repoPath: string): Project {
   const project = store.createProject({
     name: 'PulseMetrics',
     description: 'Lightweight privacy-first product analytics for solo founders',
@@ -79,6 +88,8 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
       autoMergePolicy: 'human_always',
       handoffThreshold: 0.65,
       preview: DEMO_PREVIEW,
+      // Fast and dependency-free: proves a new task worktree can run the preview script.
+      setupCommand: 'node --check scripts/serve.js',
       roles: {
         pm: { provider: 'fake', model: 'fake-studio-v2' },
         architect: { provider: 'fake', model: 'fake-studio-v2' },
@@ -181,8 +192,9 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     authorId: 'human:local',
     authorKind: 'human',
     authorName: 'Founder',
-    text: 'I want to add conversion funnels so founders can track Visit → Signup → Paid without cookies.',
+    text: "I want to add conversion funnels so founders can track Visit → Signup → Paid without cookies. Attached a sample of last week's events.",
     meta: { phase: 'scope' },
+    attachmentIds: seedAttachment(store, 'funnel-events-sample.csv', 'text/csv', FUNNEL_EVENTS_CSV),
   });
   const chatSession = context.ensureSession({
     projectId: project.id,
@@ -247,6 +259,33 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     repoFilePath: '.assembly-line/design/funnel-ui.md',
   });
 
+  const techDoc = store.upsertBlueprintDoc({
+    projectId: project.id,
+    initiativeId: initiative.id,
+    kind: 'tech',
+    slug: 'funnel-architecture',
+    title: 'Funnel Architecture',
+    content: [
+      '# Funnel Architecture',
+      '',
+      '## Modules (each depends only on the one before)',
+      '- **DP1 `src/ingest/session-hash.js`:** HMAC-SHA256 of `siteId|ip|userAgent` keyed by `secret:utcDay`. The only module that sees raw request traits.',
+      '- **DP2 `src/db/funnel-query.js`:** one indexed scan of `events (name, ts)`, then one ordered pass per session. Owns every percentage and its rounding.',
+      '- **DP3 FunnelPanel:** renders DP2 rows as they are; computes nothing.',
+      '',
+      '## Contracts',
+      '- `queryFunnel(db, steps, sinceMs)` returns `{ step, sessions, conversionPct, dropoffPct }` per step and throws `RangeError` outside 2–5 distinct steps.',
+      '- Timestamps are UTC milliseconds; session hashes rotate at midnight UTC.',
+      '',
+      '## Budget',
+      '- 20k events per window in under 250ms, without materialized views.',
+    ].join('\n'),
+    summary: 'Module boundaries and contracts for the funnel engine',
+    authorId: 'agent:architect',
+    approve: true,
+    repoFilePath: '.assembly-line/tech/funnel-architecture.md',
+  });
+
   store.saveMockup({
     projectId: project.id,
     docId: designDoc.id,
@@ -272,7 +311,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
 
   // The real repo: drafts + synced Blueprint on main, the reviewed commit on al/funnel-query-engine.
   const repo = ensureDemoRepo(repoPath, (root) => {
-    for (const doc of [memoryDoc, mapDoc, specDoc, designDoc] satisfies BlueprintDoc[]) {
+    for (const doc of [memoryDoc, mapDoc, specDoc, designDoc, techDoc] satisfies BlueprintDoc[]) {
       writeBlueprintToRepo(root, BLUEPRINT_DIR, doc);
     }
   });
@@ -334,6 +373,18 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
           files: [
             { path: 'src/ingest/session-hash.js', ...lineSpan('src/ingest/session-hash.js', 'export function sessionHash'), reason: 'Per-day salt, weak-secret rejection, no raw IP in the output' },
           ],
+          attention: {
+            kind: 'product',
+            note: 'Hashes change at midnight UTC, so a visitor who converts across midnight counts as two sessions. That is the privacy contract; the panel has to say so.',
+          },
+          excerpts: [
+            excerpt('src/ingest/session-hash.js', 'new', lineSpan('src/ingest/session-hash.js', 'export function sessionHash'), 'The salt is the secret plus the UTC day; raw traits only ever enter the HMAC.'),
+            excerpt('src/ingest/session-hash.js', 'old', lineSpan('src/ingest/session-hash.js', 'export function sessionHash', 'old'), 'Before: a plain SHA-256 that never rotates, so a visitor stayed linkable forever.'),
+          ],
+          questions: [
+            'Is a 16-hex-character (64-bit) hash enough to keep collisions negligible at your daily volume?',
+            'Where does the secret come from in production, and is it at least 16 characters there?',
+          ],
         },
         {
           id: 'funnel-query',
@@ -344,6 +395,19 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
             { path: 'src/db/funnel-query.js', ...lineSpan('src/db/funnel-query.js', 'function assertSteps'), reason: 'Rejects fewer than 2, more than 5, or duplicate steps' },
             { path: 'src/db/funnel-query.js', ...lineSpan('src/db/funnel-query.js', 'export function queryFunnel'), reason: 'Strict step ordering and percentage math' },
           ],
+          attention: {
+            kind: 'risk',
+            note: 'Steps are ordered by `ts` within a session. Two steps logged in the same millisecond have no defined order, so one may not count.',
+          },
+          excerpts: [
+            excerpt('src/db/funnel-query.js', 'new', lineSpan('src/db/funnel-query.js', 'function assertSteps'), 'Bounds are checked before any SQL is built.'),
+            excerpt('src/db/funnel-query.js', 'new', lineRange('src/db/funnel-query.js', 'for (const row of rows)', 'stepIndex.get(row.name) === next'), 'A session reaches step N only after step N-1: a deep link to a later step is not a conversion.'),
+            excerpt('src/db/funnel-query.js', 'old', lineSpan('src/db/funnel-query.js', 'export function queryFunnel', 'old'), 'Before: every step counted on its own, with no bound on how many.'),
+          ],
+          questions: [
+            'Should two steps with the same timestamp count in the order they were logged?',
+            'Is this query the only place percentages are rounded, so the panel never disagrees with it?',
+          ],
         },
         {
           id: 'funnel-tests',
@@ -351,16 +415,26 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
           kind: 'test',
           summary: 'Covers salt rotation, bounds, the deep-link ordering edge case, an empty window, and a 20k-event latency budget.',
           files: [{ path: 'test/funnel.test.js', startLine: 1, endLine: lineCount('test/funnel.test.js'), reason: `${DEMO_BRANCH_TEST_COUNT} node:test cases; the external verification oracle` }],
+          attention: {
+            kind: 'tradeoff',
+            note: 'The latency check is a wall-clock assertion: it guards the 250ms budget, but a slow CI machine can fail it without a regression.',
+          },
+          excerpts: [
+            excerpt('test/funnel.test.js', 'new', lineSpan('test/funnel.test.js', "test('queryFunnel only counts steps reached in order'"), 'The deep-link case: paid before visit converts nothing.'),
+            excerpt('test/funnel.test.js', 'new', lineSpan('test/funnel.test.js', "test('queryFunnel over 20k events"), 'The external oracle: 5,000 sessions, 20k events, under 250ms.'),
+          ],
+          questions: ['Is 250ms on a developer machine a fair stand-in for the production box?'],
         },
       ],
       generatedAt: new Date().toISOString(),
+      headSha: repo.headSha,
     },
     reviews: [
       {
         id: 'rev_demo_0',
         taskId: prTask.id,
         reviewerProvider: 'codex-acp',
-        reviewerModel: 'gpt-5.3-codex',
+        reviewerModel: 'gpt-6.2-sol',
         reviewerFamily: 'openai',
         verdict: 'approve',
         intentScore: 3,
@@ -380,7 +454,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
         id: 'rev_demo_1',
         taskId: prTask.id,
         reviewerProvider: 'codex-acp',
-        reviewerModel: 'gpt-5.3-codex',
+        reviewerModel: 'gpt-6.2-sol',
         reviewerFamily: 'openai',
         verdict: 'approve',
         intentScore: 5,
@@ -427,14 +501,14 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     projectId: project.id,
     kind: 'signoff',
     title: `Ready to merge: "Daily-salted cookie-free session hash & funnel query engine" (${DEMO_BRANCH})`,
-    body: `Cross-family review (OpenAI · gpt-5.3-codex) approved (Intent 3/5 · Simplicity 5/5) commit \`${repo.firstSha.slice(0, 7)}\`.`,
+    body: `Cross-family review (OpenAI · gpt-6.2-sol) approved (Intent 3/5 · Simplicity 5/5) commit \`${repo.firstSha.slice(0, 7)}\`.`,
     entityType: 'pr',
     entityId: prTask.id,
     options: [
       { id: 'merge', label: 'Approve & Merge into main', consequence: 'Merges the reviewed commit', recommended: true },
       { id: 'request_changes', label: 'Request changes', consequence: 'Re-runs the worker on the same branch with your note and open comments' },
     ],
-    requestedBy: 'Reviewer (OpenAI · gpt-5.3-codex)',
+    requestedBy: 'Reviewer (OpenAI · gpt-6.2-sol)',
   });
   store.resolveInboxItem(firstSignoff.id, { status: 'resolved', chosenOption: 'request_changes', note: changesNote });
 
@@ -443,14 +517,14 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     projectId: project.id,
     kind: 'signoff',
     title: `Ready to merge: "Daily-salted cookie-free session hash & funnel query engine" (${DEMO_BRANCH})`,
-    body: `Cross-family review (OpenAI · gpt-5.3-codex) approved (Intent 5/5 · Simplicity 5/5). All ${DEMO_BRANCH_TEST_COUNT} \`node:test\` cases pass on the reviewed commit \`${shortSha}\`.`,
+    body: `Cross-family review (OpenAI · gpt-6.2-sol) approved (Intent 5/5 · Simplicity 5/5). All ${DEMO_BRANCH_TEST_COUNT} \`node:test\` cases pass on the reviewed commit \`${shortSha}\`.`,
     entityType: 'pr',
     entityId: prTask.id,
     options: [
       { id: 'merge', label: 'Approve & Merge into main', consequence: `Merges reviewed commit ${shortSha} into main locally and updates .assembly-line/map.md`, recommended: true },
       { id: 'request_changes', label: 'Request changes', consequence: 'Re-runs the worker on the same branch with your note and open comments' },
     ],
-    requestedBy: 'Reviewer (OpenAI · gpt-5.3-codex)',
+    requestedBy: 'Reviewer (OpenAI · gpt-6.2-sol)',
   });
   seedBuildHistory(store, { task: prTask, repo, signoffId: signoff.id, firstSignoffId: firstSignoff.id, note: changesNote, vaultHandle });
 
@@ -482,7 +556,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     scopeType: 'project',
     scopeId: project.id,
     provider: 'fake',
-    model: 'claude-sonnet-4-6',
+    model: 'claude-sonnet-5-5',
     tier: 'owned',
     handoffThreshold: 0.65,
   });
@@ -555,7 +629,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     sessionId: orchSession.id,
     kind: 'turn',
     provider: 'claude-acp',
-    model: 'claude-sonnet-4-6',
+    model: 'claude-sonnet-5-5',
     inputTokens: 18_400,
     outputTokens: 3_120,
     cacheReadTokens: 14_900,
@@ -569,7 +643,7 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     sessionId: null,
     kind: 'review',
     provider: 'codex-acp',
-    model: 'gpt-5.3-codex',
+    model: 'gpt-6.2-sol',
     inputTokens: 9_200,
     outputTokens: 1_140,
     cacheReadTokens: 6_100,
@@ -578,6 +652,36 @@ function seed(store: Store, context: ContextEngine, repoPath: string): void {
     durationMs: 3_200,
     meta: { family: 'openai', findingsCount: 1 },
   });
+  return project;
+}
+
+/** A walkthrough excerpt: lines `span` of one side of `path` in the branch's diff. */
+function excerpt(path: string, side: DiffmapExcerpt['side'], span: { startLine: number; endLine: number }, caption: string): DiffmapExcerpt {
+  return { path, side, start: span.startLine, end: span.endLine, caption };
+}
+
+/** The founder's sample export, attached to their first Funnel message. */
+const FUNNEL_EVENTS_CSV = [
+  'session,name,ts',
+  '3f9a1c0d2b7e4a51,visit,1763971200000',
+  '3f9a1c0d2b7e4a51,signup,1763971262000',
+  '3f9a1c0d2b7e4a51,paid,1763971590000',
+  '8b02e6f4c19d7a33,visit,1763974800000',
+  '8b02e6f4c19d7a33,signup,1763974871000',
+  'c7d415e0a8f23b96,visit,1763978400000',
+  'e1a96b3d50c47f08,paid,1763982000000',
+  'e1a96b3d50c47f08,visit,1763982013000',
+  '',
+].join('\n');
+
+/**
+ * Stores `text` as an uploaded file and returns its id for a message to claim, or nothing when this store cannot
+ * write attachments (no folder, or another server holds it): the message is then seeded without it.
+ */
+function seedAttachment(store: Store, name: string, mimeType: string, text: string): string[] {
+  const { attachments } = store;
+  if (attachments.dir === undefined || attachments.folder !== 'owned' || attachments.busy) return [];
+  return [attachments.create({ kind: 'file', name, mimeType, bytes: new TextEncoder().encode(text) }).id];
 }
 
 /** One initiative in each of the Studio list's other states: Planning, In Build and Done. */
@@ -686,7 +790,7 @@ function seedPipeline(
       { id: 'q-success', question: 'What drop-off change would make a founder act this week?', why: 'Sets the threshold for a future "biggest drop" callout.', options: [], decisionId: null },
     ],
     createdAt: now,
-    model: 'claude-sonnet-4-6 (simulated)',
+    model: 'claude-sonnet-5-5 (simulated)',
   };
 
   const verification =
@@ -754,7 +858,7 @@ function seedPipeline(
     ],
     secondOpinion: {
       provider: 'fake',
-      model: 'gpt-5.3-codex (simulated)',
+      model: 'gpt-6.2-sol (simulated)',
       family: 'fake',
       crossFamily: false,
       summary: 'Decoupled as drafted. The UTC-midnight break is a real product gap; state it in the UI. One further cut: a single funnel per project.',
@@ -765,7 +869,7 @@ function seedPipeline(
       createdAt: now,
     },
     createdAt: now,
-    model: 'claude-opus-4-6 (simulated)',
+    model: 'claude-opus-5-5 (simulated)',
   };
 
   store.updateInitiative(ids.initiativeId, { phase: 'architecture', hasUi: true, scopeBrief: brief, architectureDraft: draft, verificationOracle: verification });
