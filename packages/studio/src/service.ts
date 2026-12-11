@@ -1,15 +1,10 @@
 import {
   ArchitectureDraftSchema,
   ChallengeReportSchema,
-  CouplingStatusSchema,
   DeepenAnalysisSchema,
   InboxOptionSchema,
   InvariantError,
-  OpenQuestionSchema,
-  PIPELINE_LIMITS,
   ScopeBriefSchema,
-  SecondOpinionSchema,
-  TaskTrackSchema,
   assert,
   blueprintFile,
   isApproved,
@@ -22,16 +17,13 @@ import {
   type InitiativePlanPatch,
   type MockupScreen,
   type Project,
-  type ProposedTask,
   type ProviderKind,
-  type RailUpdateMeta,
   type ScopeBrief,
   type SecondOpinion,
   type SideChat,
   type SideChatMessage,
   type SideMessageResult,
   type SideTurn,
-  type SimplicityCut,
   type StudioMessage,
   type StudioMessageResult,
   type Task,
@@ -44,21 +36,22 @@ import { estimateTokens, modelContextWindow, type ContextEngine } from '#context
 import type { ModelInput, RuntimeAttachment, RuntimeRegistry, RuntimeToolSpec, RuntimeTurnRequest, RuntimeTurnResult } from '#runtime';
 import type { AgentSessionRow, Store } from '#store';
 import { z } from 'zod';
-import {
-  ARCHITECTURE_DRAFT_PROMPT,
-  AXIOMATIC_CHALLENGE_PROMPT,
-  DEEPEN_PROMPT,
-  ROLE_PROMPTS,
-  SCOPE_BRIEF_PROMPT,
-  SECOND_OPINION_PROMPT,
-} from './prompts.ts';
-import { attachmentReference } from '#shared/attachment-text';
+import { AXIOMATIC_CHALLENGE_PROMPT, DEEPEN_PROMPT, ROLE_PROMPTS } from './prompts.ts';
 import { attachmentLoader, type StoredAttachment } from './attachments.ts';
 import { assemblePrompt, assertQuestionFits, promptBudget, type Prompt } from './prompt-budget.ts';
 import { ROLE_NAMES, agentOf, earlierQuestion, readTargets, unseenBy, type StudioRole } from './questions.ts';
 import type { RoleCall } from './role-call.ts';
 import { SideChats, type SideChatHooks, type SideReply } from './side-chat.ts';
+import { beyond, extractJsonObject, formatTokens, slugify } from './parse.ts';
+import { MAX_HISTORY_MESSAGES, type PipelineHost, type StructuredTurnInput } from './pipeline-host.ts';
+import { runArchitectureTurn } from './pipeline-architecture.ts';
+import { runScopeTurn } from './pipeline-scope.ts';
+import { runSecondOpinionTurn } from './pipeline-second-opinion.ts';
+import { assertProposedTaskOrder, assertUniqueCutIds, buildTurnReceipt, composeSpecMarkdown, renderScopeBrief } from './render.ts';
 import { TurnsInFlight } from './turns.ts';
+
+// The pure helpers moved to ./render.ts; they stay part of this module's surface (and so of the package's).
+export { assertProposedTaskOrder, buildTurnReceipt, composeSpecMarkdown, renderScopeBrief } from './render.ts';
 
 /** Who answers an un-mentioned chat message in each phase. */
 const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
@@ -68,189 +61,11 @@ const PHASE_LEAD: Record<InitiativePhase, StudioRole> = {
   build: 'architect',
 };
 
-/** Hard caps on what one structured call may raise into the Inbox (TigerStyle: nothing unbounded). */
-/** The Scope Brief always covers these six bases (directions, flaws, OSS, priorities, assumptions, open questions). */
-const SCOPE_BASES_COUNT = 6;
-const MAX_SCOPE_DECISIONS = 4;
-const MAX_SECOND_OPINION_DECISIONS = 3;
 /** Most recent chat messages a specialist sees. */
-const MAX_HISTORY_MESSAGES = 16;
 /** Most recent messages a resumed session, which holds the rest, is sent of what it has not seen. */
 const MAX_UNSEEN_MESSAGES = 200;
-/** Distinct tool names one receipt lists, and the length of a tool name sent to clients. */
-const MAX_RECEIPT_TOOLS = 100;
+/** The length of a tool name sent to clients. */
 const MAX_TOOL_NAME = 200;
-
-function extractJsonObject(raw: string): unknown {
-  const trimmed = raw.trim();
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  const candidate = fenced?.[1]?.trim() ?? trimmed;
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    return JSON.parse(candidate.slice(start, end + 1));
-  }
-  return JSON.parse(candidate);
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  assert(typeof value === 'object' && value !== null && !Array.isArray(value), 'MODEL_OUTPUT_INVALID', 'Model output must be a JSON object');
-  return value as Record<string, unknown>;
-}
-
-function asArray(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
-}
-
-/** Lowercase kebab id; falls back to `${prefix}-${n}` when nothing usable remains. Deduped within `taken`. */
-function normalizeId(raw: unknown, prefix: string, index: number, taken: Set<string>): string {
-  const base =
-    String(typeof raw === 'string' ? raw : '')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '-')
-      .replace(/^[-_]+|[-_]+$/g, '')
-      .slice(0, 40) || `${prefix}-${index + 1}`;
-  let id = base;
-  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
-  taken.add(id);
-  return id;
-}
-
-function formatTokens(n: number): string {
-  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-}
-
-function slugify(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 60) || 'initiative'
-  );
-}
-
-function bullets(items: readonly string[]): string {
-  return items.map((i) => `- ${i}`).join('\n');
-}
-
-/** How many messages the newest `max` leave out. */
-function beyond(messages: readonly unknown[], max: number): number {
-  return Math.max(0, messages.length - max);
-}
-
-function plural(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`;
-}
-
-/**
- * The conversational reply a structured phase call returns in `chatReply`. It is what the Studio chat shows;
- * the structured fields fill the right rail. Empty, missing, or non-string falls back to the call's own summary.
- */
-function chatReplyOf(raw: Record<string, unknown>, fallback: string): string {
-  const reply = typeof raw.chatReply === 'string' ? raw.chatReply.trim() : '';
-  return (reply || fallback).slice(0, PIPELINE_LIMITS.maxLongText);
-}
-
-/** Builds the per-turn usage & activity receipt stored on every agent StudioMessage. */
-export function buildTurnReceipt(result: RuntimeTurnResult, sessionId: string, note?: string): TurnReceipt {
-  const counts = new Map<string, number>();
-  for (const { name } of result.toolCalls) {
-    if (counts.has(name) || counts.size < MAX_RECEIPT_TOOLS) counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  const combinedNote = [note, result.modelNote].filter((s): s is string => Boolean(s && s.trim())).join(' · ');
-  return {
-    provider: result.provider,
-    model: result.model,
-    tier: result.tier,
-    sessionId,
-    inputTokens: Math.max(0, Math.round(result.usage.inputTokens)),
-    outputTokens: Math.max(0, Math.round(result.usage.outputTokens)),
-    cacheReadTokens: Math.max(0, Math.round(result.usage.cacheReadTokens)),
-    costUsd: Math.max(0, result.usage.costUsd),
-    durationMs: Math.max(0, Math.round(result.durationMs)),
-    toolsUsed: [...counts.keys()],
-    toolCounts: Object.fromEntries(counts),
-    ...(combinedNote ? { note: combinedNote } : {}),
-  };
-}
-
-/** Markdown rendering of a Scope Brief, carried forward as context to later phases (the chat shows `chatReply`, not this). */
-export function renderScopeBrief(brief: ScopeBrief): string {
-  const sections: string[] = [`### Scope\n${brief.summary}`];
-  if (brief.directions.length) sections.push(`**Directions**\n${bullets(brief.directions)}`);
-  if (brief.flaws.length) sections.push(`**Flaws & blind spots**\n${bullets(brief.flaws)}`);
-  sections.push(
-    `**Open-source check**\n${brief.ossTools.length ? bullets(brief.ossTools.map((t) => `${t.name}: ${t.why}`)) : '- None worth adding.'}`,
-  );
-  sections.push(`**v1**\n${bullets(brief.priorities.v1)}`);
-  if (brief.priorities.defer.length) sections.push(`**Deferred**\n${bullets(brief.priorities.defer)}`);
-  if (brief.assumptions.length) sections.push(`**Assumptions**\n${bullets(brief.assumptions)}`);
-  if (brief.openQuestions.length) {
-    sections.push(
-      `**Open questions**\n${bullets(brief.openQuestions.map((q) => `${q.question}${q.decisionId ? ' (Decision in Inbox)' : ''}`))}`,
-    );
-  }
-  return sections.join('\n\n');
-}
-
-/**
- * The locked spec written to `.assembly-line/`: the architect's markdown plus the user's current
- * Verification, enabled build modules, and simplicity-cut toggles. Deterministic in the draft.
- */
-export function composeSpecMarkdown(draft: ArchitectureDraft): string {
-  const parts = [draft.specMarkdown.trim(), `## Verification\n${draft.verification}`];
-  const enabled = draft.proposedTasks.filter((t) => t.enabled);
-  if (enabled.length) {
-    parts.push(
-      `## Build Modules\n${bullets(enabled.map((t) => `${t.moduleTag ? `[${t.moduleTag}] ` : ''}${t.title}${t.verification ? ` (verify: ${t.verification})` : ''}`))}`,
-    );
-  }
-  const applied = draft.simplicityCuts.filter((c) => c.applied);
-  if (applied.length) parts.push(`## Simplicity Cuts (out of scope)\n${bullets(applied.map((c) => (c.rationale ? `${c.text} (${c.rationale})` : c.text)))}`);
-  // An architect cut the user restored is back in scope; an un-applied Second Opinion cut is only a suggestion.
-  const restored = draft.simplicityCuts.filter((c) => !c.applied && c.source === 'architect');
-  if (restored.length) parts.push(`## Restored (back in scope)\n${bullets(restored.map((c) => c.text))}`);
-  return parts.join('\n\n');
-}
-
-/** Proposed tasks must have unique ids and depend only on EARLIER tasks (lower-triangular build order). */
-export function assertProposedTaskOrder(tasks: readonly ProposedTask[]): void {
-  const seen = new Set<string>();
-  for (const t of tasks) {
-    assert(!seen.has(t.id), 'ARCH_TASK_DUPLICATE', `Duplicate proposed task id "${t.id}"`);
-    for (const dep of t.dependsOn) {
-      assert(seen.has(dep), 'ARCH_TASK_ORDER', `Task "${t.id}" depends on "${dep}", which is not an earlier task`);
-    }
-    seen.add(t.id);
-  }
-}
-
-function assertUniqueCutIds(cuts: readonly SimplicityCut[]): void {
-  const ids = new Set(cuts.map((c) => c.id));
-  assert(ids.size === cuts.length, 'ARCH_CUT_DUPLICATE', 'Simplicity cut ids must be unique');
-}
-
-const SecondOpinionOutputSchema = z.object({
-  summary: z.string().trim().min(1).max(PIPELINE_LIMITS.maxText),
-  couplingStatus: CouplingStatusSchema,
-  couplingRisks: z.array(z.string()).max(PIPELINE_LIMITS.maxItems).default([]),
-  hiddenAssumptions: z.array(z.string()).max(PIPELINE_LIMITS.maxItems).default([]),
-  simplicityCuts: z
-    .array(z.object({ id: z.unknown().optional(), text: z.string().trim().min(1), rationale: z.string().default('') }))
-    .max(PIPELINE_LIMITS.maxItems)
-    .default([]),
-  decisions: z
-    .array(
-      z.object({
-        id: z.unknown().optional(),
-        question: z.string().trim().min(1).max(PIPELINE_LIMITS.maxText),
-        options: z.array(InboxOptionSchema).max(PIPELINE_LIMITS.maxOptions).default([]),
-      }),
-    )
-    .max(PIPELINE_LIMITS.maxItems)
-    .default([]),
-});
 
 /** A task an approval is told to create, instead of the draft's. */
 export interface ApprovedTaskInput {
@@ -320,6 +135,8 @@ export class StudioService {
   private readonly sideChatAborts = new Map<string, Set<AbortController>>();
   /** The signal of each turn at work, by turn id: the one its model call is given. */
   private readonly turnSignals = new Map<string, AbortSignal>();
+  /** What the pipeline steps (scope, architecture, second opinion) run on: this service's own state, no more. */
+  private readonly pipeline: PipelineHost;
 
   constructor(deps: {
     store: Store;
@@ -339,6 +156,21 @@ export class StudioService {
     this.blueprint = deps.blueprint ?? new BlueprintWriter({ store: deps.store, onUpdated: deps.hooks?.onBlueprintUpdated });
     this.getApiKeys = deps.getApiKeys ?? (() => ({}));
     this.createMcpSession = deps.createMcpSession;
+    this.pipeline = {
+      store: this.store,
+      runtime: this.runtime,
+      resolveRole: (projectId, role) => this.resolveRole(projectId, role),
+      pickCrossFamilyChallenger: (projectId, leadProvider, leadModel) => this.pickCrossFamilyChallenger(projectId, leadProvider, leadModel),
+      discoveryMessages: (initiativeId) => this.discoveryMessages(initiativeId),
+      projectGroundTruth: (projectId) => this.projectGroundTruth(projectId),
+      runStructuredTurn: (input) => this.runStructuredTurn(input),
+      applyAnswer: (initiative, apply) => this.applyAnswer(initiative, apply),
+      appendReply: (initiative, reply) => this.appendReply(initiative, reply),
+      raiseDecision: (input) => this.raiseDecision(input),
+      inboxChanged: (projectId) => this.inboxChanged(projectId),
+      dismissSuperseded: (decisionIds) => this.dismissSuperseded(decisionIds),
+      syncLivingSpec: (project, initiative, draft) => this.syncLivingSpec(project, initiative, draft),
+    };
     this.turns = new TurnsInFlight((projectId, turn, state) => this.hooks.onTurn?.(projectId, turn, state));
     this.sideChats = new SideChats({
       store: this.store,
@@ -1029,19 +861,7 @@ export class StudioService {
    * becomes of the answer; nothing of the answer is stored yet: `account` records its /context accounting, in the
    * unit that applies it.
    */
-  private async runStructuredTurn(input: {
-    project: Project;
-    initiative: Initiative;
-    agentRole: string;
-    turn: Turn;
-    provider: ProviderKind;
-    model: string;
-    systemPrompt: string;
-    userContent: string;
-    inputLabel: string;
-    obsKind: 'turn' | 'review';
-    obsMeta: Record<string, unknown>;
-  }): Promise<{ result: RuntimeTurnResult; sessionId: string; account: () => void }> {
+  private async runStructuredTurn(input: StructuredTurnInput): Promise<{ result: RuntimeTurnResult; sessionId: string; account: () => void }> {
     const { project, initiative } = input;
     const tier = this.runtime.tierOf(input.provider);
     let session = this.context.ensureSession({
@@ -1204,98 +1024,8 @@ export class StudioService {
   /** Phase 1: one call producing a Scope Brief that covers all six ideation bases. */
   async draftScope(initiativeId: string): Promise<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }> {
     return this.writingPlan(initiativeId, ({ initiative, project }) =>
-      this.inTurn(initiative, 'agent:pm', 'structured', (turn) => this.runScopeTurn(initiative, project, turn)),
+      this.inTurn(initiative, 'agent:pm', 'structured', (turn) => runScopeTurn(this.pipeline, initiative, project, turn)),
     );
-  }
-
-  private async runScopeTurn(
-    initiative: Initiative,
-    project: Project,
-    turn: Turn,
-  ): Promise<{ initiative: Initiative; brief: ScopeBrief; message: StudioMessage }> {
-    const { provider, model } = this.resolveRole(project.id, 'pm');
-
-    const transcript = this.discoveryMessages(initiative.id)
-      .slice(-MAX_HISTORY_MESSAGES)
-      .map((m) => [`[${m.authorName}]: ${m.text}`, ...(m.attachments ?? []).map(attachmentReference)].join('\n'))
-      .join('\n\n');
-    const userContent = [
-      `# Initiative: ${initiative.title}`,
-      `Intent: ${initiative.intent}`,
-      initiative.verificationOracle ? `Verification so far: ${initiative.verificationOracle}` : '',
-      initiative.scopeBrief ? `## Previous Scope Brief (refine it)\n${renderScopeBrief(initiative.scopeBrief)}` : '',
-      transcript ? `## Discovery transcript\n${transcript}` : '',
-      this.projectGroundTruth(project.id),
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    const { result, sessionId, account } = await this.runStructuredTurn({
-      project,
-      initiative,
-      agentRole: 'studio:scope',
-      turn,
-      provider,
-      model,
-      systemPrompt: SCOPE_BRIEF_PROMPT,
-      userContent,
-      inputLabel: 'Scope input: intent + discovery',
-      obsKind: 'turn',
-      obsMeta: { phase: 'scope', call: 'draft_scope' },
-    });
-
-    const raw = asRecord(extractJsonObject(result.text));
-    const questionIds = new Set<string>();
-    const parsed = ScopeBriefSchema.parse({
-      ...raw,
-      openQuestions: asArray(raw.openQuestions).map((q, i) => {
-        const rec = asRecord(q);
-        return OpenQuestionSchema.parse({ ...rec, id: normalizeId(rec.id, 'q', i, questionIds), decisionId: null });
-      }),
-      createdAt: new Date().toISOString(),
-      model: result.model,
-    });
-
-    return this.applyAnswer(initiative, () => {
-      account();
-      // Questions that are real choices become clickable Inbox decisions (bounded); a redraft supersedes old ones.
-      const dismissed = this.dismissSuperseded(initiative.scopeBrief?.openQuestions.map((q) => q.decisionId) ?? []);
-      let raised = 0;
-      const brief: ScopeBrief = {
-        ...parsed,
-        openQuestions: parsed.openQuestions.map((q) => {
-          if (q.options.length < 2 || raised >= MAX_SCOPE_DECISIONS) return q;
-          raised++;
-          const decisionId = this.raiseDecision({
-            projectId: project.id,
-            initiativeId: initiative.id,
-            title: q.question,
-            body: q.why || `Raised by the Scope Brief for "${initiative.title}".`,
-            options: q.options,
-            requestedBy: 'agent:pm',
-          });
-          return { ...q, decisionId };
-        }),
-      };
-      if (raised + dismissed > 0) this.inboxChanged(project.id);
-
-      this.store.updateInitiative(initiative.id, { scopeBrief: brief, phase: 'scope' });
-      const railUpdate: RailUpdateMeta = {
-        tab: 'scope',
-        label: 'Updated Scope',
-        detail: [`${SCOPE_BASES_COUNT} bases checked`, raised > 0 ? plural(raised, 'decision') : ''].filter(Boolean).join(' · '),
-      };
-      const message = this.appendReply(initiative, {
-        authorId: 'agent:pm',
-        authorName: 'Product Lead',
-        role: 'scope',
-        provider: result.provider,
-        model: result.model,
-        text: chatReplyOf(raw, brief.summary),
-        meta: { phase: 'scope', turnId: turn.turnId, scopeBrief: brief, railUpdate, receipt: buildTurnReceipt(result, sessionId) },
-      });
-      return { brief, message };
-    });
   }
 
   /**
@@ -1308,7 +1038,7 @@ export class StudioService {
     opts: { secondOpinion?: boolean } = {},
   ): Promise<{ initiative: Initiative; draft: ArchitectureDraft; messages: StudioMessage[]; secondOpinion: SecondOpinion | null }> {
     return this.writingPlan(initiativeId, async ({ initiative, project }) => {
-      const drafted = await this.inTurn(initiative, 'agent:architect', 'structured', (turn) => this.runArchitectureTurn(initiative, project, turn));
+      const drafted = await this.inTurn(initiative, 'agent:architect', 'structured', (turn) => runArchitectureTurn(this.pipeline, initiative, project, turn));
       if (opts.secondOpinion !== true) return { ...drafted, messages: [drafted.message], secondOpinion: null };
       const second = await this.secondOpinionNow(drafted.initiative, project);
       return {
@@ -1318,135 +1048,6 @@ export class StudioService {
         secondOpinion: second.secondOpinion,
       };
     });
-  }
-
-  private async runArchitectureTurn(
-    initiative: Initiative,
-    project: Project,
-    turn: Turn,
-  ): Promise<{ initiative: Initiative; draft: ArchitectureDraft; message: StudioMessage }> {
-    const { provider, model } = this.resolveRole(project.id, 'architect');
-
-    // Slim carry-forward: the brief replaces the discovery transcript.
-    const discovery = this.discoveryMessages(initiative.id);
-    const droppedTokens = discovery.reduce((sum, m) => sum + estimateTokens(m.text), 0);
-    const briefText = initiative.scopeBrief ? renderScopeBrief(initiative.scopeBrief) : '';
-    const decided = (initiative.scopeBrief?.openQuestions ?? []).flatMap((q) => {
-      const item = q.decisionId ? this.store.getInboxItem(q.decisionId) : undefined;
-      const choice = item?.chosenOption ? q.options.find((o) => o.id === item.chosenOption) : undefined;
-      return choice ? [`- ${q.question} → ${choice.label}`] : [];
-    });
-    const previous = initiative.architectureDraft;
-    const keepFromPrevious = previous
-      ? [
-          ...previous.simplicityCuts.filter((c) => !c.applied && c.source === 'architect').map((c) => `- Keep in scope (user restored): ${c.text}`),
-          ...previous.proposedTasks.filter((t) => !t.enabled).map((t) => `- Drop (user disabled): ${t.title}`),
-        ]
-      : [];
-    const userContent = [
-      `# Initiative: ${initiative.title}`,
-      `Intent: ${initiative.intent}`,
-      briefText
-        ? `## Locked Scope Brief\n${briefText}`
-        : initiative.deepen
-          ? `## Brief\n${initiative.deepen.rewrittenBrief}`
-          : '',
-      decided.length ? `## Decided\n${decided.join('\n')}` : '',
-      initiative.verificationOracle ? `## Verification so far\n${initiative.verificationOracle}` : '',
-      keepFromPrevious.length ? `## User edits to honor from the previous draft\n${keepFromPrevious.join('\n')}` : '',
-      `UI in scope: ${initiative.hasUi ? 'yes' : 'no'}`,
-      this.projectGroundTruth(project.id),
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-    const note = initiative.scopeBrief
-      ? `Carried forward locked Scope Brief (~${formatTokens(estimateTokens(briefText))} tokens) · dropped ${discovery.length} discovery messages (~${formatTokens(droppedTokens)} tokens)`
-      : `No Scope Brief · carried title + intent only · dropped ${discovery.length} discovery messages (~${formatTokens(droppedTokens)} tokens)`;
-
-    const { result, sessionId, account } = await this.runStructuredTurn({
-      project,
-      initiative,
-      agentRole: 'studio:architecture',
-      turn,
-      provider,
-      model,
-      systemPrompt: ARCHITECTURE_DRAFT_PROMPT,
-      userContent,
-      inputLabel: initiative.scopeBrief ? 'Carried forward: locked Scope Brief' : 'Carried forward: intent',
-      obsKind: 'turn',
-      obsMeta: { phase: 'architecture', call: 'draft_architecture' },
-    });
-
-    const raw = asRecord(extractJsonObject(result.text));
-    const taskIds = new Set<string>();
-    const rawTasks = asArray(raw.proposedTasks).map((t) => asRecord(t));
-    // Map the model's ids to normalized ids first so dependsOn can be rewritten consistently.
-    const idMap = new Map<string, string>();
-    const normalizedTaskIds = rawTasks.map((t, i) => {
-      const id = normalizeId(t.id, 't', i, taskIds);
-      if (typeof t.id === 'string') idMap.set(t.id, id);
-      return id;
-    });
-    const cutIds = new Set<string>();
-    const draft = ArchitectureDraftSchema.parse({
-      ...raw,
-      proposedTasks: rawTasks.map((t, i) => ({
-        ...t,
-        id: normalizedTaskIds[i],
-        track: TaskTrackSchema.safeParse(t.track).success ? t.track : 'feature',
-        verification: typeof t.verification === 'string' ? t.verification : '',
-        dependsOn: asArray(t.dependsOn).map((d) => idMap.get(String(d)) ?? String(d)),
-        enabled: true,
-      })),
-      simplicityCuts: asArray(raw.simplicityCuts).map((c, i) => {
-        const rec = asRecord(c);
-        return { ...rec, id: normalizeId(rec.id, 'cut', i, cutIds), rationale: typeof rec.rationale === 'string' ? rec.rationale : '', applied: true, source: 'architect' };
-      }),
-      secondOpinion: null,
-      createdAt: new Date().toISOString(),
-      model: result.model,
-    });
-    assertProposedTaskOrder(draft.proposedTasks);
-
-    return this.applyAnswer(initiative, () => {
-      account();
-      // A redraft supersedes the previous Second Opinion and its decisions.
-      if (previous?.secondOpinion && this.dismissSuperseded(this.secondOpinionDecisionIds(initiative.id)) > 0) this.inboxChanged(project.id);
-
-      const updated = this.store.updateInitiative(initiative.id, {
-        architectureDraft: draft,
-        verificationOracle: draft.verification,
-        phase: 'architecture',
-      })!;
-      this.syncLivingSpec(project, updated, draft);
-
-      const railUpdate: RailUpdateMeta = {
-        tab: 'spec',
-        label: 'Drafted Architecture',
-        detail: [
-          plural(draft.proposedTasks.length, 'task'),
-          `${plural(draft.simplicityCuts.length, 'cut')} applied`,
-          draft.couplingStatus === 'decoupled' ? 'Decoupled' : 'Coupled',
-        ].join(' · '),
-      };
-      const message = this.appendReply(initiative, {
-        authorId: 'agent:architect',
-        authorName: 'Architect',
-        role: 'architecture',
-        provider: result.provider,
-        model: result.model,
-        text: chatReplyOf(raw, draft.couplingSummary),
-        meta: { phase: 'architecture', turnId: turn.turnId, architectureDraft: draft, railUpdate, receipt: buildTurnReceipt(result, sessionId, note) },
-      });
-      return { draft, message };
-    });
-  }
-
-  private secondOpinionDecisionIds(initiativeId: string): string[] {
-    return this.store
-      .listStudioMessages(initiativeId)
-      .filter((m) => m.role === 'second_opinion')
-      .flatMap((m) => (Array.isArray(m.meta.decisionIds) ? (m.meta.decisionIds as unknown[]).filter((d): d is string => typeof d === 'string') : []));
   }
 
   /**
@@ -1464,144 +1065,7 @@ export class StudioService {
   ): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
     const draft = initiative.architectureDraft;
     assert(draft, 'NO_ARCHITECTURE_DRAFT', 'Draft the Architecture before asking for a Second Opinion');
-    return this.inTurn(initiative, 'agent:second_opinion', 'structured', (turn) => this.runSecondOpinionTurn(initiative, project, draft, turn));
-  }
-
-  private async runSecondOpinionTurn(
-    initiative: Initiative,
-    project: Project,
-    draft: ArchitectureDraft,
-    turn: Turn,
-  ): Promise<{ initiative: Initiative; secondOpinion: SecondOpinion; message: StudioMessage }> {
-    const lead = this.resolveRole(project.id, 'architect');
-    const auditor = this.pickCrossFamilyChallenger(project.id, lead.provider, lead.model);
-
-    const userContent = [
-      `# Initiative: ${initiative.title}`,
-      initiative.scopeBrief ? `## Scope summary\n${initiative.scopeBrief.summary}` : `Intent: ${initiative.intent}`,
-      `## Architecture draft (${draft.couplingStatus}: ${draft.couplingSummary})\n${composeSpecMarkdown(draft)}`,
-      `## Proposed Tasks\n${draft.proposedTasks.map((t) => `- ${t.id}: ${t.title}${t.dependsOn.length ? ` (after ${t.dependsOn.join(', ')})` : ''}${t.enabled ? '' : ' [disabled]'}`).join('\n')}`,
-      draft.simplicityCuts.length ? `## Cuts already listed\n${bullets(draft.simplicityCuts.map((c) => c.text))}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    const { result, sessionId, account } = await this.runStructuredTurn({
-      project,
-      initiative,
-      agentRole: 'studio:second-opinion',
-      turn,
-      provider: auditor.provider,
-      model: auditor.model,
-      systemPrompt: SECOND_OPINION_PROMPT,
-      userContent,
-      inputLabel: 'Architecture draft under audit',
-      obsKind: 'review',
-      obsMeta: { phase: 'architecture', call: 'second_opinion' },
-    });
-
-    // Never let a same-family or simulated audit pass itself off as cross-family.
-    const leadFamily = this.runtime.familyOf(lead.provider, lead.model);
-    const crossFamily = result.family !== leadFamily && result.family !== 'fake';
-    const warnings = crossFamily
-      ? []
-      : [
-          result.family === 'fake'
-            ? 'Ran on the offline simulator, not a real model: NOT a cross-family check.'
-            : `Ran on the Architect's own model family (${result.family}): NOT a cross-family check. Assign a role from another family.`,
-        ];
-    const rawOpinion = asRecord(extractJsonObject(result.text));
-    const out = SecondOpinionOutputSchema.parse(rawOpinion);
-    const secondOpinion = SecondOpinionSchema.parse({
-      provider: result.provider,
-      model: result.model,
-      family: result.family,
-      crossFamily,
-      summary: out.summary,
-      couplingStatus: out.couplingStatus,
-      couplingRisks: out.couplingRisks,
-      hiddenAssumptions: out.hiddenAssumptions,
-      warnings,
-      createdAt: new Date().toISOString(),
-    });
-
-    // Re-running replaces earlier un-applied Second Opinion cuts; anything the user applied stays.
-    const keptCuts = draft.simplicityCuts.filter((c) => c.source === 'architect' || c.applied);
-    const taken = new Set(keptCuts.map((c) => c.id));
-    const known = new Set(keptCuts.map((c) => c.text.trim().toLowerCase()));
-    const newCuts: SimplicityCut[] = out.simplicityCuts
-      .filter((c) => !known.has(c.text.trim().toLowerCase()))
-      .map((c, i) => ({ id: normalizeId(c.id, 'so-cut', i, taken), text: c.text, rationale: c.rationale, applied: false, source: 'second_opinion' }));
-    const nextDraft = ArchitectureDraftSchema.parse({ ...draft, simplicityCuts: [...keptCuts, ...newCuts], secondOpinion });
-
-    return this.applyAnswer(initiative, () => {
-      account();
-      const dismissed = this.dismissSuperseded(this.secondOpinionDecisionIds(initiative.id));
-      const decisionIds: string[] = [];
-      if (secondOpinion.couplingStatus === 'coupled') {
-        decisionIds.push(
-          this.raiseDecision({
-            projectId: project.id,
-            initiativeId: initiative.id,
-            title: `Second Opinion: coupling in "${initiative.title}"`,
-            body: `${secondOpinion.summary}\n\nCoupling risks:\n${bullets(secondOpinion.couplingRisks)}`,
-            options: [
-              { id: 'redraft', label: 'Redraft the Architecture to decouple', consequence: 'One more Architecture call before Build', recommended: true },
-              { id: 'proceed', label: 'Accept the coupling and proceed', consequence: 'Recorded as an explicit exception' },
-            ],
-            requestedBy: 'agent:second_opinion',
-          }),
-        );
-      }
-      for (const d of out.decisions) {
-        if (d.options.length < 2 || decisionIds.length >= MAX_SECOND_OPINION_DECISIONS) continue;
-        decisionIds.push(
-          this.raiseDecision({
-            projectId: project.id,
-            initiativeId: initiative.id,
-            title: d.question,
-            body: `Raised by the Second Opinion on "${initiative.title}".`,
-            options: d.options,
-            requestedBy: 'agent:second_opinion',
-          }),
-        );
-      }
-      if (decisionIds.length + dismissed > 0) this.inboxChanged(project.id);
-
-      this.store.updateInitiative(initiative.id, {
-        architectureDraft: nextDraft,
-        ...(initiative.status === 'framing' ? { status: 'challenged' as const } : {}),
-      });
-      const railUpdate: RailUpdateMeta = {
-        tab: 'spec',
-        label: 'Second Opinion',
-        detail: [
-          plural(secondOpinion.couplingRisks.length, 'risk'),
-          `${plural(newCuts.length, 'suggested cut')}`,
-          decisionIds.length ? plural(decisionIds.length, 'decision') : '',
-        ]
-          .filter(Boolean)
-          .join(' · '),
-      };
-      const message = this.appendReply(initiative, {
-        authorId: 'agent:second_opinion',
-        authorName: 'Second Opinion',
-        role: 'second_opinion',
-        provider: result.provider,
-        model: result.model,
-        // The audit's honesty warnings (same-family / simulated) stay visible in chat; everything else is in the rail.
-        text: [chatReplyOf(rawOpinion, secondOpinion.summary), ...warnings.map((w) => `> ${w}`)].join('\n\n'),
-        meta: {
-          phase: initiative.phase,
-          turnId: turn.turnId,
-          secondOpinion,
-          decisionIds,
-          railUpdate,
-          receipt: buildTurnReceipt(result, sessionId, `Audited the Architecture draft only (~${formatTokens(estimateTokens(userContent))} tokens)`),
-        },
-      });
-      return { secondOpinion, message };
-    });
+    return this.inTurn(initiative, 'agent:second_opinion', 'structured', (turn) => runSecondOpinionTurn(this.pipeline, initiative, project, draft, turn));
   }
 
   /**
