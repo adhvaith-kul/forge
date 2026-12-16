@@ -2,6 +2,8 @@
 
 Forge is an open-source, local-first studio for coordinating AI agents across software planning, design, coding, and review. You describe a feature, approve the plan, start its tasks, and decide what gets merged.
 
+[Run the demo](#try-the-demo) · [Reproduce the results](#reproduce-the-results) · [Evaluation guide](output/study/README.md) · [Architecture](docs/ARCHITECTURE.md)
+
 ## Why we built it
 
 A decision made in planning can get lost by the time a coding agent starts work. Repeating the entire conversation and every test log uses more input tokens. Forge keeps approved requirements available, lets you preview what a fresh agent session will receive, and makes long outputs searchable on demand. Smaller prompts can lower input costs when using a metered API. Supported coding CLIs can also use your existing provider login when your plan includes CLI access.
@@ -10,10 +12,12 @@ Our course project asks whether agents can work with less context and fewer toke
 
 ## Try the demo
 
-Requires **Node.js 22.18+** and **Git**. Dependencies install from public npm.
+Use Git, npm and Node.js 24.3.0 on macOS or Linux. No GPU or model account is required. If you already extracted the project ZIP, start at `npm ci` in the folder containing `package.json`.
 
 ```sh
-npm install
+git clone https://github.com/adhvaith-kul/forge.git
+cd forge
+npm ci
 npm run build:web
 npm run dev:demo
 ```
@@ -64,15 +68,37 @@ Available tools depend on the role. They can search the Blueprint or vault, read
 | **Factory Droid** | Offers configurable conversation compaction and hooks for loading project instructions. [Droid settings](https://docs.factory.com/droid-cli/settings) · [Factory hooks](https://docs.factory.com/harness/hooks) |
 | **Forge** | Connects approved project decisions to a visible handoff. You can pin an exact requirement, preview the next session's brief, and let the agent pull supporting lines from a stored log. |
 
-## What we measured
+## Reproduce the results
 
-On one fixed chat with three source files and a question, full history contained **8,875 estimated input tokens**. Applying Forge's chat budget for an assumed 8,192-token window reduced the input to **2,937 estimated tokens**, about **67% fewer**. The oldest file dropped out. The question and its relevant source file remained.
+The [web client](apps/web), [server and demo fixtures](apps/server/src), and [shared implementation](packages) run from this repository. The [evaluation scripts](output/study) import the same context engine and build orchestrator used by the application. The seeded demo uses deterministic responses. The evaluation replays saved Codex answers.
 
-Separately, **26 of 26 selected tests passed** across prompt budgeting, context handling, and access to saved vault output. The prompt experiment measured input size on one example. Cost per correct change is still an open question. A follow-up would run matched coding tasks with the same model and acceptance tests, then compare pass rates, retries, and total cost per passing change.
+After installing the Node dependencies, use a second terminal in the repository root. Python 3.12 is needed for the analyses. The tokenizer fetches its public vocabulary once. Regrading makes no paid model calls.
 
 ```sh
-node --test test/context.test.ts test/prompt-budget.test.ts test/vault-scope.test.ts
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r output/study/requirements.txt
+npm run test:demo
+npm run eval:replay
 ```
+
+Compare the output with the [saved summary](output/study/summary.txt). The [evaluation guide](output/study/README.md) explains the 109 primary and 147 supplementary sessions, limitations, and optional live runs. See [per-session scores](output/study/orchestration-results.json) and [verification outcomes](output/study/verification.json).
+
+| Experiment | Observed result |
+| --- | --- |
+| History length | At 1,200 prior test lines, the handoff averaged 18,998 tokens per session versus 49,415 with full replay and 18,926 with a project file. All three tasks passed under each method. |
+| Repeated handoffs | Across two ten-step sequences, both methods passed 20/20. Forge used 9.1% fewer reported tokens than rolling memos. |
+| Conflicting requirements | Forge selected the current approval in all 12 histories. All three strategies passed 12/12. |
+| Verification | Four generated checks per contract caught 6/6 seeded defects versus 2/6 for the first case alone. No clean implementation was blocked. |
+
+These small controlled studies measure individual stages. In the separate [complete workflow pilot](output/codex-eval/README.md), both workflows passed all three tasks. The Forge workflow included a walkthrough and review and used more tokens. No pilot task required a handoff.
+
+### Walkthrough and troubleshooting
+
+1. In PulseMetrics, compare a Diffmap excerpt to its highlighted change. In RelayHooks, open the retry blocker and look for the 24-hour limit. The seeded schedule spans 42.5 hours. Preview the next session to see the failed verification carried forward.
+2. To try your own project, stop demo mode with Ctrl+C and use `npm start`. Set up a model in Settings, select a repository and ask “Reject whitespace-only task titles while preserving valid titles exactly.” Review the plan before starting the task. Live use can consume provider quota.
+3. If port 4317 is busy, run `AL_PORT=4318 npm run dev:demo` and open port 4318. For a fresh demo without deleting prior work, run `AL_DATA_DIR="$(mktemp -d)" npm run dev:demo`. The startup banner uses the original name Assembly Line.
+4. If the browser cannot load the client, run `npm run build:web` from the project root and restart. If evaluation cannot import tiktoken, activate the virtual environment in the same shell. Check `node -v` if Node rejects TypeScript or permission flags.
 
 ## Architecture and development
 

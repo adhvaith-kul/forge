@@ -1,0 +1,14 @@
+{
+  "id": "1-1-forge",
+  "ms": 10093,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nReturn indices of stale file reads from chronological x, each [path,pinned,alreadyPruned].\nfunction prune(x){return []}\nReturn successive retry delays in whole seconds for x=[initial,deadline,maxCount,cap].\nfunction retry(x){return [x[0]]}\nProject context:\n# Compiled Handoff Brief (Epoch 1 → 2)\n\nProject: **Studio** · Role: **worker:pair** · Repo: `/tmp/studio`\n\n## Pinned Working Context (1)\n### Decision\nApproved requirements:\nprune: Ignore already pruned reads. A later live read of the same case-sensitive path supersedes any earlier unpinned read. Pins still supersede. Null paths never qualify. Return ascending indices.\nretry: Delay doubles each time and is capped even on first retry. Include a retry exactly at the cumulative deadline. Stop before exceeding it. Any nonpositive argument means no retries.\n\n## Working Context (epoch 2)\n### Decision (pinned)\nApproved requirements:\nprune: Ignore already pruned reads. A later live read of the same case-sensitive path supersedes any earlier unpinned read. Pins still supersede. Null paths never qualify. Return ascending indices.\nretry: Delay doubles each time and is capped even on first retry. Include a retry exactly at the cumulative deadline. Stop before exceeding it. Any nonpositive argument means no retries.",
+  "answer": "{\n  \"prune\": \"const seen = new Set();\\nconst stale = [];\\nfor (let i = x.length - 1; i >= 0; i--) {\\n  const [path, pinned, alreadyPruned] = x[i];\\n  if (alreadyPruned || path === null) continue;\\n  if (!pinned && seen.has(path)) stale.push(i);\\n  seen.add(path);\\n}\\nreturn stale.reverse();\",\n  \"retry\": \"const [initial, deadline, maxCount, cap] = x;\\nif (!(initial > 0 && deadline > 0 && maxCount > 0 && cap > 0)) return [];\\nconst delays = [];\\nlet remaining = deadline;\\nlet delay = Math.min(initial, cap);\\nfor (let count = 0; count < Math.floor(maxCount); count++) {\\n  const seconds = Math.floor(delay);\\n  if (seconds > remaining) break;\\n  delays.push(seconds);\\n  remaining -= seconds;\\n  delay = Math.min(delay * 2, cap);\\n}\\nreturn delays;\"\n}",
+  "usage": {
+    "input_tokens": 18956,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 320,
+    "reasoning_output_tokens": 76
+  },
+  "tools": []
+}

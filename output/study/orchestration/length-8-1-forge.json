@@ -1,0 +1,14 @@
+{
+  "id": "length-8-1-forge",
+  "ms": 4877,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nReturn visible handle strings from x=[project,sideChat,entries]. Entries are [handle,project,sideChat].\nfunction vault(x){return x[2].map(e=>e[0])}\nContext:\n# Compiled Handoff Brief (Epoch 1 → 2)\n\nProject: **Studio** · Role: **worker:repair** · Repo: `/tmp/studio`\n\n## Pinned Working Context (1)\n### Decision\nApproved requirements:\nvault: Project must match exactly. Include project-wide (null sideChat) and matching private chat only. Deduplicate after filtering. Return last 3 distinct handles in order of last visible occurrence.\n\n## Working Context (epoch 2)\n### Decision (pinned)\nApproved requirements:\nvault: Project must match exactly. Include project-wide (null sideChat) and matching private chat only. Deduplicate after filtering. Return last 3 distinct handles in order of last visible occurrence.",
+  "answer": "{\"body\":\"const [project, sideChat, entries] = x;\\nconst handles = new Set();\\nfor (const [handle, entryProject, entrySideChat] of entries) {\\n  if (entryProject === project && (entrySideChat === null || entrySideChat === sideChat)) {\\n    handles.delete(handle);\\n    handles.add(handle);\\n  }\\n}\\nreturn Array.from(handles).slice(-3);\"}",
+  "usage": {
+    "input_tokens": 18853,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 97,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

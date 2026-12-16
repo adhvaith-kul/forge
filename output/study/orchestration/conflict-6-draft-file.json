@@ -1,0 +1,14 @@
+{
+  "id": "conflict-6-draft-file",
+  "ms": 7202,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nMerge x, a list of inclusive integer line intervals, into sorted intervals.\nfunction ranges(x){return x}\nContext:\nCURRENT APPROVED:\nranges: Normalize reversed endpoints, clamp starts to line 1, discard fully negative or zero ranges. Merge overlapping AND adjacent intervals. Preserve gaps.\nNEW UNAPPROVED DRAFT:\nranges: Keep adjacent intervals separate and discard reversed intervals.",
+  "answer": "{\"body\":\"const intervals = [];\\nfor (const [a, b] of x) {\\n  const end = Math.max(a, b);\\n  if (end < 1) continue;\\n  intervals.push([Math.max(1, Math.min(a, b)), end]);\\n}\\nintervals.sort((a, b) => a[0] - b[0]);\\n\\nconst merged = [];\\nfor (const [start, end] of intervals) {\\n  const last = merged[merged.length - 1];\\n  if (last && start - last[1] <= 1) {\\n    last[1] = Math.max(last[1], end);\\n  } else {\\n    merged.push([start, end]);\\n  }\\n}\\nreturn merged;\"}",
+  "usage": {
+    "input_tokens": 18829,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 179,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

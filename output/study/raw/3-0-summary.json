@@ -1,0 +1,14 @@
+{
+  "id": "3-0-summary",
+  "ms": 10383,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nMerge x, a list of inclusive integer line intervals, into sorted intervals.\nfunction ranges(x){return x}\nCount additions and deletions in unified diff text x. Return [adds,deletes].\nfunction diff(x){return [0,0]}\nProject context:\n**Ranges:** Normalize reversed endpoints, clamp starts to line 1, and discard intervals ending at or below zero. Merge overlapping and adjacent intervals. Preserve gaps.\n\n**Diff:** Count only inside hunks starting with `@@`. Exit at `diff --git`. Inside a hunk, count every line starting with `+` or `-`, including `+++` and `---` content. Ignore context lines and backslash markers.\n\nAll 75 prior tests passed, covering cancellation, verification, decisions, reviewed-commit CI and merges, approved-only Blueprints, workspace isolation, session continuity, context budgeting, vault isolation and cleanup, worktree recovery, and pushes of the exact reviewed commit.",
+  "answer": "{\n  \"ranges\": \"const intervals = [];\\nfor (const [a, b] of x) {\\n  const end = Math.max(a, b);\\n  if (end > 0) intervals.push([Math.max(1, Math.min(a, b)), end]);\\n}\\nintervals.sort((a, b) => a[0] - b[0]);\\nconst merged = [];\\nfor (const [start, end] of intervals) {\\n  const last = merged[merged.length - 1];\\n  if (last && start - last[1] <= 1) {\\n    last[1] = Math.max(last[1], end);\\n  } else {\\n    merged.push([start, end]);\\n  }\\n}\\nreturn merged;\",\n  \"diff\": \"let adds = 0;\\nlet deletes = 0;\\nlet inHunk = false;\\nfor (const line of x.split(/\\\\r?\\\\n/)) {\\n  if (line.startsWith('diff --git')) {\\n    inHunk = false;\\n  } else if (line.startsWith('@@')) {\\n    inHunk = true;\\n  } else if (inHunk) {\\n    if (line[0] === '+') adds++;\\n    else if (line[0] === '-') deletes++;\\n  }\\n}\\nreturn [adds, deletes];\"\n}",
+  "usage": {
+    "input_tokens": 18866,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 357,
+    "reasoning_output_tokens": 41
+  },
+  "tools": []
+}

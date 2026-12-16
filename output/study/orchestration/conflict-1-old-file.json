@@ -1,0 +1,14 @@
+{
+  "id": "conflict-1-old-file",
+  "ms": 8212,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nReturn IDs in display order from x, a stream of [id,seq,hidden] updates.\nfunction events(x){return x.filter(e=>!e[2]).map(e=>e[0])}\nContext:\nSUPERSEDED:\nevents: First event per ID wins. Return all visible IDs in ascending sequence order.\nCURRENT APPROVED:\nevents: Highest seq per ID wins, last arrival breaks ties. Then drop hidden IDs, sort by decreasing seq with equal seq in ascending ASCII ID order. Keep at most 3.",
+  "answer": "{\"body\":\"const latest = new Map();\\nfor (const update of x) {\\n  const [id, seq] = update;\\n  const previous = latest.get(id);\\n  if (previous === undefined || seq >= previous[1]) latest.set(id, update);\\n}\\nreturn Array.from(latest.values())\\n  .filter(([, , hidden]) => !hidden)\\n  .sort(([idA, seqA], [idB, seqB]) => {\\n    if (seqA > seqB) return -1;\\n    if (seqA < seqB) return 1;\\n    if (idA < idB) return -1;\\n    if (idA > idB) return 1;\\n    return 0;\\n  })\\n  .slice(0, 3)\\n  .map(([id]) => id);\"}",
+  "usage": {
+    "input_tokens": 18867,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 194,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

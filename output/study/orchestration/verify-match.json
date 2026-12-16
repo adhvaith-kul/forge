@@ -1,0 +1,14 @@
+{
+  "id": "verify-match",
+  "ms": 5770,
+  "prompt": "Design a small black-box acceptance suite for match(a,b). Inputs: two ASCII strings. Contract: Case insensitive exact match for ASCII names. No tools. No code. Return only JSON {\"cases\":[{\"args\":[...],\"expected\":value,\"unchanged\":false}]} with exactly four cases. args is an array of arguments. Set unchanged true only when the contract requires input preservation.",
+  "answer": "{\n  \"cases\": [\n    {\"args\": [\"Alice\", \"Alice\"], \"expected\": true, \"unchanged\": false},\n    {\"args\": [\"aLiCe\", \"AlIcE\"], \"expected\": true, \"unchanged\": false},\n    {\"args\": [\"Alice\", \"Alicia\"], \"expected\": false, \"unchanged\": false},\n    {\"args\": [\"Alice\", \"Alice \"], \"expected\": false, \"unchanged\": false}\n  ]\n}",
+  "usage": {
+    "input_tokens": 18693,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 104,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

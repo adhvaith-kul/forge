@@ -1,0 +1,24 @@
+diff --git a/src/catalog.mjs b/src/catalog.mjs
+index f4c41f0..68e05d9 100644
+--- a/src/catalog.mjs
++++ b/src/catalog.mjs
+@@ -1,2 +1,7 @@
+ const items = [{id:1,category:'Books'}, {id:2,category:'Games'}, {id:3,category:'books'}];
+-export function listItems() { return items.slice(); }
++export function listItems(category) {
++  if (category === undefined) return items.slice();
++
++  const normalizedCategory = category.toLowerCase();
++  return items.filter((item) => item.category.toLowerCase() === normalizedCategory);
++}
+diff --git a/src/handler.mjs b/src/handler.mjs
+index 58a9b9f..d5a3b10 100644
+--- a/src/handler.mjs
++++ b/src/handler.mjs
+@@ -1,2 +1,5 @@
+ import { listItems } from './catalog.mjs';
+-export function handleCatalog(url) { return {status:200, items:listItems()}; }
++export function handleCatalog(url) {
++  const category = new URL(url, 'http://localhost').searchParams.get('category');
++  return {status:200, items:listItems(category ?? undefined)};
++}

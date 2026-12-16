@@ -1,0 +1,14 @@
+{
+  "id": "review-1-plain",
+  "ms": 4676,
+  "prompt": "Review this change against the specified intent. Report concrete defects, and approve correct code. Return JSON with verdict approve or request_changes and summary explaining why.\nNo tools. No other requirements. Only judge correctness for valid inputs.\nTask: Return a new ascending array of numbers without changing the original.\ndiff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function sort(xs){return xs.slice().sort((a,b)=>a-b)}",
+  "answer": "{\n  \"verdict\": \"approve\",\n  \"summary\": \"The function copies the input array and sorts the copy in ascending numeric order, leaving the original unchanged.\"\n}",
+  "usage": {
+    "input_tokens": 18719,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 59,
+    "reasoning_output_tokens": 18
+  },
+  "tools": []
+}

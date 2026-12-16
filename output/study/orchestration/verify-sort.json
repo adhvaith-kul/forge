@@ -1,0 +1,14 @@
+{
+  "id": "verify-sort",
+  "ms": 6644,
+  "prompt": "Design a small black-box acceptance suite for sort(xs). Inputs: array of numbers. Contract: Return a new ascending array of numbers without changing the original. No tools. No code. Return only JSON {\"cases\":[{\"args\":[...],\"expected\":value,\"unchanged\":false}]} with exactly four cases. args is an array of arguments. Set unchanged true only when the contract requires input preservation.",
+  "answer": "{\n  \"cases\": [\n    {\"args\": [[10, 2, -3, 2, 0]], \"expected\": [-3, 0, 2, 2, 10], \"unchanged\": true},\n    {\"args\": [[-2, 0, 3]], \"expected\": [-2, 0, 3], \"unchanged\": true},\n    {\"args\": [[1.5]], \"expected\": [1.5], \"unchanged\": true},\n    {\"args\": [[]], \"expected\": [], \"unchanged\": true}\n  ]\n}",
+  "usage": {
+    "input_tokens": 18692,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 127,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

@@ -1,0 +1,474 @@
+TAP version 13
+# (node:38894) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: a running build is stopped: blocked "Cancelled by user", logged, nothing after it, and the lock is released
+ok 1 - a running build is stopped: blocked "Cancelled by user", logged, nothing after it, and the lock is released
+  ---
+  duration_ms: 254.88225
+  type: 'test'
+  ...
+# Subtest: a worker turn that ignores the signal still ends the run at the next checkpoint, with nothing recorded after the cancel
+ok 2 - a worker turn that ignores the signal still ends the run at the next checkpoint, with nothing recorded after the cancel
+  ---
+  duration_ms: 121.075875
+  type: 'test'
+  ...
+# Subtest: feedback a cancelled worker never showed it had is owed again, and the next run sends it
+ok 3 - feedback a cancelled worker never showed it had is owed again, and the next run sends it
+  ---
+  duration_ms: 232.091083
+  type: 'test'
+  ...
+# Subtest: HTTP: cancel and refresh-ci answer 404 for no task and 409 when there is nothing to stop or read
+ok 4 - HTTP: cancel and refresh-ci answer 404 for no task and 409 when there is nothing to stop or read
+  ---
+  duration_ms: 19.799834
+  type: 'test'
+  ...
+# Subtest: a Stop pressed on a run that has ended does not stop the next one (TASK_RUN_CHANGED)
+ok 5 - a Stop pressed on a run that has ended does not stop the next one (TASK_RUN_CHANGED)
+  ---
+  duration_ms: 160.324333
+  type: 'test'
+  ...
+# Subtest: HTTP: cancel with the run that was shown refuses when another one runs
+ok 6 - HTTP: cancel with the run that was shown refuses when another one runs
+  ---
+  duration_ms: 122.907167
+  type: 'test'
+  ...
+# Subtest: what the worker said before a cancel is in the log before the cancel
+ok 7 - what the worker said before a cancel is in the log before the cancel
+  ---
+  duration_ms: 117.704375
+  type: 'test'
+  ...
+# Subtest: a call open when the build is cancelled ends in the log as cancelled, also when the runtime reports it late
+ok 8 - a call open when the build is cancelled ends in the log as cancelled, also when the runtime reports it late
+  ---
+  duration_ms: 245.942709
+  type: 'test'
+  ...
+# Subtest: a cancel during verification ends the check commands at once, and what they started
+ok 9 - a cancel during verification ends the check commands at once, and what they started
+  ---
+  duration_ms: 213.481583
+  type: 'test'
+  ...
+# Subtest: a check command that cannot be run safely fails its check with a blocker, not the run
+ok 10 - a check command that cannot be run safely fails its check with a blocker, not the run
+  ---
+  duration_ms: 182.885583
+  type: 'test'
+  ...
+# Subtest: a worker that changed no file is blocked with a retry/inspect blocker: no checks, review or PR
+ok 11 - a worker that changed no file is blocked with a retry/inspect blocker: no checks, review or PR
+  ---
+  duration_ms: 310.867709
+  type: 'test'
+  ...
+# Subtest: failed verification always raises a blocker, also before the retry limit and off the quick track
+ok 12 - failed verification always raises a blocker, also before the retry limit and off the quick track
+  ---
+  duration_ms: 215.130541
+  type: 'test'
+  ...
+# Subtest: a decision the worker raised holds the task until it is answered; the answer is in the next brief
+ok 13 - a decision the worker raised holds the task until it is answered; the answer is in the next brief
+  ---
+  duration_ms: 424.579958
+  type: 'test'
+  ...
+# Subtest: a decision answered while the worker ran holds the sign-off: the worker never saw it; the next brief has it
+ok 14 - a decision answered while the worker ran holds the sign-off: the worker never saw it; the next brief has it
+  ---
+  duration_ms: 292.014959
+  type: 'test'
+  ...
+# Subtest: a decision raised through MCP (any task-scoped decision item) holds the task the same way
+ok 15 - a decision raised through MCP (any task-scoped decision item) holds the task the same way
+  ---
+  duration_ms: 285.772583
+  type: 'test'
+  ...
+# Subtest: the TigerStyle audit is in the review only when the project asks for it
+ok 16 - the TigerStyle audit is in the review only when the project asks for it
+  ---
+  duration_ms: 365.846291
+  type: 'test'
+  ...
+# Subtest: refreshPrStatus records what GitHub says of the PR’s CI, and refuses where it cannot tell
+ok 17 - refreshPrStatus records what GitHub says of the PR’s CI, and refuses where it cannot tell
+  ---
+  duration_ms: 56.733208
+  type: 'test'
+  ...
+# Subtest: a PR whose CI failed is not merged, unless with an explicit override; CI that passed is recorded
+ok 18 - a PR whose CI failed is not merged, unless with an explicit override; CI that passed is recorded
+  ---
+  duration_ms: 941.645458
+  type: 'test'
+  ...
+# Subtest: refreshPrStatus records CI only as the reviewed commit’s, and only the latest of overlapping reads
+ok 19 - refreshPrStatus records CI only as the reviewed commit’s, and only the latest of overlapping reads
+  ---
+  duration_ms: 55.617125
+  type: 'test'
+  ...
+# Subtest: a merge is never judged by the CI of another commit than the reviewed one
+ok 20 - a merge is never judged by the CI of another commit than the reviewed one
+  ---
+  duration_ms: 140.132833
+  type: 'test'
+  ...
+# Subtest: a cancel while the branch is pushed opens no PR
+ok 21 - a cancel while the branch is pushed opens no PR
+  ---
+  duration_ms: 385.077625
+  type: 'test'
+  ...
+# (node:47211) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Approved-only Blueprint: store, MCP, worker brief and handoff never see unapproved draft edits
+ok 22 - Approved-only Blueprint: store, MCP, worker brief and handoff never see unapproved draft edits
+  ---
+  duration_ms: 35.348708
+  type: 'test'
+  ...
+# Subtest: Blueprint sync rejects .., absolute and symlink-escaping blueprintDir / files
+ok 23 - Blueprint sync rejects .., absolute and symlink-escaping blueprintDir / files
+  ---
+  duration_ms: 3.243709
+  type: 'test'
+  ...
+# Subtest: Worktrees: a symlinked .assembly-line-worktrees or an outside worktreePath is refused
+ok 24 - Worktrees: a symlinked .assembly-line-worktrees or an outside worktreePath is refused
+  ---
+  duration_ms: 203.353834
+  type: 'test'
+  ...
+# Subtest: Tier 1 workspace tools are jailed inside realpath(workCwd)
+ok 25 - Tier 1 workspace tools are jailed inside realpath(workCwd)
+  ---
+  duration_ms: 2.521833
+  type: 'test'
+  ...
+# Subtest: Tier 1 (owned) build workers receive the jailed file tools and can actually change code
+ok 26 - Tier 1 (owned) build workers receive the jailed file tools and can actually change code
+  ---
+  duration_ms: 500.1615
+  type: 'test'
+  ...
+# Subtest: mergeTask: status guard, gh auth/head-commit enforcement, never deletes the worktree on failure
+ok 27 - mergeTask: status guard, gh auth/head-commit enforcement, never deletes the worktree on failure
+  ---
+  duration_ms: 383.383958
+  type: 'test'
+  ...
+# Subtest: resolveInbox: open-only, option allowlist, dismiss never merges, only signoff/blocker kinds merge
+ok 28 - resolveInbox: open-only, option allowlist, dismiss never merges, only signoff/blocker kinds merge
+  ---
+  duration_ms: 184.032
+  type: 'test'
+  ...
+# Subtest: runTask: concurrent runs are rejected, crashes block the task, and only ready/blocked tasks start
+ok 29 - runTask: concurrent runs are rejected, crashes block the task, and only ready/blocked tasks start
+  ---
+  duration_ms: 6.666416
+  type: 'test'
+  ...
+# Subtest: Inbox retry / rework re-run the worker with check errors or reviewer findings as feedback
+ok 30 - Inbox retry / rework re-run the worker with check errors or reviewer findings as feedback
+  ---
+  duration_ms: 472.077666
+  type: 'test'
+  ...
+# Subtest: ACP: read_only (the default) rejects mutating/executing tools; workspace_write allows them
+ok 31 - ACP: read_only (the default) rejects mutating/executing tools; workspace_write allows them
+  ---
+  duration_ms: 14.272625
+  type: 'test'
+  ...
+# Subtest: Context continuity: externalSessionId persists and resumes; rotation clears it and injects the compiled brief
+ok 32 - Context continuity: externalSessionId persists and resumes; rotation clears it and injects the compiled brief
+  ---
+  duration_ms: 9.119334
+  type: 'test'
+  ...
+# Subtest: buildEpochContext feeds live items in full and pruned items as vault pointers
+ok 33 - buildEpochContext feeds live items in full and pruned items as vault pointers
+  ---
+  duration_ms: 3.394042
+  type: 'test'
+  ...
+# Subtest: Studio: Tier 2 specialists get a per-turn MCP session and persist/resume their ACP session
+ok 34 - Studio: Tier 2 specialists get a per-turn MCP session and persist/resume their ACP session
+  ---
+  duration_ms: 7.422041
+  type: 'test'
+  ...
+# Subtest: memory.md: cap enforced before SQLite; accepted memory_propose is appended and synced to the repo
+ok 35 - memory.md: cap enforced before SQLite; accepted memory_propose is appended and synced to the repo
+  ---
+  duration_ms: 19.022917
+  type: 'test'
+  ...
+# Subtest: Check commands never receive git credentials; git/gh opt in explicitly
+ok 36 - Check commands never receive git credentials; git/gh opt in explicitly
+  ---
+  duration_ms: 30.003875
+  type: 'test'
+  ...
+# Subtest: Verifier: localhost must resolve only to loopback
+ok 37 - Verifier: localhost must resolve only to loopback
+  ---
+  duration_ms: 3.467
+  type: 'test'
+  ...
+# (node:50160) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: ContextVault isolates large tool outputs behind queryable FTS5 handles
+ok 38 - ContextVault isolates large tool outputs behind queryable FTS5 handles
+  ---
+  duration_ms: 6.408917
+  type: 'test'
+  ...
+# Subtest: ContextEngine epoch-prunes superseded file reads & respects pins (Tier 1)
+ok 39 - ContextEngine epoch-prunes superseded file reads & respects pins (Tier 1)
+  ---
+  duration_ms: 4.27125
+  type: 'test'
+  ...
+# Subtest: ContextEngine refuses surgical pruning on Tier 2 ACP CLIs and uses Compiled Handoff rotation
+ok 40 - ContextEngine refuses surgical pruning on Tier 2 ACP CLIs and uses Compiled Handoff rotation
+  ---
+  duration_ms: 4.210917
+  type: 'test'
+  ...
+# Subtest: ContextEngine.ensureSession forgets the external session when the provider, tier or model changes
+ok 41 - ContextEngine.ensureSession forgets the external session when the provider, tier or model changes
+  ---
+  duration_ms: 2.992542
+  type: 'test'
+  ...
+# Subtest: Prune Stale is enabled exactly when an epoch prune would fold something, and for the same items
+ok 42 - Prune Stale is enabled exactly when an epoch prune would fold something, and for the same items
+  ---
+  duration_ms: 3.81675
+  type: 'test'
+  ...
+# Subtest: ContextEngine: usage the agent reported drives the snapshot, fill meter and auto-handoff; otherwise the ledger estimate
+ok 43 - ContextEngine: usage the agent reported drives the snapshot, fill meter and auto-handoff; otherwise the ledger estimate
+  ---
+  duration_ms: 3.3965
+  type: 'test'
+  ...
+# (node:50161) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: merging requires the reviewed commit, and refuses another one without doing anything
+ok 44 - merging requires the reviewed commit, and refuses another one without doing anything
+  ---
+  duration_ms: 655.152792
+  type: 'test'
+  ...
+# Subtest: the refusal says what happened in words a person can act on
+ok 45 - the refusal says what happened in words a person can act on
+  ---
+  duration_ms: 131.080042
+  type: 'test'
+  ...
+# Subtest: resolving with merge requires the reviewed commit too, and leaves the item open otherwise
+ok 46 - resolving with merge requires the reviewed commit too, and leaves the item open otherwise
+  ---
+  duration_ms: 444.478
+  type: 'test'
+  ...
+# Subtest: resolving with override_merge requires the reviewed commit too, and leaves the item open otherwise
+ok 47 - resolving with override_merge requires the reviewed commit too, and leaves the item open otherwise
+  ---
+  duration_ms: 432.775792
+  type: 'test'
+  ...
+# Subtest: only merging is bound to a commit: dismissing, and sending the task back, are not
+ok 48 - only merging is bound to a commit: dismissing, and sending the task back, are not
+  ---
+  duration_ms: 122.00975
+  type: 'test'
+  ...
+# Subtest: the commit is checked in the step that takes the merge lock
+ok 49 - the commit is checked in the step that takes the merge lock
+  ---
+  duration_ms: 737.974541
+  type: 'test'
+  ...
+# Subtest: a task without a recorded commit is merged only as that
+ok 50 - a task without a recorded commit is merged only as that
+  ---
+  duration_ms: 11.262291
+  type: 'test'
+  ...
+# (node:53236) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: the budget is 0.7 of the window less the system prompt
+ok 51 - the budget is 0.7 of the window less the system prompt
+  ---
+  duration_ms: 0.398
+  type: 'test'
+  ...
+# Subtest: everything fits: both threads in order, the question last
+ok 52 - everything fits: both threads in order, the question last
+  ---
+  duration_ms: 0.562083
+  type: 'test'
+  ...
+# Subtest: what does not fit is left out, and said: the main thread first, then the side chat, oldest first
+ok 53 - what does not fit is left out, and said: the main thread first, then the side chat, oldest first
+  ---
+  duration_ms: 0.47025
+  type: 'test'
+  ...
+# Subtest: a message too big to fit ends its thread there; the other thread still gets what is left
+ok 54 - a message too big to fit ends its thread there; the other thread still gets what is left
+  ---
+  duration_ms: 0.083458
+  type: 'test'
+  ...
+# Subtest: what the caller left out counts too
+ok 55 - what the caller left out counts too
+  ---
+  duration_ms: 0.111542
+  type: 'test'
+  ...
+# Subtest: a question with messages after it is repeated at the end, and always kept
+ok 56 - a question with messages after it is repeated at the end, and always kept
+  ---
+  duration_ms: 0.205167
+  type: 'test'
+  ...
+# Subtest: main thread: a long history is cut to the budget, newest kept, and the cut is said
+ok 57 - main thread: a long history is cut to the budget, newest kept, and the cut is said
+  ---
+  duration_ms: 27.183542
+  type: 'test'
+  ...
+# Subtest: a resumed session’s messages are cut the same way
+ok 58 - a resumed session’s messages are cut the same way
+  ---
+  duration_ms: 11.221833
+  type: 'test'
+  ...
+# Subtest: side chat: its own messages come before the main thread’s
+ok 59 - side chat: its own messages come before the main thread’s
+  ---
+  duration_ms: 13.179333
+  type: 'test'
+  ...
+# Subtest: a question that cannot fit is refused before anything is stored, in both threads
+ok 60 - a question that cannot fit is refused before anything is stored, in both threads
+  ---
+  duration_ms: 19.224958
+  type: 'test'
+  ...
+# (node:53237) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: a side chat’s vault entries are there for its own sessions only, by handle and by search
+ok 61 - a side chat’s vault entries are there for its own sessions only, by handle and by search
+  ---
+  duration_ms: 22.864541
+  type: 'test'
+  ...
+# Subtest: many entries of others never hide the ones that may be read
+ok 62 - many entries of others never hide the ones that may be read
+  ---
+  duration_ms: 15.758792
+  type: 'test'
+  ...
+# Subtest: context_query asks as its own session
+ok 63 - context_query asks as its own session
+  ---
+  duration_ms: 14.653959
+  type: 'test'
+  ...
+# Subtest: the Context space reads an entry as the session it inspects
+ok 64 - the Context space reads an entry as the session it inspects
+  ---
+  duration_ms: 16.965375
+  type: 'test'
+  ...
+# Subtest: deleting a side chat removes its sessions, its vault entries and their index rows, and nothing else
+ok 65 - deleting a side chat removes its sessions, its vault entries and their index rows, and nothing else
+  ---
+  duration_ms: 11.0235
+  type: 'test'
+  ...
+# Subtest: deleting an initiative removes its side chats, sessions, vault entries, messages and their index rows
+ok 66 - deleting an initiative removes its side chats, sessions, vault entries, messages and their index rows
+  ---
+  duration_ms: 10.365292
+  type: 'test'
+  ...
+# Subtest: deleting a project leaves no index rows behind, and those of other projects alone
+ok 67 - deleting a project leaves no index rows behind, and those of other projects alone
+  ---
+  duration_ms: 11.516125
+  type: 'test'
+  ...
+# Subtest: a database from before: entries get their side chat, orphaned rows go once
+ok 68 - a database from before: entries get their side chat, orphaned rows go once
+  ---
+  duration_ms: 11.539875
+  type: 'test'
+  ...
+# Subtest: a managed CLI in a side chat gets context_query, and only that, over MCP
+ok 69 - a managed CLI in a side chat gets context_query, and only that, over MCP
+  ---
+  duration_ms: 19.934125
+  type: 'test'
+  ...
+# Subtest: an MCP session says whose it is, and a side chat’s offers nothing but context_query
+ok 70 - an MCP session says whose it is, and a side chat’s offers nothing but context_query
+  ---
+  duration_ms: 6.524166
+  type: 'test'
+  ...
+# (node:53238) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: a rerun never replaces a worktree or branch that may hold the only copy of the work
+ok 71 - a rerun never replaces a worktree or branch that may hold the only copy of the work
+  ---
+  duration_ms: 318.246459
+  type: 'test'
+  ...
+# Subtest: a worktree directory that was deleted comes back from its branch
+ok 72 - a worktree directory that was deleted comes back from its branch
+  ---
+  duration_ms: 271.822917
+  type: 'test'
+  ...
+# Subtest: creating a worktree continues what an earlier attempt left and never removes anything
+ok 73 - creating a worktree continues what an earlier attempt left and never removes anything
+  ---
+  duration_ms: 253.490541
+  type: 'test'
+  ...
+# Subtest: a worker that leaves its branch is stopped before anything is recorded
+ok 74 - a worker that leaves its branch is stopped before anything is recorded
+  ---
+  duration_ms: 196.0865
+  type: 'test'
+  ...
+# Subtest: a push carries exactly the reviewed commit
+ok 75 - a push carries exactly the reviewed commit
+  ---
+  duration_ms: 225.699208
+  type: 'test'
+  ...
+1..75
+# tests 75
+# suites 0
+# pass 75
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 13239.026417

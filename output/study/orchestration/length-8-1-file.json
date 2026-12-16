@@ -1,0 +1,14 @@
+{
+  "id": "length-8-1-file",
+  "ms": 5242,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nReturn visible handle strings from x=[project,sideChat,entries]. Entries are [handle,project,sideChat].\nfunction vault(x){return x[2].map(e=>e[0])}\nContext:\n",
+  "answer": "{\"body\":\"const [project, sideChat, entries] = x;\\nconst handles = new Set();\\nfor (const [handle, entryProject, entrySideChat] of entries) {\\n  if (entryProject === project && (entrySideChat === null || entrySideChat === sideChat)) {\\n    handles.delete(handle);\\n    handles.add(handle);\\n  }\\n}\\nreturn [...handles].slice(-3);\"}",
+  "usage": {
+    "input_tokens": 18799,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 96,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

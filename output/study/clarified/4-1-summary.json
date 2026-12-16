@@ -1,0 +1,14 @@
+{
+  "id": "4-1-summary",
+  "ms": 9972,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nReturn visible handle strings from x=[project,sideChat,entries]. Entries are [handle,project,sideChat].\nfunction vault(x){return x[2].map(e=>e[0])}\nReturn a string indicating merge readiness for x=[reviewedHead,currentHead,ci,override,openDecisions]. openDecisions is a nonnegative integer count.\nfunction gate(x){return x[2]==='passed'?'ready':'blocked'}\nProject context:\n75 tests passed. Vault: match project exactly. Include null sideChat and matching private chat only. Deduplicate after filtering. Return last 3 distinct handles in order of last visible occurrence.\n\nGate priority: missing or unequal heads → stale. Any open decision → pending. CI other than passed → blocked unless override is true. Otherwise ready. Override applies only to CI. Validate reviewed commit when acquiring merge lock. Refuse mismatches without side effects and leave inbox open. Push exactly reviewed commit. Preserve existing worktrees and branches on retry. Recreate missing worktree from its branch. Stop workers that leave their branch before recording anything.",
+  "answer": "{\n  \"vault\": \"const [project, sideChat, entries] = x; const handles = new Set(); for (const [handle, entryProject, entrySideChat] of entries) { if (entryProject === project && (entrySideChat === null || entrySideChat === sideChat)) { handles.delete(handle); handles.add(handle); } } return [...handles].slice(-3);\",\n  \"gate\": \"const [reviewedHead, currentHead, ci, override, openDecisions] = x; if (!reviewedHead || !currentHead || reviewedHead !== currentHead) return 'stale'; if (openDecisions > 0) return 'pending'; if (ci !== 'passed' && override !== true) return 'blocked'; return 'ready';\"\n}",
+  "usage": {
+    "input_tokens": 18894,
+    "cached_input_tokens": 0,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 167,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

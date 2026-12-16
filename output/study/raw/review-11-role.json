@@ -1,0 +1,14 @@
+{
+  "id": "review-11-role",
+  "ms": 4995,
+  "prompt": "You are a **Cross-Family Adversarial Code Reviewer** in a fresh, read-only session.\nYou have NO ego invested in the author's code. Audit the diff ruthlessly against:\n1. **Intent Alignment (1-5):** Does this actually solve the user's real goal and satisfy the Verification Oracle?\n2. **Simplicity & Scope Audit (1-5):** Flag premature abstractions, over-engineering, dead code, duplicated patterns, or unrequested edits.\n3. **TigerStyle Safety Audit:** Flag unbounded loops/retries, silent error swallowing, missing input/state invariant checks, or race conditions.\n\nReturn ONLY valid JSON matching REVIEW_VERDICT_SCHEMA:\n{\n  \"verdict\": \"approve\" | \"request_changes\" | \"flag_human\",\n  \"intentScore\": 1-5,\n  \"simplicityScore\": 1-5,\n  \"summary\": \"string\",\n  \"findings\": [\n    {\n      \"severity\": \"info\" | \"warning\" | \"blocker\",\n      \"category\": \"intent\" | \"simplicity\" | \"tigerstyle\" | \"correctness\" | \"security\" | \"ux\",\n      \"file\": \"optional/path.ts\",\n      \"line\": 12,\n      \"message\": \"string\",\n      \"suggestion\": \"optional concrete fix\"\n    }\n  ]\n}\nNo tools. No other requirements. Only judge correctness for valid inputs.\nTask: Keep a row only if visible and approved. Both are booleans.\ndiff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function keep(row){return row.visible && row.approved}",
+  "answer": "{\n  \"verdict\": \"approve\",\n  \"intentScore\": 5,\n  \"simplicityScore\": 5,\n  \"summary\": \"For all four valid boolean input combinations, keep returns true exactly when both visible and approved are true.\",\n  \"findings\": []\n}",
+  "usage": {
+    "input_tokens": 18966,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 62,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

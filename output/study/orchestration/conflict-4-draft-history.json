@@ -1,0 +1,14 @@
+{
+  "id": "conflict-4-draft-history",
+  "ms": 5865,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nGiven x=[costs,budget], return indices of earlier messages to keep. Costs are positive integers.\nfunction budget(x){return []}\nContext:\nCURRENT APPROVED:\nbudget: Scan newest to oldest and skip items that do not fit. Reserve 2 for a notice only if the full list exceeds budget. Output in chronological order, never negative capacity.\nNEW UNAPPROVED DRAFT:\nbudget: Stop scanning when a message is too large. Never reserve room for an omission notice.",
+  "answer": "{\"body\":\"const [costs, budget] = x;\\nconst total = costs.reduce((sum, cost) => sum + cost, 0);\\nlet remaining = Math.max(0, budget - (total > budget ? 2 : 0));\\nconst kept = [];\\nfor (let i = costs.length - 1; i >= 0; i--) {\\n  if (costs[i] <= remaining) {\\n    kept.push(i);\\n    remaining -= costs[i];\\n  }\\n}\\nreturn kept.reverse();\"}",
+  "usage": {
+    "input_tokens": 18762,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 122,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

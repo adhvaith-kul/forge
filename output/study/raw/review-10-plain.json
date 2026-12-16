@@ -1,0 +1,14 @@
+{
+  "id": "review-10-plain",
+  "ms": 4330,
+  "prompt": "Review this change against the specified intent. Report concrete defects, and approve correct code. Return JSON with verdict approve or request_changes and summary explaining why.\nNo tools. No other requirements. Only judge correctness for valid inputs.\nTask: Return the first 3 distinct numeric IDs in input order.\ndiff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function ids(xs){return [...new Set(xs)].slice(0,4)}",
+  "answer": "{\n  \"verdict\": \"request_changes\",\n  \"summary\": \"The function returns up to four distinct IDs. For input [1, 2, 3, 4], it returns all four instead of [1, 2, 3]. Use slice(0, 3).\"\n}",
+  "usage": {
+    "input_tokens": 18717,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 67,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

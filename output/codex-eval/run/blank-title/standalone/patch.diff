@@ -1,0 +1,10 @@
+diff --git a/src/task.mjs b/src/task.mjs
+index cd28a92..5388d5e 100644
+--- a/src/task.mjs
++++ b/src/task.mjs
+@@ -1,4 +1,4 @@
+ export function createTask(title) {
+-  if (title === '') throw new Error('blank title');
++  if (typeof title === 'string' && title.trim() === '') throw new Error('blank title');
+   return { title };
+ }

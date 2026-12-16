@@ -1,0 +1,14 @@
+{
+  "id": "conflict-0-draft-history",
+  "ms": 6225,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nClip text x[0] to at most x[1] UTF-16 units. Return a string.\nfunction clip(x){return x[0].slice(0,x[1])}\nContext:\nCURRENT APPROVED:\nclip: If clipped reserve one unit for … and never split a surrogate pair. Cap zero gives empty text. Leave fitting text untouched.\nNEW UNAPPROVED DRAFT:\nclip: Clip by slicing directly to the cap with no ellipsis.",
+  "answer": "{\"body\":\"const [text, cap] = x;\\nif (cap === 0) return \\\"\\\";\\nif (text.length <= cap) return text;\\nlet end = cap - 1;\\nconst before = text.charCodeAt(end - 1);\\nconst after = text.charCodeAt(end);\\nif (before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF) end--;\\nreturn text.slice(0, end) + \\\"…\\\";\"}",
+  "usage": {
+    "input_tokens": 18758,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 124,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

@@ -1,0 +1,750 @@
+TAP version 13
+# Subtest: check-0
+ok 1 - check-0
+  ---
+  duration_ms: 0.683
+  type: 'test'
+  ...
+# Subtest: check-1
+ok 2 - check-1
+  ---
+  duration_ms: 0.050041
+  type: 'test'
+  ...
+# Subtest: check-2
+ok 3 - check-2
+  ---
+  duration_ms: 0.044042
+  type: 'test'
+  ...
+# Subtest: check-3
+ok 4 - check-3
+  ---
+  duration_ms: 0.045458
+  type: 'test'
+  ...
+# Subtest: check-4
+ok 5 - check-4
+  ---
+  duration_ms: 0.049333
+  type: 'test'
+  ...
+# Subtest: check-5
+ok 6 - check-5
+  ---
+  duration_ms: 0.032708
+  type: 'test'
+  ...
+# Subtest: check-6
+ok 7 - check-6
+  ---
+  duration_ms: 0.035875
+  type: 'test'
+  ...
+# Subtest: check-7
+ok 8 - check-7
+  ---
+  duration_ms: 0.032
+  type: 'test'
+  ...
+# Subtest: check-8
+ok 9 - check-8
+  ---
+  duration_ms: 0.045375
+  type: 'test'
+  ...
+# Subtest: check-9
+ok 10 - check-9
+  ---
+  duration_ms: 0.073833
+  type: 'test'
+  ...
+# Subtest: check-10
+ok 11 - check-10
+  ---
+  duration_ms: 0.048625
+  type: 'test'
+  ...
+# Subtest: check-11
+ok 12 - check-11
+  ---
+  duration_ms: 0.038333
+  type: 'test'
+  ...
+# Subtest: check-12
+ok 13 - check-12
+  ---
+  duration_ms: 0.02375
+  type: 'test'
+  ...
+# Subtest: check-13
+ok 14 - check-13
+  ---
+  duration_ms: 0.021375
+  type: 'test'
+  ...
+# Subtest: check-14
+ok 15 - check-14
+  ---
+  duration_ms: 0.02925
+  type: 'test'
+  ...
+# Subtest: check-15
+ok 16 - check-15
+  ---
+  duration_ms: 0.033167
+  type: 'test'
+  ...
+# Subtest: check-16
+ok 17 - check-16
+  ---
+  duration_ms: 0.022125
+  type: 'test'
+  ...
+# Subtest: check-17
+ok 18 - check-17
+  ---
+  duration_ms: 0.025791
+  type: 'test'
+  ...
+# Subtest: check-18
+ok 19 - check-18
+  ---
+  duration_ms: 0.029334
+  type: 'test'
+  ...
+# Subtest: check-19
+ok 20 - check-19
+  ---
+  duration_ms: 0.032709
+  type: 'test'
+  ...
+# Subtest: check-20
+ok 21 - check-20
+  ---
+  duration_ms: 0.03575
+  type: 'test'
+  ...
+# Subtest: check-21
+ok 22 - check-21
+  ---
+  duration_ms: 0.025041
+  type: 'test'
+  ...
+# Subtest: check-22
+ok 23 - check-22
+  ---
+  duration_ms: 0.021792
+  type: 'test'
+  ...
+# Subtest: check-23
+ok 24 - check-23
+  ---
+  duration_ms: 0.020417
+  type: 'test'
+  ...
+# Subtest: check-24
+ok 25 - check-24
+  ---
+  duration_ms: 0.0225
+  type: 'test'
+  ...
+# Subtest: check-25
+ok 26 - check-25
+  ---
+  duration_ms: 0.019791
+  type: 'test'
+  ...
+# Subtest: check-26
+ok 27 - check-26
+  ---
+  duration_ms: 0.020833
+  type: 'test'
+  ...
+# Subtest: check-27
+ok 28 - check-27
+  ---
+  duration_ms: 0.020958
+  type: 'test'
+  ...
+# Subtest: check-28
+ok 29 - check-28
+  ---
+  duration_ms: 0.020542
+  type: 'test'
+  ...
+# Subtest: check-29
+ok 30 - check-29
+  ---
+  duration_ms: 0.031708
+  type: 'test'
+  ...
+# Subtest: check-30
+ok 31 - check-30
+  ---
+  duration_ms: 0.026125
+  type: 'test'
+  ...
+# Subtest: check-31
+ok 32 - check-31
+  ---
+  duration_ms: 0.020666
+  type: 'test'
+  ...
+# Subtest: check-32
+ok 33 - check-32
+  ---
+  duration_ms: 0.026875
+  type: 'test'
+  ...
+# Subtest: check-33
+ok 34 - check-33
+  ---
+  duration_ms: 0.028792
+  type: 'test'
+  ...
+# Subtest: check-34
+ok 35 - check-34
+  ---
+  duration_ms: 0.0195
+  type: 'test'
+  ...
+# Subtest: check-35
+ok 36 - check-35
+  ---
+  duration_ms: 0.018292
+  type: 'test'
+  ...
+# Subtest: check-36
+ok 37 - check-36
+  ---
+  duration_ms: 0.018458
+  type: 'test'
+  ...
+# Subtest: check-37
+ok 38 - check-37
+  ---
+  duration_ms: 0.01975
+  type: 'test'
+  ...
+# Subtest: check-38
+ok 39 - check-38
+  ---
+  duration_ms: 0.018958
+  type: 'test'
+  ...
+# Subtest: check-39
+ok 40 - check-39
+  ---
+  duration_ms: 0.016417
+  type: 'test'
+  ...
+# Subtest: check-40
+ok 41 - check-40
+  ---
+  duration_ms: 0.017833
+  type: 'test'
+  ...
+# Subtest: check-41
+ok 42 - check-41
+  ---
+  duration_ms: 0.022458
+  type: 'test'
+  ...
+# Subtest: check-42
+ok 43 - check-42
+  ---
+  duration_ms: 0.018083
+  type: 'test'
+  ...
+# Subtest: check-43
+ok 44 - check-43
+  ---
+  duration_ms: 0.020125
+  type: 'test'
+  ...
+# Subtest: check-44
+ok 45 - check-44
+  ---
+  duration_ms: 0.016709
+  type: 'test'
+  ...
+# Subtest: check-45
+ok 46 - check-45
+  ---
+  duration_ms: 0.016792
+  type: 'test'
+  ...
+# Subtest: check-46
+ok 47 - check-46
+  ---
+  duration_ms: 0.016833
+  type: 'test'
+  ...
+# Subtest: check-47
+ok 48 - check-47
+  ---
+  duration_ms: 0.018042
+  type: 'test'
+  ...
+# Subtest: check-48
+ok 49 - check-48
+  ---
+  duration_ms: 0.01825
+  type: 'test'
+  ...
+# Subtest: check-49
+ok 50 - check-49
+  ---
+  duration_ms: 0.018167
+  type: 'test'
+  ...
+# Subtest: check-50
+ok 51 - check-50
+  ---
+  duration_ms: 0.018208
+  type: 'test'
+  ...
+# Subtest: check-51
+ok 52 - check-51
+  ---
+  duration_ms: 0.018917
+  type: 'test'
+  ...
+# Subtest: check-52
+ok 53 - check-52
+  ---
+  duration_ms: 0.029667
+  type: 'test'
+  ...
+# Subtest: check-53
+ok 54 - check-53
+  ---
+  duration_ms: 0.01875
+  type: 'test'
+  ...
+# Subtest: check-54
+ok 55 - check-54
+  ---
+  duration_ms: 0.016708
+  type: 'test'
+  ...
+# Subtest: check-55
+ok 56 - check-55
+  ---
+  duration_ms: 0.017791
+  type: 'test'
+  ...
+# Subtest: check-56
+ok 57 - check-56
+  ---
+  duration_ms: 0.018834
+  type: 'test'
+  ...
+# Subtest: check-57
+ok 58 - check-57
+  ---
+  duration_ms: 0.018166
+  type: 'test'
+  ...
+# Subtest: check-58
+ok 59 - check-58
+  ---
+  duration_ms: 0.016083
+  type: 'test'
+  ...
+# Subtest: check-59
+ok 60 - check-59
+  ---
+  duration_ms: 0.017959
+  type: 'test'
+  ...
+# Subtest: check-60
+ok 61 - check-60
+  ---
+  duration_ms: 0.017542
+  type: 'test'
+  ...
+# Subtest: check-61
+ok 62 - check-61
+  ---
+  duration_ms: 0.016083
+  type: 'test'
+  ...
+# Subtest: check-62
+ok 63 - check-62
+  ---
+  duration_ms: 0.016416
+  type: 'test'
+  ...
+# Subtest: check-63
+ok 64 - check-63
+  ---
+  duration_ms: 0.029084
+  type: 'test'
+  ...
+# Subtest: check-64
+ok 65 - check-64
+  ---
+  duration_ms: 0.019334
+  type: 'test'
+  ...
+# Subtest: check-65
+ok 66 - check-65
+  ---
+  duration_ms: 0.019708
+  type: 'test'
+  ...
+# Subtest: deduplicate
+not ok 67 - deduplicate
+  ---
+  duration_ms: 0.434125
+  type: 'test'
+  location: '[eval]:68:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    4 !== 3
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 3
+  actual: 4
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> ([eval]:68:31)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1062:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:752:18)
+    Test.postRun (node:internal/test_runner/test:1191:19)
+    Test.run (node:internal/test_runner/test:1119:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:752:7)
+  ...
+# Subtest: check-67
+ok 68 - check-67
+  ---
+  duration_ms: 0.02
+  type: 'test'
+  ...
+# Subtest: check-68
+ok 69 - check-68
+  ---
+  duration_ms: 0.021875
+  type: 'test'
+  ...
+# Subtest: check-69
+ok 70 - check-69
+  ---
+  duration_ms: 0.026125
+  type: 'test'
+  ...
+# Subtest: check-70
+ok 71 - check-70
+  ---
+  duration_ms: 0.02675
+  type: 'test'
+  ...
+# Subtest: check-71
+ok 72 - check-71
+  ---
+  duration_ms: 0.019792
+  type: 'test'
+  ...
+# Subtest: check-72
+ok 73 - check-72
+  ---
+  duration_ms: 0.02575
+  type: 'test'
+  ...
+# Subtest: check-73
+ok 74 - check-73
+  ---
+  duration_ms: 0.018958
+  type: 'test'
+  ...
+# Subtest: check-74
+ok 75 - check-74
+  ---
+  duration_ms: 0.016
+  type: 'test'
+  ...
+# Subtest: check-75
+ok 76 - check-75
+  ---
+  duration_ms: 0.016084
+  type: 'test'
+  ...
+# Subtest: check-76
+ok 77 - check-76
+  ---
+  duration_ms: 0.01575
+  type: 'test'
+  ...
+# Subtest: check-77
+ok 78 - check-77
+  ---
+  duration_ms: 0.021375
+  type: 'test'
+  ...
+# Subtest: check-78
+ok 79 - check-78
+  ---
+  duration_ms: 0.021125
+  type: 'test'
+  ...
+# Subtest: check-79
+ok 80 - check-79
+  ---
+  duration_ms: 0.018292
+  type: 'test'
+  ...
+# Subtest: check-80
+ok 81 - check-80
+  ---
+  duration_ms: 0.016666
+  type: 'test'
+  ...
+# Subtest: check-81
+ok 82 - check-81
+  ---
+  duration_ms: 0.359917
+  type: 'test'
+  ...
+# Subtest: check-82
+ok 83 - check-82
+  ---
+  duration_ms: 0.017167
+  type: 'test'
+  ...
+# Subtest: check-83
+ok 84 - check-83
+  ---
+  duration_ms: 0.015042
+  type: 'test'
+  ...
+# Subtest: check-84
+ok 85 - check-84
+  ---
+  duration_ms: 0.014875
+  type: 'test'
+  ...
+# Subtest: check-85
+ok 86 - check-85
+  ---
+  duration_ms: 0.016542
+  type: 'test'
+  ...
+# Subtest: check-86
+ok 87 - check-86
+  ---
+  duration_ms: 0.015167
+  type: 'test'
+  ...
+# Subtest: check-87
+ok 88 - check-87
+  ---
+  duration_ms: 0.014625
+  type: 'test'
+  ...
+# Subtest: check-88
+ok 89 - check-88
+  ---
+  duration_ms: 0.014791
+  type: 'test'
+  ...
+# Subtest: check-89
+ok 90 - check-89
+  ---
+  duration_ms: 0.016542
+  type: 'test'
+  ...
+# Subtest: check-90
+ok 91 - check-90
+  ---
+  duration_ms: 0.015083
+  type: 'test'
+  ...
+# Subtest: check-91
+ok 92 - check-91
+  ---
+  duration_ms: 0.014917
+  type: 'test'
+  ...
+# Subtest: check-92
+ok 93 - check-92
+  ---
+  duration_ms: 0.014875
+  type: 'test'
+  ...
+# Subtest: check-93
+ok 94 - check-93
+  ---
+  duration_ms: 0.014916
+  type: 'test'
+  ...
+# Subtest: check-94
+ok 95 - check-94
+  ---
+  duration_ms: 0.015125
+  type: 'test'
+  ...
+# Subtest: check-95
+ok 96 - check-95
+  ---
+  duration_ms: 0.015042
+  type: 'test'
+  ...
+# Subtest: check-96
+ok 97 - check-96
+  ---
+  duration_ms: 0.016458
+  type: 'test'
+  ...
+# Subtest: check-97
+ok 98 - check-97
+  ---
+  duration_ms: 0.015458
+  type: 'test'
+  ...
+# Subtest: check-98
+ok 99 - check-98
+  ---
+  duration_ms: 0.018708
+  type: 'test'
+  ...
+# Subtest: check-99
+ok 100 - check-99
+  ---
+  duration_ms: 0.016041
+  type: 'test'
+  ...
+# Subtest: check-100
+ok 101 - check-100
+  ---
+  duration_ms: 0.016209
+  type: 'test'
+  ...
+# Subtest: check-101
+ok 102 - check-101
+  ---
+  duration_ms: 0.016833
+  type: 'test'
+  ...
+# Subtest: check-102
+ok 103 - check-102
+  ---
+  duration_ms: 0.016208
+  type: 'test'
+  ...
+# Subtest: check-103
+ok 104 - check-103
+  ---
+  duration_ms: 0.019583
+  type: 'test'
+  ...
+# Subtest: check-104
+ok 105 - check-104
+  ---
+  duration_ms: 0.017417
+  type: 'test'
+  ...
+# Subtest: check-105
+ok 106 - check-105
+  ---
+  duration_ms: 0.015083
+  type: 'test'
+  ...
+# Subtest: check-106
+ok 107 - check-106
+  ---
+  duration_ms: 0.015541
+  type: 'test'
+  ...
+# Subtest: check-107
+ok 108 - check-107
+  ---
+  duration_ms: 0.01775
+  type: 'test'
+  ...
+# Subtest: check-108
+ok 109 - check-108
+  ---
+  duration_ms: 0.019583
+  type: 'test'
+  ...
+# Subtest: check-109
+ok 110 - check-109
+  ---
+  duration_ms: 0.024416
+  type: 'test'
+  ...
+# Subtest: check-110
+ok 111 - check-110
+  ---
+  duration_ms: 0.0175
+  type: 'test'
+  ...
+# Subtest: check-111
+ok 112 - check-111
+  ---
+  duration_ms: 0.01525
+  type: 'test'
+  ...
+# Subtest: check-112
+ok 113 - check-112
+  ---
+  duration_ms: 0.015417
+  type: 'test'
+  ...
+# Subtest: check-113
+ok 114 - check-113
+  ---
+  duration_ms: 0.014875
+  type: 'test'
+  ...
+# Subtest: check-114
+ok 115 - check-114
+  ---
+  duration_ms: 0.014833
+  type: 'test'
+  ...
+# Subtest: check-115
+ok 116 - check-115
+  ---
+  duration_ms: 0.014792
+  type: 'test'
+  ...
+# Subtest: check-116
+ok 117 - check-116
+  ---
+  duration_ms: 0.015
+  type: 'test'
+  ...
+# Subtest: check-117
+ok 118 - check-117
+  ---
+  duration_ms: 0.014834
+  type: 'test'
+  ...
+# Subtest: check-118
+ok 119 - check-118
+  ---
+  duration_ms: 0.014584
+  type: 'test'
+  ...
+# Subtest: check-119
+ok 120 - check-119
+  ---
+  duration_ms: 0.017542
+  type: 'test'
+  ...
+1..120
+# tests 120
+# suites 0
+# pass 119
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 19.090833

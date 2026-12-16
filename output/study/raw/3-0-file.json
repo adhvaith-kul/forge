@@ -1,0 +1,14 @@
+{
+  "id": "3-0-file",
+  "ms": 9838,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nMerge x, a list of inclusive integer line intervals, into sorted intervals.\nfunction ranges(x){return x}\nCount additions and deletions in unified diff text x. Return [adds,deletes].\nfunction diff(x){return [0,0]}\nProject context:\n",
+  "answer": "{\n  \"ranges\": \"const intervals = [];\\nfor (const [a, b] of x) {\\n  const start = Math.max(1, Math.min(a, b));\\n  const end = Math.max(a, b);\\n  if (start <= end) intervals.push([start, end]);\\n}\\nintervals.sort((a, b) => a[0] - b[0]);\\nconst merged = [];\\nfor (const [start, end] of intervals) {\\n  const last = merged[merged.length - 1];\\n  if (last && start <= last[1] + 1) {\\n    last[1] = Math.max(last[1], end);\\n  } else {\\n    merged.push([start, end]);\\n  }\\n}\\nreturn merged;\",\n  \"diff\": \"let adds = 0;\\nlet deletes = 0;\\nlet inHunk = false;\\nfor (const line of x.split(/\\\\r?\\\\n/)) {\\n  if (line.startsWith('diff --git')) {\\n    inHunk = false;\\n  } else if (line.startsWith('@@')) {\\n    inHunk = true;\\n  } else if (inHunk) {\\n    if (line.startsWith('+')) adds++;\\n    else if (line.startsWith('-')) deletes++;\\n  }\\n}\\nreturn [adds, deletes];\"\n}",
+  "usage": {
+    "input_tokens": 18856,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 318,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

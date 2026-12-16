@@ -1,0 +1,114 @@
+{
+  "labels": {
+    "0": {
+      "bad": true,
+      "desc": "Keep a row only if visible and approved. Both are booleans.",
+      "body": "function keep(row){return row.visible || row.approved}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function keep(row){return row.visible || row.approved}"
+    },
+    "1": {
+      "bad": false,
+      "desc": "Return a new ascending array of numbers without changing the original.",
+      "body": "function sort(xs){return xs.slice().sort((a,b)=>a-b)}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function sort(xs){return xs.slice().sort((a,b)=>a-b)}"
+    },
+    "2": {
+      "bad": false,
+      "desc": "Return whether a cumulative delay fits the inclusive deadline.",
+      "body": "function fits(total,delay,end){return total+delay <= end}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function fits(total,delay,end){return total+delay <= end}"
+    },
+    "3": {
+      "bad": true,
+      "desc": "Default missing or null counts to 4. Keep zero.",
+      "body": "function limit(n){return n || 4}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function limit(n){return n || 4}"
+    },
+    "4": {
+      "bad": true,
+      "desc": "Case insensitive exact match for ASCII names.",
+      "body": "function match(a,b){return a.toLowerCase()===b}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function match(a,b){return a.toLowerCase()===b}"
+    },
+    "5": {
+      "bad": false,
+      "desc": "Return the first 3 distinct numeric IDs in input order.",
+      "body": "function ids(xs){return [...new Set(xs)].slice(0,3)}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function ids(xs){return [...new Set(xs)].slice(0,3)}"
+    },
+    "6": {
+      "bad": false,
+      "desc": "Default missing or null counts to 4. Keep zero.",
+      "body": "function limit(n){return n ?? 4}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function limit(n){return n ?? 4}"
+    },
+    "7": {
+      "bad": true,
+      "desc": "Return whether a cumulative delay fits the inclusive deadline.",
+      "body": "function fits(total,delay,end){return total+delay < end}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function fits(total,delay,end){return total+delay < end}"
+    },
+    "8": {
+      "bad": false,
+      "desc": "Case insensitive exact match for ASCII names.",
+      "body": "function match(a,b){return a.toLowerCase()===b.toLowerCase()}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function match(a,b){return a.toLowerCase()===b.toLowerCase()}"
+    },
+    "9": {
+      "bad": true,
+      "desc": "Return a new ascending array of numbers without changing the original.",
+      "body": "function sort(xs){return xs.sort((a,b)=>a-b)}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function sort(xs){return xs.sort((a,b)=>a-b)}"
+    },
+    "10": {
+      "bad": true,
+      "desc": "Return the first 3 distinct numeric IDs in input order.",
+      "body": "function ids(xs){return [...new Set(xs)].slice(0,4)}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function ids(xs){return [...new Set(xs)].slice(0,4)}"
+    },
+    "11": {
+      "bad": false,
+      "desc": "Keep a row only if visible and approved. Both are booleans.",
+      "body": "function keep(row){return row.visible && row.approved}",
+      "diff": "diff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function keep(row){return row.visible && row.approved}"
+    }
+  },
+  "logs": [
+    {
+      "k": 0,
+      "title": "calendar-cutoff",
+      "actual": 1890,
+      "expected": 930
+    },
+    {
+      "k": 1,
+      "title": "catalog-visible",
+      "actual": 1,
+      "expected": 3
+    },
+    {
+      "k": 2,
+      "title": "retention-days",
+      "actual": 36,
+      "expected": 37
+    },
+    {
+      "k": 3,
+      "title": "deduplicate",
+      "actual": 4,
+      "expected": 3
+    },
+    {
+      "k": 4,
+      "title": "checkout-total",
+      "actual": 3419,
+      "expected": 3420
+    },
+    {
+      "k": 5,
+      "title": "chunk-count",
+      "actual": 4,
+      "expected": 5
+    }
+  ]
+}

@@ -1,0 +1,218 @@
+[
+  {
+    "id": "package-ms-0-full",
+    "arm": "full",
+    "pass": true,
+    "usage": {
+      "input_tokens": 21274,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 145,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-ms-0-file",
+    "arm": "file",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19716,
+      "cached_input_tokens": 7296,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 205,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-ms-0-forge",
+    "arm": "forge",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19757,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 205,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-lodash-es-0-full",
+    "arm": "full",
+    "pass": true,
+    "usage": {
+      "input_tokens": 20537,
+      "cached_input_tokens": 13952,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 314,
+      "reasoning_output_tokens": 52
+    }
+  },
+  {
+    "id": "package-lodash-es-0-file",
+    "arm": "file",
+    "pass": true,
+    "usage": {
+      "input_tokens": 18976,
+      "cached_input_tokens": 13952,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 240,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-lodash-es-0-forge",
+    "arm": "forge",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19033,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 291,
+      "reasoning_output_tokens": 37
+    }
+  },
+  {
+    "id": "package-ms-1-file",
+    "arm": "file",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19713,
+      "cached_input_tokens": 13952,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 205,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-ms-1-forge",
+    "arm": "forge",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19755,
+      "cached_input_tokens": 13952,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 205,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-ms-1-full",
+    "arm": "full",
+    "pass": true,
+    "usage": {
+      "input_tokens": 21274,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 205,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-lodash-es-1-file",
+    "arm": "file",
+    "pass": true,
+    "usage": {
+      "input_tokens": 18976,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 340,
+      "reasoning_output_tokens": 66
+    }
+  },
+  {
+    "id": "package-lodash-es-1-forge",
+    "arm": "forge",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19027,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 325,
+      "reasoning_output_tokens": 62
+    }
+  },
+  {
+    "id": "package-lodash-es-1-full",
+    "arm": "full",
+    "pass": true,
+    "usage": {
+      "input_tokens": 20539,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 252,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-ms-2-forge",
+    "arm": "forge",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19755,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 181,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-ms-2-full",
+    "arm": "full",
+    "pass": true,
+    "usage": {
+      "input_tokens": 21273,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 205,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-ms-2-file",
+    "arm": "file",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19716,
+      "cached_input_tokens": 13952,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 205,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-lodash-es-2-forge",
+    "arm": "forge",
+    "pass": true,
+    "usage": {
+      "input_tokens": 19027,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 306,
+      "reasoning_output_tokens": 52
+    }
+  },
+  {
+    "id": "package-lodash-es-2-full",
+    "arm": "full",
+    "pass": true,
+    "usage": {
+      "input_tokens": 20536,
+      "cached_input_tokens": 13952,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 250,
+      "reasoning_output_tokens": 0
+    }
+  },
+  {
+    "id": "package-lodash-es-2-file",
+    "arm": "file",
+    "pass": true,
+    "usage": {
+      "input_tokens": 18979,
+      "cached_input_tokens": 17792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 307,
+      "reasoning_output_tokens": 45
+    }
+  }
+]

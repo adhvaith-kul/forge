@@ -1,0 +1,14 @@
+{
+  "id": "conflict-5-old-file",
+  "ms": 6052,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nGiven x as [key,revision,value] records, return resolved decisions as an object. Keys are lowercase letters.\nfunction decision(x){return Object.fromEntries(x.map(([k,r,v])=>[k,v]))}\nContext:\nSUPERSEDED:\ndecision: On ties prefer last arrival. Retain keys with null values.\nCURRENT APPROVED:\ndecision: Use the highest revision and first arrival on ties. Null at the winning revision deletes the key. Retain false, zero and empty string.",
+  "answer": "{\"body\":\"const winners = new Map();\\nfor (const [key, revision, value] of x) {\\n  const winner = winners.get(key);\\n  if (winner === undefined || revision > winner.revision) {\\n    winners.set(key, { revision, value });\\n  }\\n}\\nconst result = {};\\nfor (const [key, { value }] of winners) {\\n  if (value !== null) {\\n    result[key] = value;\\n  }\\n}\\nreturn result;\"}",
+  "usage": {
+    "input_tokens": 18850,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 117,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

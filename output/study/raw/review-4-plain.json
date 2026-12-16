@@ -1,0 +1,14 @@
+{
+  "id": "review-4-plain",
+  "ms": 4382,
+  "prompt": "Review this change against the specified intent. Report concrete defects, and approve correct code. Return JSON with verdict approve or request_changes and summary explaining why.\nNo tools. No other requirements. Only judge correctness for valid inputs.\nTask: Case insensitive exact match for ASCII names.\ndiff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function match(a,b){return a.toLowerCase()===b}",
+  "answer": "{\n  \"verdict\": \"request_changes\",\n  \"summary\": \"Only the first name is lowercased, so match(\\\"alice\\\", \\\"Alice\\\") returns false. Lowercase both names before comparing them.\"\n}",
+  "usage": {
+    "input_tokens": 18713,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 48,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

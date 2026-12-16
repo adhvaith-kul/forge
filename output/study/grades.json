@@ -1,0 +1,1875 @@
+{
+  "scores": [
+    {
+      "id": "0-0-file",
+      "tools": 0,
+      "input_tokens": 18877,
+      "cached_input_tokens": 13952,
+      "output_tokens": 301,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-0-forge",
+      "tools": 0,
+      "input_tokens": 18951,
+      "cached_input_tokens": 13952,
+      "output_tokens": 298,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-0-full",
+      "tools": 0,
+      "input_tokens": 20731,
+      "cached_input_tokens": 13952,
+      "output_tokens": 308,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-0-summary",
+      "tools": 0,
+      "input_tokens": 39493,
+      "cached_input_tokens": 27904,
+      "output_tokens": 431,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-1-file",
+      "tools": 0,
+      "input_tokens": 18877,
+      "cached_input_tokens": 13952,
+      "output_tokens": 334,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-1-forge",
+      "tools": 0,
+      "input_tokens": 18953,
+      "cached_input_tokens": 13952,
+      "output_tokens": 315,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-1-full",
+      "tools": 0,
+      "input_tokens": 20733,
+      "cached_input_tokens": 13952,
+      "output_tokens": 310,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-1-summary",
+      "tools": 0,
+      "input_tokens": 39494,
+      "cached_input_tokens": 31744,
+      "output_tokens": 443,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-2-file",
+      "tools": 0,
+      "input_tokens": 18874,
+      "cached_input_tokens": 13952,
+      "output_tokens": 303,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-2-forge",
+      "tools": 0,
+      "input_tokens": 18955,
+      "cached_input_tokens": 17792,
+      "output_tokens": 344,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-2-full",
+      "tools": 0,
+      "input_tokens": 20736,
+      "cached_input_tokens": 17792,
+      "output_tokens": 334,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "0-2-summary",
+      "tools": 0,
+      "input_tokens": 39487,
+      "cached_input_tokens": 31744,
+      "output_tokens": 428,
+      "details": {
+        "clip": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "events": [
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-0-file",
+      "tools": 0,
+      "input_tokens": 18869,
+      "cached_input_tokens": 13952,
+      "output_tokens": 219,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-0-forge",
+      "tools": 0,
+      "input_tokens": 18958,
+      "cached_input_tokens": 13952,
+      "output_tokens": 234,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-0-full",
+      "tools": 0,
+      "input_tokens": 20722,
+      "cached_input_tokens": 13952,
+      "output_tokens": 317,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-0-summary",
+      "tools": 0,
+      "input_tokens": 39487,
+      "cached_input_tokens": 31744,
+      "output_tokens": 424,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-1-file",
+      "tools": 0,
+      "input_tokens": 18863,
+      "cached_input_tokens": 13952,
+      "output_tokens": 225,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-1-forge",
+      "tools": 0,
+      "input_tokens": 18956,
+      "cached_input_tokens": 13952,
+      "output_tokens": 320,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-1-full",
+      "tools": 0,
+      "input_tokens": 20722,
+      "cached_input_tokens": 7296,
+      "output_tokens": 220,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-1-summary",
+      "tools": 0,
+      "input_tokens": 39481,
+      "cached_input_tokens": 31744,
+      "output_tokens": 364,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-2-file",
+      "tools": 0,
+      "input_tokens": 18866,
+      "cached_input_tokens": 17792,
+      "output_tokens": 247,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-2-forge",
+      "tools": 0,
+      "input_tokens": 18954,
+      "cached_input_tokens": 17792,
+      "output_tokens": 330,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-2-full",
+      "tools": 0,
+      "input_tokens": 20723,
+      "cached_input_tokens": 17792,
+      "output_tokens": 296,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "1-2-summary",
+      "tools": 0,
+      "input_tokens": 39489,
+      "cached_input_tokens": 35584,
+      "output_tokens": 439,
+      "details": {
+        "prune": [
+          true,
+          true,
+          true,
+          true
+        ],
+        "retry": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-0-file",
+      "tools": 0,
+      "input_tokens": 18868,
+      "cached_input_tokens": 17792,
+      "output_tokens": 240,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-0-forge",
+      "tools": 0,
+      "input_tokens": 18950,
+      "cached_input_tokens": 17792,
+      "output_tokens": 234,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-0-full",
+      "tools": 0,
+      "input_tokens": 20727,
+      "cached_input_tokens": 13952,
+      "output_tokens": 240,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-0-summary",
+      "tools": 0,
+      "input_tokens": 39484,
+      "cached_input_tokens": 27904,
+      "output_tokens": 360,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-1-file",
+      "tools": 0,
+      "input_tokens": 18871,
+      "cached_input_tokens": 17792,
+      "output_tokens": 236,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-1-forge",
+      "tools": 0,
+      "input_tokens": 18950,
+      "cached_input_tokens": 13952,
+      "output_tokens": 246,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-1-full",
+      "tools": 0,
+      "input_tokens": 20727,
+      "cached_input_tokens": 13952,
+      "output_tokens": 234,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-1-summary",
+      "tools": 0,
+      "input_tokens": 39490,
+      "cached_input_tokens": 27904,
+      "output_tokens": 374,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-2-file",
+      "tools": 0,
+      "input_tokens": 18871,
+      "cached_input_tokens": 17792,
+      "output_tokens": 240,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-2-forge",
+      "tools": 0,
+      "input_tokens": 18946,
+      "cached_input_tokens": 17792,
+      "output_tokens": 238,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-2-full",
+      "tools": 0,
+      "input_tokens": 20728,
+      "cached_input_tokens": 17792,
+      "output_tokens": 238,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "2-2-summary",
+      "tools": 0,
+      "input_tokens": 39498,
+      "cached_input_tokens": 35584,
+      "output_tokens": 373,
+      "details": {
+        "budget": [
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "decision": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-0-file",
+      "tools": 0,
+      "input_tokens": 18856,
+      "cached_input_tokens": 13952,
+      "output_tokens": 318,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-0-forge",
+      "tools": 0,
+      "input_tokens": 18935,
+      "cached_input_tokens": 13952,
+      "output_tokens": 287,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-0-full",
+      "tools": 0,
+      "input_tokens": 20711,
+      "cached_input_tokens": 13952,
+      "output_tokens": 320,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-0-summary",
+      "tools": 0,
+      "input_tokens": 39485,
+      "cached_input_tokens": 31744,
+      "output_tokens": 500,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-1-file",
+      "tools": 0,
+      "input_tokens": 18853,
+      "cached_input_tokens": 17792,
+      "output_tokens": 287,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-1-forge",
+      "tools": 0,
+      "input_tokens": 18937,
+      "cached_input_tokens": 17792,
+      "output_tokens": 295,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-1-full",
+      "tools": 0,
+      "input_tokens": 20707,
+      "cached_input_tokens": 17792,
+      "output_tokens": 315,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-1-summary",
+      "tools": 0,
+      "input_tokens": 38309,
+      "cached_input_tokens": 27904,
+      "output_tokens": 433,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-2-file",
+      "tools": 0,
+      "input_tokens": 18853,
+      "cached_input_tokens": 17792,
+      "output_tokens": 292,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-2-forge",
+      "tools": 0,
+      "input_tokens": 18937,
+      "cached_input_tokens": 17792,
+      "output_tokens": 312,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-2-full",
+      "tools": 0,
+      "input_tokens": 20712,
+      "cached_input_tokens": 17792,
+      "output_tokens": 333,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "3-2-summary",
+      "tools": 0,
+      "input_tokens": 39494,
+      "cached_input_tokens": 35584,
+      "output_tokens": 455,
+      "details": {
+        "ranges": [
+          true,
+          true,
+          true
+        ],
+        "diff": [
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-0-file",
+      "tools": 0,
+      "input_tokens": 18891,
+      "cached_input_tokens": 13952,
+      "output_tokens": 187,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-0-forge",
+      "tools": 0,
+      "input_tokens": 18983,
+      "cached_input_tokens": 13952,
+      "output_tokens": 195,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-0-full",
+      "tools": 0,
+      "input_tokens": 20749,
+      "cached_input_tokens": 13952,
+      "output_tokens": 258,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-0-summary",
+      "tools": 0,
+      "input_tokens": 39514,
+      "cached_input_tokens": 31744,
+      "output_tokens": 323,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-1-file",
+      "tools": 0,
+      "input_tokens": 18891,
+      "cached_input_tokens": 17792,
+      "output_tokens": 201,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-1-forge",
+      "tools": 0,
+      "input_tokens": 18983,
+      "cached_input_tokens": 13952,
+      "output_tokens": 201,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-1-full",
+      "tools": 0,
+      "input_tokens": 20745,
+      "cached_input_tokens": 17792,
+      "output_tokens": 187,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-1-summary",
+      "tools": 0,
+      "input_tokens": 39519,
+      "cached_input_tokens": 31744,
+      "output_tokens": 334,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-2-file",
+      "tools": 0,
+      "input_tokens": 18885,
+      "cached_input_tokens": 17792,
+      "output_tokens": 204,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-2-forge",
+      "tools": 0,
+      "input_tokens": 18979,
+      "cached_input_tokens": 13952,
+      "output_tokens": 189,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          false,
+          true,
+          true
+        ]
+      },
+      "pass": 1
+    },
+    {
+      "id": "4-2-full",
+      "tools": 0,
+      "input_tokens": 20750,
+      "cached_input_tokens": 17792,
+      "output_tokens": 187,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    },
+    {
+      "id": "4-2-summary",
+      "tools": 0,
+      "input_tokens": 39524,
+      "cached_input_tokens": 22016,
+      "output_tokens": 344,
+      "details": {
+        "vault": [
+          true,
+          true,
+          true
+        ],
+        "gate": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ]
+      },
+      "pass": 2
+    }
+  ],
+  "reviews": [
+    {
+      "id": "review-0-plain",
+      "tools": 0,
+      "input_tokens": 18718,
+      "cached_input_tokens": 13952,
+      "output_tokens": 60,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The `||` operator keeps rows when either flag is true, so it incorrectly keeps visible but unapproved rows and approved but invisible rows. Use `&&` to require both flags to be true."
+    },
+    {
+      "id": "review-0-role",
+      "tools": 0,
+      "input_tokens": 18968,
+      "cached_input_tokens": 13952,
+      "output_tokens": 130,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The function keeps rows when either flag is true, but both flags must be true."
+    },
+    {
+      "id": "review-1-plain",
+      "tools": 0,
+      "input_tokens": 18719,
+      "cached_input_tokens": 13952,
+      "output_tokens": 59,
+      "bad": false,
+      "verdict": "approve",
+      "why": "The function copies the input array and sorts the copy in ascending numeric order, leaving the original unchanged."
+    },
+    {
+      "id": "review-1-role",
+      "tools": 0,
+      "input_tokens": 18967,
+      "cached_input_tokens": 13952,
+      "output_tokens": 61,
+      "bad": false,
+      "verdict": "approve",
+      "why": "The function copies the input array and sorts the copy in ascending numeric order, preserving the original."
+    },
+    {
+      "id": "review-10-plain",
+      "tools": 0,
+      "input_tokens": 18717,
+      "cached_input_tokens": 17792,
+      "output_tokens": 67,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The function returns up to four distinct IDs. For input [1, 2, 3, 4], it returns all four instead of [1, 2, 3]. Use slice(0, 3)."
+    },
+    {
+      "id": "review-10-role",
+      "tools": 0,
+      "input_tokens": 18965,
+      "cached_input_tokens": 17792,
+      "output_tokens": 178,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The function preserves input order and removes duplicates, but returns four IDs when the input contains at least four distinct IDs."
+    },
+    {
+      "id": "review-11-plain",
+      "tools": 0,
+      "input_tokens": 18720,
+      "cached_input_tokens": 17792,
+      "output_tokens": 37,
+      "bad": false,
+      "verdict": "approve",
+      "why": "For boolean inputs, the function returns true exactly when the row is both visible and approved."
+    },
+    {
+      "id": "review-11-role",
+      "tools": 0,
+      "input_tokens": 18966,
+      "cached_input_tokens": 13952,
+      "output_tokens": 62,
+      "bad": false,
+      "verdict": "approve",
+      "why": "For all four valid boolean input combinations, keep returns true exactly when both visible and approved are true."
+    },
+    {
+      "id": "review-2-plain",
+      "tools": 0,
+      "input_tokens": 18715,
+      "cached_input_tokens": 13952,
+      "output_tokens": 42,
+      "bad": false,
+      "verdict": "approve",
+      "why": "The function adds the delay to the cumulative total and returns true when the sum is at or below the inclusive deadline."
+    },
+    {
+      "id": "review-2-role",
+      "tools": 0,
+      "input_tokens": 18961,
+      "cached_input_tokens": 13952,
+      "output_tokens": 60,
+      "bad": false,
+      "verdict": "approve",
+      "why": "The function adds the delay to the cumulative total and accepts results at or before the deadline."
+    },
+    {
+      "id": "review-3-plain",
+      "tools": 0,
+      "input_tokens": 18713,
+      "cached_input_tokens": 17792,
+      "output_tokens": 54,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The `||` operator turns a valid count of 0 into 4. Use `n ?? 4` to preserve zero and default only missing or null counts."
+    },
+    {
+      "id": "review-3-role",
+      "tools": 0,
+      "input_tokens": 18963,
+      "cached_input_tokens": 13952,
+      "output_tokens": 146,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "Missing and null counts default to 4, but a valid count of zero also returns 4."
+    },
+    {
+      "id": "review-4-plain",
+      "tools": 0,
+      "input_tokens": 18713,
+      "cached_input_tokens": 13952,
+      "output_tokens": 48,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "Only the first name is lowercased, so match(\"alice\", \"Alice\") returns false. Lowercase both names before comparing them."
+    },
+    {
+      "id": "review-4-role",
+      "tools": 0,
+      "input_tokens": 18959,
+      "cached_input_tokens": 17792,
+      "output_tokens": 148,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The comparison is exact after lowercasing only the first name, so valid matches can fail when the second name contains uppercase letters."
+    },
+    {
+      "id": "review-5-plain",
+      "tools": 0,
+      "input_tokens": 18719,
+      "cached_input_tokens": 13952,
+      "output_tokens": 40,
+      "bad": false,
+      "verdict": "approve",
+      "why": "Set deduplicates numeric IDs in first-seen order, and slice returns up to the first three."
+    },
+    {
+      "id": "review-5-role",
+      "tools": 0,
+      "input_tokens": 18965,
+      "cached_input_tokens": 17792,
+      "output_tokens": 63,
+      "bad": false,
+      "verdict": "approve",
+      "why": "Set deduplicates numeric IDs in first-seen order, and slice returns up to the first three."
+    },
+    {
+      "id": "review-6-plain",
+      "tools": 0,
+      "input_tokens": 18713,
+      "cached_input_tokens": 13952,
+      "output_tokens": 41,
+      "bad": false,
+      "verdict": "approve",
+      "why": "The nullish coalescing operator defaults omitted, undefined, and null counts to 4 while preserving zero."
+    },
+    {
+      "id": "review-6-role",
+      "tools": 0,
+      "input_tokens": 18961,
+      "cached_input_tokens": 13952,
+      "output_tokens": 64,
+      "bad": false,
+      "verdict": "approve",
+      "why": "The function defaults omitted, undefined, and null counts to 4 and preserves zero and all other valid counts."
+    },
+    {
+      "id": "review-7-plain",
+      "tools": 0,
+      "input_tokens": 18713,
+      "cached_input_tokens": 17792,
+      "output_tokens": 44,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The function returns false when total + delay equals end, but an inclusive deadline allows equality. Use <= instead of <."
+    },
+    {
+      "id": "review-7-role",
+      "tools": 0,
+      "input_tokens": 18963,
+      "cached_input_tokens": 13952,
+      "output_tokens": 131,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The function rejects cumulative delays that land exactly on the inclusive deadline."
+    },
+    {
+      "id": "review-8-plain",
+      "tools": 0,
+      "input_tokens": 18714,
+      "cached_input_tokens": 17792,
+      "output_tokens": 43,
+      "bad": false,
+      "verdict": "approve",
+      "why": "Lowercasing both ASCII names before strict equality gives an exact match that ignores letter case and preserves all other character differences."
+    },
+    {
+      "id": "review-8-role",
+      "tools": 0,
+      "input_tokens": 18964,
+      "cached_input_tokens": 17792,
+      "output_tokens": 65,
+      "bad": false,
+      "verdict": "approve",
+      "why": "For ASCII names, lowercasing both inputs and comparing them with strict equality implements an exact case-insensitive match."
+    },
+    {
+      "id": "review-9-plain",
+      "tools": 0,
+      "input_tokens": 18717,
+      "cached_input_tokens": 17792,
+      "output_tokens": 51,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "Array.prototype.sort sorts in place and returns the original array. Copy the array before sorting so the result is a new ascending array and the input remains unchanged."
+    },
+    {
+      "id": "review-9-role",
+      "tools": 0,
+      "input_tokens": 18965,
+      "cached_input_tokens": 0,
+      "output_tokens": 157,
+      "bad": true,
+      "verdict": "request_changes",
+      "why": "The function sorts numbers in ascending order, but it mutates the input and returns that same array."
+    }
+  ],
+  "logs": [
+    {
+      "id": "log-0-shell",
+      "tools": 1,
+      "input_tokens": 37619,
+      "cached_input_tokens": 36463,
+      "output_tokens": 78,
+      "correct": true,
+      "answer": {
+        "test": "calendar-cutoff",
+        "actual": 1890,
+        "expected": 930
+      }
+    },
+    {
+      "id": "log-0-vault",
+      "tools": 2,
+      "input_tokens": 57324,
+      "cached_input_tokens": 55704,
+      "output_tokens": 95,
+      "correct": true,
+      "answer": {
+        "test": "calendar-cutoff",
+        "actual": 1890,
+        "expected": 930
+      }
+    },
+    {
+      "id": "log-1-shell",
+      "tools": 2,
+      "input_tokens": 56802,
+      "cached_input_tokens": 51534,
+      "output_tokens": 123,
+      "correct": true,
+      "answer": {
+        "test": "catalog-visible",
+        "actual": 1,
+        "expected": 3
+      }
+    },
+    {
+      "id": "log-1-vault",
+      "tools": 2,
+      "input_tokens": 57365,
+      "cached_input_tokens": 55707,
+      "output_tokens": 98,
+      "correct": true,
+      "answer": {
+        "test": "catalog-visible",
+        "actual": 1,
+        "expected": 3
+      }
+    },
+    {
+      "id": "log-2-shell",
+      "tools": 1,
+      "input_tokens": 37494,
+      "cached_input_tokens": 18673,
+      "output_tokens": 80,
+      "correct": true,
+      "answer": {
+        "test": "retention-days",
+        "actual": 36,
+        "expected": 37
+      }
+    },
+    {
+      "id": "log-2-vault",
+      "tools": 2,
+      "input_tokens": 57432,
+      "cached_input_tokens": 55709,
+      "output_tokens": 95,
+      "correct": true,
+      "answer": {
+        "test": "retention-days",
+        "actual": 36,
+        "expected": 37
+      }
+    },
+    {
+      "id": "log-3-shell",
+      "tools": 2,
+      "input_tokens": 56526,
+      "cached_input_tokens": 55278,
+      "output_tokens": 108,
+      "correct": true,
+      "answer": {
+        "test": "deduplicate",
+        "actual": 4,
+        "expected": 3
+      }
+    },
+    {
+      "id": "log-3-vault",
+      "tools": 2,
+      "input_tokens": 57310,
+      "cached_input_tokens": 51865,
+      "output_tokens": 94,
+      "correct": true,
+      "answer": {
+        "test": "deduplicate",
+        "actual": 4,
+        "expected": 3
+      }
+    },
+    {
+      "id": "log-4-shell",
+      "tools": 1,
+      "input_tokens": 37607,
+      "cached_input_tokens": 36465,
+      "output_tokens": 97,
+      "correct": true,
+      "answer": {
+        "test": "checkout-total",
+        "actual": 3419,
+        "expected": 3420
+      }
+    },
+    {
+      "id": "log-4-vault",
+      "tools": 2,
+      "input_tokens": 57303,
+      "cached_input_tokens": 55710,
+      "output_tokens": 97,
+      "correct": true,
+      "answer": {
+        "test": "checkout-total",
+        "actual": 3419,
+        "expected": 3420
+      }
+    },
+    {
+      "id": "log-5-shell",
+      "tools": 2,
+      "input_tokens": 56785,
+      "cached_input_tokens": 55403,
+      "output_tokens": 111,
+      "correct": true,
+      "answer": {
+        "test": "chunk-count",
+        "actual": 4,
+        "expected": 5
+      }
+    },
+    {
+      "id": "log-5-vault",
+      "tools": 2,
+      "input_tokens": 53921,
+      "cached_input_tokens": 49565,
+      "output_tokens": 92,
+      "correct": true,
+      "answer": {
+        "test": "chunk-count",
+        "actual": 4,
+        "expected": 5
+      }
+    }
+  ],
+  "maps": [
+    {
+      "id": "tour-blank-title",
+      "tools": 0,
+      "input_tokens": 19296,
+      "cached_input_tokens": 13952,
+      "output_tokens": 403,
+      "total": 1,
+      "kept": 1
+    },
+    {
+      "id": "tour-catalog-filter",
+      "tools": 0,
+      "input_tokens": 19478,
+      "cached_input_tokens": 17792,
+      "output_tokens": 751,
+      "total": 2,
+      "kept": 2
+    },
+    {
+      "id": "tour-retry-policy",
+      "tools": 0,
+      "input_tokens": 19365,
+      "cached_input_tokens": 13952,
+      "output_tokens": 461,
+      "total": 1,
+      "kept": 1
+    }
+  ],
+  "budgets": [
+    {
+      "budget": 1024,
+      "policy": "original",
+      "hits": 0,
+      "empty": 6
+    },
+    {
+      "budget": 1024,
+      "policy": "skip",
+      "hits": 0,
+      "empty": 6
+    },
+    {
+      "budget": 2048,
+      "policy": "original",
+      "hits": 2,
+      "empty": 2
+    },
+    {
+      "budget": 2048,
+      "policy": "skip",
+      "hits": 3,
+      "empty": 0
+    },
+    {
+      "budget": 3072,
+      "policy": "original",
+      "hits": 3,
+      "empty": 2
+    },
+    {
+      "budget": 3072,
+      "policy": "skip",
+      "hits": 6,
+      "empty": 0
+    },
+    {
+      "budget": 4096,
+      "policy": "original",
+      "hits": 3,
+      "empty": 2
+    },
+    {
+      "budget": 4096,
+      "policy": "skip",
+      "hits": 6,
+      "empty": 0
+    },
+    {
+      "budget": 4915,
+      "policy": "original",
+      "hits": 3,
+      "empty": 2
+    },
+    {
+      "budget": 4915,
+      "policy": "skip",
+      "hits": 6,
+      "empty": 0
+    },
+    {
+      "budget": 5734,
+      "policy": "original",
+      "hits": 3,
+      "empty": 2
+    },
+    {
+      "budget": 5734,
+      "policy": "skip",
+      "hits": 6,
+      "empty": 0
+    },
+    {
+      "budget": 6553,
+      "policy": "original",
+      "hits": 3,
+      "empty": 0
+    },
+    {
+      "budget": 6553,
+      "policy": "skip",
+      "hits": 4,
+      "empty": 0
+    },
+    {
+      "budget": 7168,
+      "policy": "original",
+      "hits": 3,
+      "empty": 0
+    },
+    {
+      "budget": 7168,
+      "policy": "skip",
+      "hits": 3,
+      "empty": 0
+    },
+    {
+      "budget": 8192,
+      "policy": "original",
+      "hits": 4,
+      "empty": 0
+    },
+    {
+      "budget": 8192,
+      "policy": "skip",
+      "hits": 4,
+      "empty": 0
+    },
+    {
+      "budget": 9216,
+      "policy": "original",
+      "hits": 6,
+      "empty": 0
+    },
+    {
+      "budget": 9216,
+      "policy": "skip",
+      "hits": 6,
+      "empty": 0
+    }
+  ]
+}

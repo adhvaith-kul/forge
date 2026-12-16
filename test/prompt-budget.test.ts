@@ -53,10 +53,18 @@ test('what does not fit is left out, and said: the main thread first, then the s
   assert.deepEqual(at(10), ['q'], 'not even room for the line');
 });
 
-test('a message too big to fit ends its thread there; the other thread still gets what is left', () => {
+test('oversized messages are skipped without losing older entries or changing thread order', () => {
   const q = said('q');
   const messages = assemblePrompt({ threads: [[said('m1'), said('m2')], [said('s1'), said('big', 500), said('s3'), q]], question: q }, 100);
-  assert.deepEqual(ids(messages), ['(2 earlier', 'm1', 'm2', 's3', 'q']);
+  assert.deepEqual(ids(messages), ['(1 earlier', 'm1', 'm2', 's1', 's3', 'q']);
+});
+
+test('oversized newest evidence cannot hide a smaller earlier file', () => {
+  const q = said('q');
+  const thread = [said('source'), said('dump', 500), q];
+  const result = assemblePrompt({ threads: [thread], question: q }, 40);
+  assert.deepEqual(ids(result), ['(1 earlier', 'source', 'q']);
+  assert.ok(total(result) <= 40);
 });
 
 test('what the caller left out counts too', () => {
@@ -140,7 +148,7 @@ test('side chat: its own messages come before the main thread’s', async () => 
   for (let i = 0; i < 4; i++) assert.ok(texts.some((t) => t.startsWith(`[Founder]: S${i}`)), texts.join('|'));
   assert.equal(texts.filter((t) => t.includes('MAIN')).length, 1);
   assert.ok(texts.some((t) => t.includes('MAIN3')), 'the newest of the main thread');
-  assert.match(texts[0]!, /^\(4 earlier messages were left out/);
+  assert.match(texts[0]!, /^\(3 earlier messages were left out/);
   assert.equal(texts.at(-1), '[Founder]: S3');
 });
 

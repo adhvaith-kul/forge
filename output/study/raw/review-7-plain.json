@@ -1,0 +1,14 @@
+{
+  "id": "review-7-plain",
+  "ms": 4132,
+  "prompt": "Review this change against the specified intent. Report concrete defects, and approve correct code. Return JSON with verdict approve or request_changes and summary explaining why.\nNo tools. No other requirements. Only judge correctness for valid inputs.\nTask: Return whether a cumulative delay fits the inclusive deadline.\ndiff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function fits(total,delay,end){return total+delay < end}",
+  "answer": "{\n  \"verdict\": \"request_changes\",\n  \"summary\": \"The function returns false when total + delay equals end, but an inclusive deadline allows equality. Use <= instead of <.\"\n}",
+  "usage": {
+    "input_tokens": 18713,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 44,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

@@ -1,0 +1,278 @@
+[
+  {
+    "id": "4-0-file",
+    "tools": 0,
+    "input_tokens": 18904,
+    "cached_input_tokens": 17792,
+    "output_tokens": 188,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-0-forge",
+    "tools": 0,
+    "input_tokens": 18989,
+    "cached_input_tokens": 17792,
+    "output_tokens": 187,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-0-full",
+    "tools": 0,
+    "input_tokens": 20759,
+    "cached_input_tokens": 13952,
+    "output_tokens": 205,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-0-summary",
+    "tools": 0,
+    "input_tokens": 39530,
+    "cached_input_tokens": 31744,
+    "output_tokens": 325,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-1-file",
+    "tools": 0,
+    "input_tokens": 18904,
+    "cached_input_tokens": 17792,
+    "output_tokens": 187,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-1-forge",
+    "tools": 0,
+    "input_tokens": 18991,
+    "cached_input_tokens": 17792,
+    "output_tokens": 185,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-1-full",
+    "tools": 0,
+    "input_tokens": 20757,
+    "cached_input_tokens": 17792,
+    "output_tokens": 191,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-1-summary",
+    "tools": 0,
+    "input_tokens": 39519,
+    "cached_input_tokens": 17792,
+    "output_tokens": 311,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-2-file",
+    "tools": 0,
+    "input_tokens": 18895,
+    "cached_input_tokens": 17792,
+    "output_tokens": 187,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-2-forge",
+    "tools": 0,
+    "input_tokens": 18989,
+    "cached_input_tokens": 17792,
+    "output_tokens": 188,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-2-full",
+    "tools": 0,
+    "input_tokens": 20758,
+    "cached_input_tokens": 13952,
+    "output_tokens": 188,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  },
+  {
+    "id": "4-2-summary",
+    "tools": 0,
+    "input_tokens": 39535,
+    "cached_input_tokens": 35584,
+    "output_tokens": 324,
+    "details": {
+      "vault": [
+        true,
+        true,
+        true
+      ],
+      "gate": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "pass": 2
+  }
+]

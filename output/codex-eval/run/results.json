@@ -1,0 +1,313 @@
+[
+  {
+    "task": "blank-title",
+    "arm": "standalone",
+    "wallSeconds": 22.796427292,
+    "passed": true,
+    "changedFiles": [
+      "src/task.mjs"
+    ],
+    "exit": 0,
+    "usage": [
+      {
+        "input_tokens": 100048,
+        "cached_input_tokens": 93422,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 477,
+        "reasoning_output_tokens": 0
+      }
+    ]
+  },
+  {
+    "task": "blank-title",
+    "arm": "forge",
+    "wallSeconds": 51.678396209,
+    "passed": true,
+    "changedFiles": [
+      "src/task.mjs"
+    ],
+    "status": "pr_open",
+    "blockedReason": null,
+    "calls": [
+      {
+        "permission": "workspace_write",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 16935,
+          "outputTokens": 504,
+          "cacheReadTokens": 130213,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 25309,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 22737
+      },
+      {
+        "permission": "read_only",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 16905,
+          "outputTokens": 395,
+          "cacheReadTokens": 7296,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 24596,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 10866
+      },
+      {
+        "permission": "read_only",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 17357,
+          "outputTokens": 449,
+          "cacheReadTokens": 55589,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 24737,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 17810
+      }
+    ],
+    "summary": {
+      "totalTurns": 1,
+      "totalInputTokens": 34292,
+      "totalOutputTokens": 953,
+      "totalCacheReadTokens": 185802,
+      "cacheHitRatio": 0.8441938444482812,
+      "totalCostUsd": 0,
+      "handoffCount": 0,
+      "prunedTokensTotal": 0,
+      "reviewCatchesByFamily": {
+        "openai": 1
+      },
+      "byProvider": [
+        {
+          "provider": "codex-acp",
+          "turns": 1,
+          "inputTokens": 34292,
+          "outputTokens": 953,
+          "cacheReadTokens": 185802,
+          "costUsd": 0
+        }
+      ]
+    }
+  },
+  {
+    "task": "catalog-filter",
+    "arm": "forge",
+    "wallSeconds": 64.53123025,
+    "passed": true,
+    "changedFiles": [
+      "src/catalog.mjs",
+      "src/handler.mjs"
+    ],
+    "status": "pr_open",
+    "blockedReason": null,
+    "calls": [
+      {
+        "permission": "workspace_write",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 9977,
+          "outputTokens": 755,
+          "cacheReadTokens": 137749,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 25522,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 30275
+      },
+      {
+        "permission": "read_only",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 16091,
+          "outputTokens": 737,
+          "cacheReadTokens": 8320,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 25148,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 17914
+      },
+      {
+        "permission": "read_only",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 16790,
+          "outputTokens": 467,
+          "cacheReadTokens": 56906,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 25247,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 16139
+      }
+    ],
+    "summary": {
+      "totalTurns": 1,
+      "totalInputTokens": 26767,
+      "totalOutputTokens": 1222,
+      "totalCacheReadTokens": 194655,
+      "cacheHitRatio": 0.8791131865848922,
+      "totalCostUsd": 0,
+      "handoffCount": 0,
+      "prunedTokensTotal": 0,
+      "reviewCatchesByFamily": {
+        "openai": 1
+      },
+      "byProvider": [
+        {
+          "provider": "codex-acp",
+          "turns": 1,
+          "inputTokens": 26767,
+          "outputTokens": 1222,
+          "cacheReadTokens": 194655,
+          "costUsd": 0
+        }
+      ]
+    }
+  },
+  {
+    "task": "catalog-filter",
+    "arm": "standalone",
+    "wallSeconds": 25.05181895800002,
+    "passed": true,
+    "changedFiles": [
+      "src/catalog.mjs",
+      "src/handler.mjs"
+    ],
+    "exit": 0,
+    "usage": [
+      {
+        "input_tokens": 100598,
+        "cached_input_tokens": 93490,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 814,
+        "reasoning_output_tokens": 16
+      }
+    ]
+  },
+  {
+    "task": "retry-policy",
+    "arm": "standalone",
+    "wallSeconds": 20.880465166999986,
+    "passed": true,
+    "changedFiles": [
+      "src/retry.mjs"
+    ],
+    "exit": 0,
+    "usage": [
+      {
+        "input_tokens": 100262,
+        "cached_input_tokens": 93637,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 606,
+        "reasoning_output_tokens": 0
+      }
+    ]
+  },
+  {
+    "task": "retry-policy",
+    "arm": "forge",
+    "wallSeconds": 57.50612075,
+    "passed": true,
+    "changedFiles": [
+      "src/retry.mjs"
+    ],
+    "status": "pr_open",
+    "blockedReason": null,
+    "calls": [
+      {
+        "permission": "workspace_write",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 18244,
+          "outputTokens": 687,
+          "cacheReadTokens": 129651,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 25678,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 27113
+      },
+      {
+        "permission": "read_only",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 8882,
+          "outputTokens": 535,
+          "cacheReadTokens": 15488,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 24905,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 13963
+      },
+      {
+        "permission": "read_only",
+        "requestedModel": "gpt-6.2-sol",
+        "model": "gpt-6.2-sol",
+        "usage": {
+          "inputTokens": 16966,
+          "outputTokens": 419,
+          "cacheReadTokens": 81903,
+          "cacheWriteTokens": 0,
+          "costUsd": 0,
+          "contextUsed": 25392,
+          "contextWindow": 475000,
+          "usageSource": "reported"
+        },
+        "durationMs": 16204
+      }
+    ],
+    "summary": {
+      "totalTurns": 1,
+      "totalInputTokens": 35210,
+      "totalOutputTokens": 1106,
+      "totalCacheReadTokens": 211554,
+      "cacheHitRatio": 0.8573130602519006,
+      "totalCostUsd": 0,
+      "handoffCount": 0,
+      "prunedTokensTotal": 0,
+      "reviewCatchesByFamily": {
+        "openai": 1
+      },
+      "byProvider": [
+        {
+          "provider": "codex-acp",
+          "turns": 1,
+          "inputTokens": 35210,
+          "outputTokens": 1106,
+          "cacheReadTokens": 211554,
+          "costUsd": 0
+        }
+      ]
+    }
+  }
+]

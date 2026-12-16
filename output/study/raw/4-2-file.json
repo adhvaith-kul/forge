@@ -1,0 +1,14 @@
+{
+  "id": "4-2-file",
+  "ms": 7104,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nReturn visible handle strings from x=[project,sideChat,entries]. Entries are [handle,project,sideChat].\nfunction vault(x){return x[2].map(e=>e[0])}\nReturn a string indicating merge readiness for x=[reviewedHead,currentHead,ci,override,openDecisions].\nfunction gate(x){return x[2]==='passed'?'ready':'blocked'}\nProject context:\n",
+  "answer": "{\n  \"vault\": \"const [project, sideChat, entries] = x;\\nconst handles = new Set();\\nfor (const [handle, entryProject, entrySideChat] of entries) {\\n  if (entryProject === project && (entrySideChat === null || entrySideChat === sideChat)) {\\n    handles.delete(handle);\\n    handles.add(handle);\\n  }\\n}\\nreturn [...handles].slice(-3);\",\n  \"gate\": \"const [reviewedHead, currentHead, ci, override, openDecisions] = x;\\nif (!reviewedHead || !currentHead || reviewedHead !== currentHead) return 'stale';\\nif (openDecisions > 0 || (Array.isArray(openDecisions) && openDecisions.length > 0)) return 'pending';\\nif (ci !== 'passed' && override !== true) return 'blocked';\\nreturn 'ready';\"\n}",
+  "usage": {
+    "input_tokens": 18885,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 204,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

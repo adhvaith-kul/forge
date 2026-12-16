@@ -1,0 +1,14 @@
+{
+  "id": "verify-ids",
+  "ms": 5746,
+  "prompt": "Design a small black-box acceptance suite for ids(xs). Inputs: array of integers. Contract: Return the first 3 distinct numeric IDs in input order. No tools. No code. Return only JSON {\"cases\":[{\"args\":[...],\"expected\":value,\"unchanged\":false}]} with exactly four cases. args is an array of arguments. Set unchanged true only when the contract requires input preservation.",
+  "answer": "{\n  \"cases\": [\n    {\"args\":[[]],\"expected\":[],\"unchanged\":false},\n    {\"args\":[[0,-2,0,-2]],\"expected\":[0,-2],\"unchanged\":false},\n    {\"args\":[[8,8,3,8,5,3]],\"expected\":[8,3,5],\"unchanged\":false},\n    {\"args\":[[7,2,7,9,1,-4]],\"expected\":[7,2,9],\"unchanged\":false}\n  ]\n}",
+  "usage": {
+    "input_tokens": 18694,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 114,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

@@ -1,0 +1,14 @@
+{
+  "id": "verify-fits",
+  "ms": 5069,
+  "prompt": "Design a small black-box acceptance suite for fits(total,delay,end). Inputs: nonnegative integers. Contract: Return whether a cumulative delay fits the inclusive deadline. No tools. No code. Return only JSON {\"cases\":[{\"args\":[...],\"expected\":value,\"unchanged\":false}]} with exactly four cases. args is an array of arguments. Set unchanged true only when the contract requires input preservation.",
+  "answer": "{\n  \"cases\": [\n    {\"args\":[2,3,6],\"expected\":true,\"unchanged\":false},\n    {\"args\":[2,3,5],\"expected\":true,\"unchanged\":false},\n    {\"args\":[2,3,4],\"expected\":false,\"unchanged\":false},\n    {\"args\":[0,0,0],\"expected\":true,\"unchanged\":false}\n  ]\n}",
+  "usage": {
+    "input_tokens": 18695,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 89,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

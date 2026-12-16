@@ -1,0 +1,14 @@
+{
+  "id": "0-0-file",
+  "ms": 9329,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nClip text x[0] to at most x[1] UTF-16 units. Return a string.\nfunction clip(x){return x[0].slice(0,x[1])}\nReturn IDs in display order from x, a stream of [id,seq,hidden] updates.\nfunction events(x){return x.filter(e=>!e[2]).map(e=>e[0])}\nProject context:\n",
+  "answer": "{\n  \"clip\": \"const [text, cap] = x;\\nif (cap === 0) return '';\\nif (text.length <= cap) return text;\\nlet end = cap - 1;\\nconst before = text.charCodeAt(end - 1);\\nconst after = text.charCodeAt(end);\\nif (before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF) end--;\\nreturn text.slice(0, end) + '…';\",\n  \"events\": \"const latest = new Map();\\nfor (const update of x) {\\n  const [id, seq] = update;\\n  const previous = latest.get(id);\\n  if (previous === undefined || seq >= previous[1]) latest.set(id, update);\\n}\\nreturn [...latest.values()]\\n  .filter(([, , hidden]) => !hidden)\\n  .sort(([aId, aSeq], [bId, bSeq]) => {\\n    if (aSeq !== bSeq) return aSeq > bSeq ? -1 : 1;\\n    return aId < bId ? -1 : aId > bId ? 1 : 0;\\n  })\\n  .slice(0, 3)\\n  .map(([id]) => id);\"\n}",
+  "usage": {
+    "input_tokens": 18877,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 301,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

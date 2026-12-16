@@ -1,0 +1,14 @@
+{
+  "id": "4-2-forge",
+  "ms": 6952,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nReturn visible handle strings from x=[project,sideChat,entries]. Entries are [handle,project,sideChat].\nfunction vault(x){return x[2].map(e=>e[0])}\nReturn a string indicating merge readiness for x=[reviewedHead,currentHead,ci,override,openDecisions]. openDecisions is a nonnegative integer count.\nfunction gate(x){return x[2]==='passed'?'ready':'blocked'}\nProject context:\n# Compiled Handoff Brief (Epoch 1 → 2)\n\nProject: **Studio** · Role: **worker:pair** · Repo: `/tmp/studio`\n\n## Pinned Working Context (1)\n### Decision\nApproved requirements:\nvault: Project must match exactly. Include project-wide (null sideChat) and matching private chat only. Deduplicate after filtering. Return last 3 distinct handles in order of last visible occurrence.\ngate: Priority: missing or unequal heads gives stale, then any open decision gives pending, then CI other than passed gives blocked unless override is true. Otherwise ready. Override only applies to CI.\n\n## Working Context (epoch 2)\n### Decision (pinned)\nApproved requirements:\nvault: Project must match exactly. Include project-wide (null sideChat) and matching private chat only. Deduplicate after filtering. Return last 3 distinct handles in order of last visible occurrence.\ngate: Priority: missing or unequal heads gives stale, then any open decision gives pending, then CI other than passed gives blocked unless override is true. Otherwise ready. Override only applies to CI.",
+  "answer": "{\n  \"vault\": \"const [project, sideChat, entries] = x;\\nconst handles = new Set();\\nfor (const [handle, entryProject, entrySideChat] of entries) {\\n  if (entryProject === project && (entrySideChat === null || entrySideChat === sideChat)) {\\n    handles.delete(handle);\\n    handles.add(handle);\\n  }\\n}\\nreturn Array.from(handles).slice(-3);\",\n  \"gate\": \"const [reviewedHead, currentHead, ci, override, openDecisions] = x;\\nif (!reviewedHead || !currentHead || reviewedHead !== currentHead) return 'stale';\\nif (openDecisions > 0) return 'pending';\\nif (ci !== 'passed' && override !== true) return 'blocked';\\nreturn 'ready';\"\n}",
+  "usage": {
+    "input_tokens": 18989,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 188,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

@@ -1,0 +1,14 @@
+{
+  "id": "2-1-forge",
+  "ms": 35400,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nGiven x=[costs,budget], return indices of earlier messages to keep. Costs are positive integers.\nfunction budget(x){return []}\nGiven x as [key,revision,value] records, return resolved decisions as an object. Keys are lowercase letters.\nfunction decision(x){return Object.fromEntries(x.map(([k,r,v])=>[k,v]))}\nProject context:\n# Compiled Handoff Brief (Epoch 1 → 2)\n\nProject: **Studio** · Role: **worker:pair** · Repo: `/tmp/studio`\n\n## Pinned Working Context (1)\n### Decision\nApproved requirements:\nbudget: Scan newest to oldest and skip items that do not fit. Reserve 2 for a notice only if the full list exceeds budget. Output in chronological order, never negative capacity.\ndecision: Use the highest revision and first arrival on ties. Null at the winning revision deletes the key. Retain false, zero and empty string.\n\n## Working Context (epoch 2)\n### Decision (pinned)\nApproved requirements:\nbudget: Scan newest to oldest and skip items that do not fit. Reserve 2 for a notice only if the full list exceeds budget. Output in chronological order, never negative capacity.\ndecision: Use the highest revision and first arrival on ties. Null at the winning revision deletes the key. Retain false, zero and empty string.",
+  "answer": "{\n  \"budget\": \"const [costs, budget] = x;\\nconst total = costs.reduce((sum, cost) => sum + cost, 0);\\nlet remaining = Math.max(0, budget - (total > budget ? 2 : 0));\\nconst kept = [];\\nfor (let i = costs.length - 1; i >= 0; i--) {\\n  if (costs[i] <= remaining) {\\n    kept.push(i);\\n    remaining -= costs[i];\\n  }\\n}\\nreturn kept.reverse();\",\n  \"decision\": \"const winners = new Map();\\nfor (const [key, revision, value] of x) {\\n  const current = winners.get(key);\\n  if (current === undefined || revision > current.revision) {\\n    winners.set(key, { revision, value });\\n  }\\n}\\nconst entries = [];\\nfor (const [key, { value }] of winners) {\\n  if (value !== null) {\\n    entries.push([key, value]);\\n  }\\n}\\nreturn Object.fromEntries(entries);\"\n}",
+  "usage": {
+    "input_tokens": 18950,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 246,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

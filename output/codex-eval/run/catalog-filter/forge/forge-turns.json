@@ -1,0 +1,50 @@
+[
+  {
+    "permission": "workspace_write",
+    "requestedModel": "gpt-6.2-sol",
+    "model": "gpt-6.2-sol",
+    "usage": {
+      "inputTokens": 9977,
+      "outputTokens": 755,
+      "cacheReadTokens": 137749,
+      "cacheWriteTokens": 0,
+      "costUsd": 0,
+      "contextUsed": 25522,
+      "contextWindow": 475000,
+      "usageSource": "reported"
+    },
+    "durationMs": 30275
+  },
+  {
+    "permission": "read_only",
+    "requestedModel": "gpt-6.2-sol",
+    "model": "gpt-6.2-sol",
+    "usage": {
+      "inputTokens": 16091,
+      "outputTokens": 737,
+      "cacheReadTokens": 8320,
+      "cacheWriteTokens": 0,
+      "costUsd": 0,
+      "contextUsed": 25148,
+      "contextWindow": 475000,
+      "usageSource": "reported"
+    },
+    "durationMs": 17914
+  },
+  {
+    "permission": "read_only",
+    "requestedModel": "gpt-6.2-sol",
+    "model": "gpt-6.2-sol",
+    "usage": {
+      "inputTokens": 16790,
+      "outputTokens": 467,
+      "cacheReadTokens": 56906,
+      "cacheWriteTokens": 0,
+      "costUsd": 0,
+      "contextUsed": 25247,
+      "contextWindow": 475000,
+      "usageSource": "reported"
+    },
+    "durationMs": 16139
+  }
+]

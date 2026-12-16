@@ -6,3 +6,15 @@ data/
 .DS_Store
 .tmp/
 .claude/
+
+# Local report exports, captured terminal logs and regenerated grading inputs
+output/pdf/
+output/study/blocks.json
+output/study/stress.json
+output/study/budget.tap
+output/study/repeat*/
+output/codex-eval/audit/checks.tap
+output/codex-eval/run/*/standalone/*.jsonl
+output/codex-eval/run/*/forge/forge-events.json
+output/codex-eval/repeat*/
+.venv/

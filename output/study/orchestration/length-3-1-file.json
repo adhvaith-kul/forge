@@ -1,0 +1,14 @@
+{
+  "id": "length-3-1-file",
+  "ms": 5450,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nReturn successive retry delays in whole seconds for x=[initial,deadline,maxCount,cap].\nfunction retry(x){return [x[0]]}\nContext:\n",
+  "answer": "{\"body\":\"const [initial, deadline, maxCount, cap] = x;\\nconst delays = [];\\nif (initial <= 0 || deadline <= 0 || maxCount <= 0 || cap <= 0) return delays;\\n\\nlet delay = Math.min(initial, cap);\\nlet remaining = deadline;\\nwhile (delays.length + 1 <= maxCount && delay <= remaining) {\\n  delays.push(delay);\\n  remaining -= delay;\\n  delay = Math.min(delay * 2, cap);\\n}\\nreturn delays;\"}",
+  "usage": {
+    "input_tokens": 18787,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 121,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

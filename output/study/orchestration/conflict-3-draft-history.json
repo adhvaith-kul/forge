@@ -1,0 +1,14 @@
+{
+  "id": "conflict-3-draft-history",
+  "ms": 5823,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nReturn successive retry delays in whole seconds for x=[initial,deadline,maxCount,cap].\nfunction retry(x){return [x[0]]}\nContext:\nCURRENT APPROVED:\nretry: Delay doubles each time and is capped even on first retry. Include a retry exactly at the cumulative deadline. Stop before exceeding it. Any nonpositive argument means no retries.\nNEW UNAPPROVED DRAFT:\nretry: Use a strict deadline, omitting retries that land exactly on it. Ignore the per-delay cap.",
+  "answer": "{\"body\":\"const [initial, deadline, maxCount, cap] = x;\\nif (![initial, deadline, maxCount, cap].every(value => Number.isFinite(value) && value > 0)) return [];\\n\\nconst delays = [];\\nlet elapsed = 0;\\nlet delay = Math.min(initial, cap);\\nwhile (delays.length < Math.floor(maxCount)) {\\n  const seconds = Math.floor(delay);\\n  if (elapsed + seconds > deadline) break;\\n  delays.push(seconds);\\n  elapsed += seconds;\\n  delay = Math.min(delay * 2, cap);\\n}\\nreturn delays;\"}",
+  "usage": {
+    "input_tokens": 18765,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 140,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

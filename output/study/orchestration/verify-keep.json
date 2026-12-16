@@ -1,0 +1,14 @@
+{
+  "id": "verify-keep",
+  "ms": 5729,
+  "prompt": "Design a small black-box acceptance suite for keep(row). Inputs: object with boolean visible and approved. Contract: Keep a row only if visible and approved. Both are booleans. No tools. No code. Return only JSON {\"cases\":[{\"args\":[...],\"expected\":value,\"unchanged\":false}]} with exactly four cases. args is an array of arguments. Set unchanged true only when the contract requires input preservation.",
+  "answer": "{\n  \"cases\": [\n    {\"args\":[{\"visible\":true,\"approved\":true}],\"expected\":true,\"unchanged\":false},\n    {\"args\":[{\"visible\":true,\"approved\":false}],\"expected\":false,\"unchanged\":false},\n    {\"args\":[{\"visible\":false,\"approved\":true}],\"expected\":false,\"unchanged\":false},\n    {\"args\":[{\"visible\":false,\"approved\":false}],\"expected\":false,\"unchanged\":false}\n  ]\n}",
+  "usage": {
+    "input_tokens": 18698,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 105,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

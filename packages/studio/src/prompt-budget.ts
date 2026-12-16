@@ -88,20 +88,23 @@ export function assertQuestionFits(text: string, budget: number, attachments: re
   );
 }
 
-/** The newest messages that fit, oldest first; nothing older than the first that does not (no holes). */
-function newest(messages: readonly RuntimeMessage[], budget: number, cost: Cost): { kept: readonly RuntimeMessage[]; left: number } {
+/** Prefer recent entries, but let earlier messages use room an oversized entry cannot use. */
+function newest(messages: readonly RuntimeMessage[], budget: number, cost: Cost): { kept: RuntimeMessage[]; left: number } {
   let left = budget;
-  let from = messages.length;
-  while (from > 0 && cost(messages[from - 1]!) <= left) {
-    from -= 1;
-    left -= cost(messages[from]!);
+  const kept: RuntimeMessage[] = [];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    const size = cost(message);
+    if (size > left) continue;
+    kept.push(message);
+    left -= size;
   }
-  return { kept: messages.slice(from), left };
+  return { kept: kept.reverse(), left };
 }
 
 /**
  * A chat call's messages within its budget, always ending with the message being answered. What does not fit is left
- * out: of the last thread last, of every thread its oldest; a line at the start says how many. Only the message being
+ * out, giving the last thread priority and reporting the count at the start. Only the message being
  * answered is given its attachments' content (read by `load`), also where it is repeated after later messages; every
  * other message names its attachments in a line each. Attachments are counted as `model` is given them (see
  * `attachmentTokens`). Run when the question is already stored: one that does not fit can only be sent again shorter.

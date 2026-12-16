@@ -1,0 +1,14 @@
+{
+  "id": "0-1-summary",
+  "ms": 9319,
+  "prompt": "Repair both standalone JavaScript functions. Follow the approved requirements in the project instructions or context. Self-review silently. No tools, no file operations. Return only a valid JSON object mapping each function name to its replacement body string (including return, no function wrapper). Input parameter x. Pure JS, no imports.\nClip text x[0] to at most x[1] UTF-16 units. Return a string.\nfunction clip(x){return x[0].slice(0,x[1])}\nReturn IDs in display order from x, a stream of [id,seq,hidden] updates.\nfunction events(x){return x.filter(e=>!e[2]).map(e=>e[0])}\nProject context:\nAll 75 tests passed, covering cancellation, verification, decisions, reviewed-commit CI/merge/push, approved-only Blueprints, workspace jail, worktree recovery, inbox, ACP/MCP continuity, context budgets, and vault isolation/cleanup.\n\n- **Clip** reserves one unit for `…` when clipping and never splits a surrogate pair. Cap zero returns empty text. Fitting text stays unchanged.\n- **Events** keep the highest seq per ID, breaking ties by last arrival. Then drop hidden IDs, sort by decreasing seq and ascending ASCII ID for equal seq, and keep at most three.",
+  "answer": "{\n  \"clip\": \"const [text, cap] = x;\\nif (cap <= 0) return '';\\nif (text.length <= cap) return text;\\nlet end = Math.floor(cap) - 1;\\nif (end < 0) return '';\\nconst before = text.charCodeAt(end - 1);\\nconst after = text.charCodeAt(end);\\nif (before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF) end--;\\nreturn text.slice(0, end) + '…';\",\n  \"events\": \"const latest = new Map();\\nfor (const update of x) {\\n  const [id, seq] = update;\\n  const previous = latest.get(id);\\n  if (previous === undefined || seq >= previous[1]) latest.set(id, update);\\n}\\nreturn Array.from(latest.values())\\n  .filter(([, , hidden]) => !hidden)\\n  .sort(([idA, seqA], [idB, seqB]) => {\\n    if (seqA !== seqB) return seqA > seqB ? -1 : 1;\\n    return idA < idB ? -1 : idA > idB ? 1 : 0;\\n  })\\n  .slice(0, 3)\\n  .map(([id]) => id);\"\n}",
+  "usage": {
+    "input_tokens": 18881,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 317,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

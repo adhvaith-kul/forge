@@ -35,6 +35,8 @@
     "dev:web": "vite apps/web",
     "build:web": "vite build apps/web",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "test:demo": "node --test --test-name-pattern='^Demo (PulseMetrics|RelayHooks)' test/server.test.ts",
+    "eval:replay": "sh output/study/evaluate.sh",
     "test": "node --test --test-concurrency=1 'test/**/*.test.ts'"
   },
   "dependencies": {

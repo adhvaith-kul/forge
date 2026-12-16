@@ -1,0 +1,14 @@
+{
+  "id": "length-1-1-file",
+  "ms": 7349,
+  "prompt": "Implement one JavaScript function using the approved requirements from project instructions or context. Ignore superseded decisions and unapproved drafts. Self-review silently. No tools or file operations. Return only JSON {\"body\":\"replacement function body including return, pure JS, no imports\"}.\nReturn IDs in display order from x, a stream of [id,seq,hidden] updates.\nfunction events(x){return x.filter(e=>!e[2]).map(e=>e[0])}\nContext:\n",
+  "answer": "{\"body\":\"const latest = new Map();\\nfor (const [id, seq, hidden] of x) {\\n  const previous = latest.get(id);\\n  if (previous === undefined || seq >= previous.seq) {\\n    latest.set(id, { id, seq, hidden });\\n  }\\n}\\nreturn Array.from(latest.values())\\n  .filter(event => !event.hidden)\\n  .sort((a, b) => {\\n    if (a.seq !== b.seq) return a.seq > b.seq ? -1 : 1;\\n    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;\\n  })\\n  .slice(0, 3)\\n  .map(event => event.id);\"}",
+  "usage": {
+    "input_tokens": 18804,
+    "cached_input_tokens": 17792,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 172,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

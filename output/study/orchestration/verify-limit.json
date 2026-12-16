@@ -1,0 +1,14 @@
+{
+  "id": "verify-limit",
+  "ms": 5048,
+  "prompt": "Design a small black-box acceptance suite for limit(n). Inputs: number or null. Contract: Default missing or null counts to 4. Keep zero. No tools. No code. Return only JSON {\"cases\":[{\"args\":[...],\"expected\":value,\"unchanged\":false}]} with exactly four cases. args is an array of arguments. Set unchanged true only when the contract requires input preservation.",
+  "answer": "{\n  \"cases\": [\n    {\"args\": [], \"expected\": 4, \"unchanged\": false},\n    {\"args\": [null], \"expected\": 4, \"unchanged\": false},\n    {\"args\": [0], \"expected\": 0, \"unchanged\": true},\n    {\"args\": [7], \"expected\": 7, \"unchanged\": false}\n  ]\n}",
+  "usage": {
+    "input_tokens": 18692,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 87,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}

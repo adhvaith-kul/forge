@@ -1,0 +1,21 @@
+diff --git a/src/retry.mjs b/src/retry.mjs
+index 7e61676..0af1cc0 100644
+--- a/src/retry.mjs
++++ b/src/retry.mjs
+@@ -1,3 +1,15 @@
+ export function buildRetrySchedule() {
+-  return Array.from({length:8}, (_, index) => 10 * 2 ** index);
++  const schedule = [];
++  let elapsedMinutes = 0;
++
++  for (let delay = 10; schedule.length < 8; delay *= 2) {
++    if (elapsedMinutes + delay > 1440) {
++      break;
++    }
++
++    schedule.push(delay);
++    elapsedMinutes += delay;
++  }
++
++  return schedule;
+ }

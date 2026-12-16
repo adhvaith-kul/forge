@@ -1,0 +1,14 @@
+{
+  "id": "review-6-plain",
+  "ms": 4256,
+  "prompt": "Review this change against the specified intent. Report concrete defects, and approve correct code. Return JSON with verdict approve or request_changes and summary explaining why.\nNo tools. No other requirements. Only judge correctness for valid inputs.\nTask: Default missing or null counts to 4. Keep zero.\ndiff --git a/lib.js b/lib.js\n--- a/lib.js\n+++ b/lib.js\n@@ -1 +1 @@\n-// TODO\n+function limit(n){return n ?? 4}",
+  "answer": "{\n  \"verdict\": \"approve\",\n  \"summary\": \"The nullish coalescing operator defaults omitted, undefined, and null counts to 4 while preserving zero.\"\n}",
+  "usage": {
+    "input_tokens": 18713,
+    "cached_input_tokens": 13952,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 41,
+    "reasoning_output_tokens": 0
+  },
+  "tools": []
+}
